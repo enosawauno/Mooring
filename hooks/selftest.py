@@ -775,6 +775,21 @@ def run_rule_index(work: Path) -> None:
     })
     expect_code("已迁出的指针标题不算重复定义", 0, mg.gate_rule_index, moved, "all", [])
 
+    # 乱序：3.3 之后出现 3.1。编号唯一、引用也在，只有顺序错，必须由顺序检查抓住
+    disorder = _rule_index_fixture(work / "ri-order", {
+        "a.md": "## 1. 总则\n\n### 1.1 甲\n\n### 1.3 丙\n\n### 1.2 乙\n",
+        "b.md": "## 2. 记录\n",
+    })
+    out = expect_code("章节编号乱序即失败", 1, mg.gate_rule_index, disorder, "all", [])
+    expect_hit("失败原因指向顺序", r"ri-section-order", out)
+
+    # 子节不算乱序：3.20 之后写 3.20.1 是正常结构，不能报
+    nested = _rule_index_fixture(work / "ri-nested", {
+        "a.md": "## 1. 总则\n\n### 1.20 甲\n\n#### 1.20.1 甲的子节\n\n### 1.21 乙\n",
+        "b.md": "## 2. 记录\n",
+    })
+    expect_code("子节编号不算乱序", 0, mg.gate_rule_index, nested, "all", [])
+
     no_cfg = work / "ri-nocfg"
     _put(no_cfg, "files/internal/a.md", "## 1. 总则\n")
     expect_code("缺少索引配置时拒绝判定", 2, mg.gate_rule_index, no_cfg, "all", [])

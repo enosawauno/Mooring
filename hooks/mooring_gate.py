@@ -2058,6 +2058,7 @@ def gate_rule_index(root: Path, mode: str, paths: list[str]) -> int:
                 report.add(rel, 0, "ri-doc-missing", "配置里列出的文档不存在", "")
             return
         path = root / rel
+        last_num: tuple[int, ...] | None = None
         for idx, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
             adr = ADR_RE.match(line)
             if adr:
@@ -2070,7 +2071,15 @@ def gate_rule_index(root: Path, mode: str, paths: list[str]) -> int:
 
             if want_sections:
                 sec = SECTION_RE.match(line)
+                # 迁出指针的编号抄自原文档，不遵循本文档的顺序，两种判定都要放过它。
                 if sec and not MOVED_RE.search(sec.group(3)):
+                    # 保留全部层级：3.20.1 是 3.20 的子节，截成两段会被判成「与父节相同」。
+                    cur = tuple(int(x) for x in sec.group(2).split("."))
+                    if last_num is not None and cur <= last_num:
+                        report.add(rel, idx, "ri-section-order",
+                                   f"章节编号必须递增：{'.'.join(map(str, cur))} 排在 "
+                                   f"{'.'.join(map(str, last_num))} 之后", line)
+                    last_num = cur
                     sid = sec.group(2)
                     if sid in section_owner:
                         other, oline = section_owner[sid]

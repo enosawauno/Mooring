@@ -23,3 +23,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `hooks/selftest.py` | 117 例，仅 rule-index 与 startup-keychain 有用例 | 154 例，新增 hygiene 8 例、size 12 例、ui-tokens 7 例、retired 7 例、testlock 豁免精度 3 例 | 新增七道门禁，按其卫生要求必须自带反向用例；hygiene 的钩子可执行位在 Windows 无对应概念，该处断言按平台分开写，Windows 只验提醒不验失败
 `hooks/selftest.py` | privacy 6 例 | privacy 8 例，新增「服务账号不当作邮箱」与「放行后仍拦真实邮箱」 | priv-email 规则补了 git@ / hg@ / svn@ 三个服务账号豁免，必须同时锁住「放过服务账号」与「仍拦个人邮箱」两条，否则下次放宽没人发现
 `hooks/selftest.py` | rule-index 13 例 | rule-index 17 例，新增公开面克隆跳过与私有面缺失仍报错两组 | rule-index 新增「私有面整体未检出则跳过」的分支，必须同时锁住「跳过」与「仍然报错」两个方向，否则这道分支会把真漂移一起放过
+`hooks/selftest.py` | rule-index 17 例 | rule-index 19 例，新增「章节乱序即失败」与「子节编号不算乱序」 | rule-index 新增顺序检查，必须同时锁住「乱序要报」与「子节不误报」两个方向，否则修误报时会把真乱序一起放过
