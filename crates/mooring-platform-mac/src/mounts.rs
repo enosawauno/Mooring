@@ -125,11 +125,26 @@ pub fn cstr(bytes: &[u8]) -> String {
 
 /// 表里有没有这个挂载点。
 ///
-/// 按路径分量比较而不是按字符串：`/Volumes/media` 与 `/Volumes/media/` 是同一个位置，
-/// 用字符串比会把后者判成没挂载，进而重复挂一次。
+/// 比较前把查询路径的**父目录**解成真实路径再接上最后一段：内核报的是真实路径
+/// （`/private/var/…`），而配置里常写 `/var/…`，两者指的是同一个位置。不解整条路径，
+/// 是因为解整条要 `stat` 挂载点本身——那正是死挂载上会卡在不可中断睡眠里的调用。
+/// 父目录是普通目录，解它只碰本地元数据。
 pub fn mount_present(mounts: &[MountEntry], mountpoint: &Path) -> bool {
-    let want: Vec<_> = mountpoint.components().collect();
+    let want = normalize(mountpoint);
+    let want: Vec<_> = want.components().collect();
     mounts
         .iter()
         .any(|entry| entry.mountpoint.components().eq(want.iter().copied()))
+}
+
+fn normalize(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => match parent.canonicalize() {
+            Ok(parent) => parent.join(name),
+            // 解不开就按原样比：宁可判「没挂」也不要凭空造一条路径出来。
+            Err(_) => path.to_path_buf(),
+        },
+        // 根目录，或以 `..` 结尾这类没有最后一段的路径。
+        _ => path.to_path_buf(),
+    }
 }

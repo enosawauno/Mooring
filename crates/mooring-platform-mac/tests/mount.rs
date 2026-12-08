@@ -1,16 +1,18 @@
 //! 挂载与卸载的判定：报错文本怎么翻译成结论，挂载点能挂不能挂。
 //!
-//! 不跑真挂载：真挂载要 NAS、要凭据，进了测试就是随机红。跑的是判定本身——
+//! 平时不跑真挂载：真挂载要 NAS、要凭据，进了测试就是随机红。跑的是判定本身——
 //! 它出错的方式很隐蔽：一个映射写反，界面会把「密码错」和「没权限」显示成同一件事，
 //! 或者把已经完成的卸载记成失败去重试。
+//!
+//! 端到端那一条默认忽略，要从环境变量给主机、共享名与账号，手动执行。
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mooring_core::{MountOutcome, UnmountOutcome};
+use mooring_core::{MountOutcome, Target, UnmountOutcome};
 use mooring_platform_mac::mount::{
-    classify_mount, classify_umount, inspect_mountpoint, unmount, MountpointState,
+    classify_mount, classify_umount, inspect_mountpoint, mount, unmount, MountpointState,
 };
 
 // ── 挂载 ──────────────────────────────────────────────────────────────
@@ -144,5 +146,51 @@ fn real_umount_of_a_plain_directory_reports_already_gone() {
         outcome,
         UnmountOutcome::AlreadyGone,
         "真实报错文本要能被认出来，否则同一条命令在真机上会被反复重试"
+    );
+}
+
+/// 端到端：挂上去、在挂载表里看见它、再卸掉、确认表里没有。
+///
+/// 需要一台真实主机与钥匙串里的凭据，所以默认忽略。跑法：
+///
+/// ```text
+/// MOORING_MOUNT_HOST=… MOORING_MOUNT_SHARE=… MOORING_MOUNT_USER=… \
+///   cargo test -p mooring-platform-mac --test mount -- --ignored real_mount_roundtrip
+/// ```
+///
+/// 挂载点在临时目录下，卸载成功后连同目录一起清掉，不动任何已有的挂载。
+#[ignore = "要真挂载真实主机，手动执行"]
+#[test]
+fn real_mount_roundtrip() {
+    let host = std::env::var("MOORING_MOUNT_HOST").expect("需要 MOORING_MOUNT_HOST");
+    let share = std::env::var("MOORING_MOUNT_SHARE").expect("需要 MOORING_MOUNT_SHARE");
+    let username = std::env::var("MOORING_MOUNT_USER").expect("需要 MOORING_MOUNT_USER");
+
+    let scratch = Scratch::new("mount-roundtrip");
+    let mountpoint = scratch.path().join("share");
+    let target = Target {
+        host: &host,
+        share: &share,
+        username: &username,
+        mountpoint: &mountpoint,
+    };
+
+    let mounted = mount(&target, Duration::from_secs(30));
+    assert_eq!(mounted, MountOutcome::Ok, "挂载应当成功，实际 {mounted:?}");
+
+    // 挂上了不等于能用：先确认挂载表真的多了这条路径，否则后面卸的是空气。
+    let table = mooring_platform_mac::mounts::read().expect("应当读得到挂载表");
+    assert!(
+        mooring_platform_mac::mounts::mount_present(&table, &mountpoint),
+        "挂载成功后表里必须有这条路径"
+    );
+
+    let unmounted = unmount(&mountpoint, Duration::from_secs(15));
+    assert_eq!(unmounted, UnmountOutcome::Ok, "卸载应当成功，实际 {unmounted:?}");
+
+    let after = mooring_platform_mac::mounts::read().expect("应当读得到挂载表");
+    assert!(
+        !mooring_platform_mac::mounts::mount_present(&after, &mountpoint),
+        "卸载之后表里不该再有这条路径"
     );
 }

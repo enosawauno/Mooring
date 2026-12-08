@@ -30,3 +30,5 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-core/tests/state_machine.rs` | 22 例，未区分「挂载还在就回已挂载」与「人工重试才清障」 | 23 例，新增 `recovery_leaves_a_mount_that_is_still_there_alone` | 恢复路径两条边动作不同（自动恢复不发拆卸也不发挂载，人工重试才进恢复作业），迁移表只测去向测不出这个区别；不锁的话，为了省事把两条边合并不会被发现，而合并的代价是拆掉一个在用的挂载。既有 22 例的期望值一字未改
 `crates/mooring-platform-mac/tests/mounts.rs` | 13 例，导入未按平台门控 | 13 例不变，仅把 `read` 的导入挪到 `cfg(target_os = "macos")` 下 | 该用例本身只在 macOS 跑，未门控会在 Windows 构建出 unused 警告；用例、断言与期望值一字未改
 `crates/mooring-platform-mac/tests/watch.rs` | 2 例，只验「没有事件源要报 Closed 而不是 Idle」 | 8 例，新增快照提取 3 例、变化时报事件 1 例、不变化时报 Idle 1 例、命令不可用报 Closed 1 例、poll 不超时 1 例 | 事件源从「永远关闭」改成接口快照差分，三向都必须锁住：变化要报（否则等于没有事件源）、不变化不报（误报会让每轮都多一次探针）、取不到要报 Closed（报 Idle 会让调用方一直等）。快照只取名字/地址/状态，误取 media 或流量计数就等于把误报写死，故单测 |
+`crates/mooring-platform-mac/tests/mounts.rs` | 7 例，挂载点比较只按路径分量 | 8 例，新增「父目录是软链时仍能对上」 | `mount_present` 改为先把父目录解成真实路径再比：内核报 `/private/var/…`，配置里写 `/var/…`，按分量比必判没挂载。旧口径下所有测试仍全绿，是端到端验收才暴露，故必须补一条不依赖真实挂载的用例
+`crates/mooring-platform-mac/tests/mount.rs` | 11 例，只有一条真跑 umount 的验收 | 12 例，新增端到端验收 `real_mount_roundtrip`（挂载 → 表里可见 → 卸载 → 表里消失），默认 `#[ignore]`，主机与共享名走环境变量 | 端到端只在手动执行时跑，不进门禁，因为要真实主机与钥匙串凭据；它存在的意义正是抓判定层测不出的东西（这次就抓到了软链路径比较的缺陷）

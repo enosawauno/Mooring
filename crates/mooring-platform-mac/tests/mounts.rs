@@ -4,6 +4,7 @@
 //! 但要防的不是「读不到」，是**读到了但读错位**——结构体布局一旦与系统头文件对不上，
 //! 挂载路径会变成一串垃圾，而函数照样返回成功。所以断言都落在内容形状上。
 
+use std::fs;
 use std::path::Path;
 
 use mooring_core::MountEntry;
@@ -51,6 +52,37 @@ fn mount_present_is_false_for_other_paths_and_empty_table() {
     assert!(!mount_present(&mounts, Path::new("/Volumes/media/sub")));
     assert!(!mount_present(&mounts, Path::new("/Volumes/data")));
     assert!(!mount_present(&[], Path::new("/Volumes/media")));
+}
+
+/// 内核报真实路径，配置里写的常是符号链接那一条。
+///
+/// 这不是假设出来的情形：本机的 `/var` 就是 `/private/var` 的软链，挂载点写在 `/var/…` 下时，
+/// 表里出现的是 `/private/var/…`，按字符串比会判成「没挂载」，接着重复挂一次。
+#[cfg(unix)]
+#[test]
+fn mount_present_follows_a_symlinked_parent() {
+    let root = std::env::temp_dir().join(format!("mooring-mounts-link-{}", std::process::id()));
+    let real = root.join("real");
+    let link = root.join("link");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&real).expect("建目录");
+    std::os::unix::fs::symlink(&real, &link).expect("建软链");
+
+    // 表里那条按内核的写法给：真实路径。
+    let canonical = fs::canonicalize(&real).expect("解真实路径");
+    let mounts = vec![MountEntry {
+        mountpoint: canonical.join("share"),
+        source: "//user@host/share".into(),
+        fs_type: "smbfs".into(),
+    }];
+
+    assert!(
+        mount_present(&mounts, &link.join("share")),
+        "经软链写出来的挂载点要能对上表里的真实路径"
+    );
+
+    let _ = fs::remove_file(&link);
+    let _ = fs::remove_dir_all(&root);
 }
 
 /// 读本机挂载表：条数、路径形状、文件系统类型都要成立。
