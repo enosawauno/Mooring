@@ -1,0 +1,20 @@
+﻿# 启动路径凭据访问门禁：API 规则表
+# 列：类型 <TAB> 规则ID <TAB> 正则 <TAB> 说明
+# 命中即视为「读了系统凭据存储」，无论调用点是否被条件包裹。
+# 修改后必须跑：python3 hooks/selftest.py startup-keychain
+
+# ── macOS ────────────────────────────────────────────────────────────
+D	sk-mac-secitem	\bSecItem(?:CopyMatching|Add|Update|Delete)\b	Keychain 直接调用
+D	sk-mac-security-cli	/usr/bin/security\b	走 security 命令行读钥匙串
+D	sk-mac-find-generic	(?:find|add|delete)-(?:generic|internet)-password	security 子命令
+D	sk-mac-keyring-crate	\bkeyring\s*::|\bEntry\s*::\s*new\s*\(	keyring crate 入口
+
+# ── Windows ──────────────────────────────────────────────────────────
+D	sk-win-cred	\bCred(?:Read|Write|Enumerate|Delete)[A-Za-z]*\b	Credential Manager API
+D	sk-win-dpapi	\bCrypt(?:Un)?ProtectData\b	DPAPI 加解密
+D	sk-win-cmdkey	\bcmdkey\.exe\b	cmdkey 命令行
+
+# ── 共用封装 ─────────────────────────────────────────────────────────
+# 自家封装最常见，必须按名字拦：启动期调用这些方法等于直接读凭据。
+D	sk-wrap-get	(?:Credentials?|CredentialStore|SecretStore|Vault|Secrets?)\w*\s*::\s*(?:get|load|read|fetch|open)\s*[(<]	凭据封装的读入口
+D	sk-wrap-trait	\bfn\s+(?:get|load|read|fetch)_(?:credential|secret|password)\w*\s*[(<]	凭据读取方法定义

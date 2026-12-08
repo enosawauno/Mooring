@@ -20,4 +20,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `hooks/selftest.py` | 81 例，「0 通过 0 失败」视为成功 | 88 例，并让 0 例直接失败 | 新增 cross 7 例；同时修掉一个假绿：筛选参数拼错时会报 0 例却退出 0
 `hooks/selftest.py` | 88 例（cross 7 例） | 90 例（cross 9 例） | 远端输出曾按代码页解成乱码、本机输出被吞，加两条用例把「必须能看见执行过程」锁住
 `hooks/selftest.py` | 90 例，push 13 例且不需要授权 | 98 例，push 21 例（新增授权 8 例） | 新增推送授权门禁：无令牌/不匹配/过期/理由过短均须拦下，故原有推送用例一律补授权前置
-
+`hooks/selftest.py` | 117 例，仅 rule-index 与 startup-keychain 有用例 | 154 例，新增 hygiene 8 例、size 12 例、ui-tokens 7 例、retired 7 例、testlock 豁免精度 3 例 | 新增七道门禁，按其卫生要求必须自带反向用例；hygiene 的钩子可执行位在 Windows 无对应概念，该处断言按平台分开写，Windows 只验提醒不验失败

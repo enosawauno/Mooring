@@ -1,0 +1,20 @@
+﻿# 规则文档防漂移：索引配置
+# 列：类型 <TAB> 值 <TAB> 说明
+#
+#   DOC     路径        参与「章节号唯一」判定的核心规则文档
+#   SCAN    路径        只查「引用的路径是否存在」
+#   EXAMPLE 正则        匹配到的引用路径按示例处理，不查存在性
+#   PENDING 路径 TAB 理由  允许暂时不存在的引用；存在即报错，提醒删掉这一行
+#
+# 修改后必须跑：python3 hooks/selftest.py rule-index
+
+DOC	files/internal/quality-gates.md	门禁细则，章节号在全仓唯一
+DOC	files/internal/decisions.md	决策记录，编号在全仓唯一
+SCAN	AGENTS.md	常驻规则，先读什么表里的路径必须存在
+SCAN	README.md	对外说明引用的路径必须存在
+
+# 文档里用来演示命名格式的假路径，不能当引用查（带日期前缀的示例也一并放过）
+EXAMPLE	/(?:\d{8}-)?(?:foo|bar|example|sample|demo)[\w-]*\.md$
+
+# 尚未创建但已被引用：存在即报错，提醒清理这一行
+PENDING	files/internal/architecture.md	分层与 trait 契约文档，等 Windows 顶部条方案定了再写

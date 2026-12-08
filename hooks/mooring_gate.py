@@ -716,9 +716,23 @@ def tl_allowed_untested(root: Path) -> dict[str, str]:
     return out
 
 
+def tl_exempt_problems(reason: str, files: list[str]) -> list[str]:
+    """豁免必须精确到文件。
+
+    一次豁免盖住三个文件，相当于"这三个我都没测"，而后来的人只会看到一句理由。
+    所以受影响文件多于一个时，理由里必须逐个点名路径；"全部/所有/批量"一律不认。
+    """
+    if len(files) <= 1:
+        return []
+    vague = [word for word in ("全部", "所有", "批量", "若干", "*") if word in reason]
+    if vague:
+        return ["含糊豁免：一次豁免覆盖多个文件时必须逐个点名路径，不许用「%s」" % vague[0]]
+    return [f"未点名：{path}" for path in sorted(files) if path not in reason]
+
+
 def gate_testlock(root: Path, mode: str, paths: list[str], message_file: str | None = None) -> int:
-    report = Report("testlock")
     src, tests, skips, err = load_testlock_rules(root)
+    report = Report("testlock")
     if err:
         report.add("hooks/lib/testlock-rules.tsv", 0, "rules", err)
         return report.finish()
@@ -787,9 +801,16 @@ def gate_testlock(root: Path, mode: str, paths: list[str], message_file: str | N
     if covered:
         return report.finish()
 
-    if tl_exempt_reason(message_file):
-        print(f"[testlock] 放行：提交信息声明了 Test-Exempt: {tl_exempt_reason(message_file)}")
-        return 0
+    reason = tl_exempt_reason(message_file)
+    if reason:
+        problems = tl_exempt_problems(reason, list(missing_by_file))
+        if not problems:
+            print(f"[testlock] 放行：提交信息声明了 Test-Exempt: {reason}")
+            return 0
+        for detail in problems:
+            target = detail.split("：", 1)[1] if "：" in detail else "(提交信息)"
+            report.add(target, 0, "exempt-imprecise", detail, "")
+        return report.finish()
 
     for path in sorted(missing_by_file):
         missing = sorted(missing_by_file[path])
@@ -1434,7 +1455,649 @@ def gate_cross(root: Path, sha: str, targets_path: Path, force: bool = False) ->
     return report.finish()
 
 
+# ── 门禁卫生（hygiene） ──────────────────────────────────────────────
+
+HOOK_FILES = (".githooks/pre-commit", ".githooks/commit-msg", ".githooks/pre-push")
+
+
+def gate_hygiene(root: Path, mode: str, paths: list[str]) -> int:
+    """钩子存在、可执行、被 git 指到。
+
+    这道门禁防的是最难发现的一种失效：门禁写了、也跑过，但 git 根本没调用它。
+    钩子文件没有可执行位时 git 静默跳过，退出码 0，看起来和"检查通过"一模一样。
+    """
+    report = Report("hygiene")
+
+    for rel in HOOK_FILES:
+        path = root / rel
+        if not path.is_file():
+            report.add(rel, 0, "hy-missing", "钩子文件不存在", "")
+            continue
+        # 可执行位只对 POSIX 有意义；Windows 上 git 不执行钩子，检查它等于自欺
+        if os.name != "nt" and not (path.stat().st_mode & 0o111):
+            report.add(rel, 0, "hy-noexec",
+                       "钩子没有可执行位，git 会静默忽略它（git add --chmod=+x 修复）", "")
+
+    configured = _git_text(root, ["config", "--get", "core.hooksPath"]).strip()
+    if configured != ".githooks":
+        message = f"core.hooksPath 是 {configured or '(未设置)'}，应为 .githooks；否则钩子从不运行"
+        if os.name == "nt":
+            print(f"[warn] {message}（本机 git 不执行钩子，已记录）")
+            report.warns += 1
+        else:
+            report.add(".git/config", 0, "hy-hookspath", message, "")
+
+    if os.environ.get("MOORING_SKIP_GATES") == "1":
+        print("[warn] MOORING_SKIP_GATES=1：本轮门禁被绕过，汇报时必须写明绕过了什么")
+
+    return report.finish()
+
+
+# ── 文件规模（size） ─────────────────────────────────────────────────
+
+SIZE_EXEMPT_RE = re.compile(r"file-size-exemption:\s*(\d+)")
+
+
+def load_size_rules(root: Path):
+    rules: list[tuple[re.Pattern, int, int, str]] = []
+    path = root / "hooks/lib/size-rules.tsv"
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            cols = line.split("\t")
+            if len(cols) < 4:
+                continue
+            rules.append((re.compile(cols[1]), int(cols[2]), int(cols[3]), cols[0]))
+    return rules
+
+
+def load_size_allow(root: Path) -> tuple[dict[str, tuple[int, str]], list[str]]:
+    allow: dict[str, tuple[int, str]] = {}
+    problems: list[str] = []
+    path = root / "hooks/lib/size-allow.tsv"
+    if not path.is_file():
+        return allow, problems
+    for lineno, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = line.split("\t")
+        if len(cols) < 3:
+            problems.append(f"hooks/lib/size-allow.tsv:{lineno} 需要 3 列（路径/上限/理由）")
+            continue
+        try:
+            cap = int(cols[1])
+        except ValueError:
+            problems.append(f"hooks/lib/size-allow.tsv:{lineno} 上限不是整数")
+            continue
+        if len(cols[2].strip()) < 8:
+            problems.append(f"hooks/lib/size-allow.tsv:{lineno} 理由太短")
+            continue
+        allow[norm(cols[0])] = (cap, cols[2].strip())
+    return allow, problems
+
+
+def count_code_lines(path: str, text: str) -> int:
+    """按 ESLint max-lines 语义计数：跳过空行与纯注释行。"""
+    ext = ext_of(path)
+    total = 0
+    in_block = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if ext in (".rs", ".css") or is_hook(path):
+            if in_block:
+                if "*/" in stripped:
+                    in_block = False
+                continue
+            if stripped.startswith("/*"):
+                if "*/" not in stripped:
+                    in_block = True
+                continue
+            if stripped.startswith("//"):
+                continue
+        if ext in (".py", ".sh", ".toml", ".yml", ".yaml") and stripped.startswith("#"):
+            continue
+        total += 1
+    return total
+
+
+def gate_size(root: Path, mode: str, paths: list[str]) -> int:
+    """单文件不许长到没人敢改；历史巨型文件走白名单，且只减不增。"""
+    rules = load_size_rules(root)
+    if not rules:
+        print("[size] 规则表缺失，无法判定（不要当成通过）", file=sys.stderr)
+        return 2
+
+    allow, problems = load_size_allow(root)
+    report = Report("size")
+    for problem in problems:
+        report.add(problem.split(":")[0], 0, "sz-allow-invalid", problem, "")
+
+    files = paths if paths else walk_files(root)
+    checked = 0
+    for path in files:
+        if ext_of(path) not in (".rs", ".py", ".md", ".css", ".html", ".sh"):
+            continue
+        text = read_work(root, path)
+        if not text:
+            continue
+        matched = next(((err, warn, kind) for rx, err, warn, kind in rules if rx.search(path)), None)
+        if matched is None:
+            continue
+        error_cap, warn_cap, _kind = matched
+        lines = count_code_lines(path, text)
+        checked += 1
+
+        exempt = SIZE_EXEMPT_RE.search(text)
+        if exempt:
+            error_cap = max(error_cap, int(exempt.group(1)))
+
+        if path in allow:
+            cap, _reason = allow[path]
+            if lines > cap:
+                report.add(path, 0, "sz-over-allow",
+                           f"{lines} 行超过白名单上限 {cap}（白名单只减不增）", "")
+            elif lines <= error_cap:
+                report.add(path, 0, "sz-allow-stale",
+                           f"已降到 {lines} 行（阈值 {error_cap}），请从白名单移除", "")
+            elif lines < cap * 0.9:
+                report.warns += 1
+                print(f"[warn] {path} 白名单上限 {cap} 偏松，当前 {lines} 行，可收紧")
+            continue
+
+        if lines > error_cap * 1.05:
+            report.add(path, 0, "sz-over", f"{lines} 行超过上限 {error_cap}", "")
+        elif lines > error_cap:
+            report.warns += 1
+            print(f"[warn] {path} {lines} 行，略超上限 {error_cap}（5% 容差内）")
+        elif lines > warn_cap:
+            report.warns += 1
+            print(f"[warn] {path} {lines} 行，超过提醒线 {warn_cap}")
+
+    if not checked:
+        print("[size] 跳过：没有可计数的源文件")
+        return report.finish()
+    return report.finish()
+
+
+# ── 界面色值（ui-tokens） ────────────────────────────────────────────
+
+
+def load_ui_rules(root: Path):
+    tokens: list[re.Pattern] = []
+    scan: list[re.Pattern] = []
+    deny: list[tuple[str, re.Pattern, str]] = []
+    path = root / "hooks/lib/ui-token-rules.tsv"
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            cols = line.split("\t")
+            if len(cols) < 2 or len(cols[1]) < 1:
+                continue
+            if cols[0] == "T":
+                tokens.append(re.compile(cols[1]))
+            elif cols[0] == "S":
+                scan.append(re.compile(cols[1]))
+            elif cols[0] == "D" and len(cols) >= 3:
+                deny.append((cols[1], re.compile(cols[2]), cols[3] if len(cols) > 3 else ""))
+    return tokens, scan, deny
+
+
+def gate_ui_tokens(root: Path, mode: str, paths: list[str]) -> int:
+    """色值只能来自 token 文件，样式里不许出现裸色。
+
+    一旦允许随手写十六进制，主题就分裂成两套：改 token 的地方不生效，
+    真正生效的是散落在组件里的那些字面量，最后没人知道界面到底用哪个色。
+    """
+    tokens, scan, deny = load_ui_rules(root)
+    if not scan or not deny:
+        print("[ui-tokens] 规则表缺失，无法判定（不要当成通过）", file=sys.stderr)
+        return 2
+
+    report = Report("ui-tokens")
+    files = paths if paths else walk_files(root)
+    checked = 0
+    for path in files:
+        if not any(rx.search(path) for rx in scan):
+            continue
+        if any(rx.search(path) for rx in tokens):
+            continue
+        checked += 1
+        text = read_work(root, path)
+        for idx, line in enumerate(text.splitlines(), start=1):
+            for rule_id, rx, note in deny:
+                if rx.search(line):
+                    report.add(path, idx, rule_id, note, line)
+    if not checked:
+        print("[ui-tokens] 跳过：没有需要检查的样式文件")
+    return report.finish()
+
+
+# ── 功能下线残留（retired） ──────────────────────────────────────────
+
+
+def load_retired(root: Path):
+    keywords: list[tuple[str, str]] = []
+    targets: list[tuple[str, str]] = []
+    path = root / "hooks/lib/retired-features.tsv"
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            cols = line.split("\t")
+            if len(cols) < 2:
+                continue
+            if cols[0] == "K":
+                keywords.append((cols[1].strip(), cols[2].strip() if len(cols) > 2 else ""))
+            elif cols[0] == "T":
+                targets.append((cols[1].strip(), cols[2].strip() if len(cols) > 2 else ""))
+    return keywords, targets
+
+
+def gate_retired(root: Path, mode: str, paths: list[str]) -> int:
+    """下线或推迟的功能，不得残留在登记表与打包清单里。
+
+    删代码时没人回头清清单，等到打包才炸——那种故障发生在最不该出错的时刻。
+    """
+    keywords, targets = load_retired(root)
+    if not keywords:
+        print("[retired] 跳过：下线登记表为空（有功能下线时再登记）")
+        return 0
+    if not targets:
+        print("[retired] 规则表缺少 T 行，无法判定（不要当成通过）", file=sys.stderr)
+        return 2
+
+    report = Report("retired")
+    for rel, note in targets:
+        path = root / rel
+        if not path.is_file():
+            report.add(rel, 0, "rt-target-missing",
+                       f"扫描目标不存在（改名后检查会静默失效）：{note}", "")
+            continue
+        text = read_work(root, rel).lower().replace("-", "_")
+        for keyword, reason in keywords:
+            if keyword.lower().replace("-", "_") in text:
+                report.add(rel, 0, "rt-remnant", f"仍残留已下线功能「{keyword}」（{reason}）", "")
+    return report.finish()
+
+
+# ── 启动路径凭据（startup-keychain） ─────────────────────────────────
+
+
+def rust_strip_comments(text: str) -> str:
+    """把 Rust 注释替换成等长空白，字符串原样保留。
+
+    两件事必须同时成立，否则判定会歪：
+    - 注释里的 API 名不算违规（注释经常写"这里不读钥匙串"），所以要抹掉；
+    - 字符串里的路径算违规（`Command::new("/usr/bin/security")` 就是真调用），所以不能抹。
+    """
+    out = list(text)
+    i, n = 0, len(text)
+
+    while i < n:
+        ch = text[i]
+
+        # 原始字符串 r"..." / r#"..."# / br#"..."#
+        level = 0
+        start = i
+        if ch == "r":
+            level = 1
+        elif ch == "b" and i + 1 < n and text[i + 1] == "r":
+            level = 2
+        if level:
+            j = i + level
+            hashes = 0
+            while j < n and text[j] == "#":
+                hashes += 1
+                j += 1
+            if j < n and text[j] == '"':
+                terminator = '"' + "#" * hashes
+                k = text.find(terminator, j + 1)
+                i = n if k < 0 else k + len(terminator)
+                continue
+            i = start + level
+            continue
+
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            i = j
+            continue
+
+        # 字符字面量与生命周期共用单引号，只有形如 'a' / '\n' 才当字面量跳过
+        if ch == "'":
+            m = re.match(r"'(?:\\.|[^\\'])'", text[i:])
+            i += m.end() if m else 1
+            continue
+
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            for p in range(i, j):
+                out[p] = " "
+            i = j
+            continue
+
+        if text.startswith("/*", i):
+            depth, j = 0, i
+            while j < n:
+                if text.startswith("/*", j):
+                    depth += 1
+                    j += 2
+                    continue
+                if text.startswith("*/", j):
+                    depth -= 1
+                    j += 2
+                    if depth == 0:
+                        break
+                    continue
+                j += 1
+            for p in range(i, min(j, n)):
+                if out[p] != "\n":
+                    out[p] = " "
+            i = j
+            continue
+
+        i += 1
+
+    return "".join(out)
+
+
+FN_RE = re.compile(r"\bfn\s+([A-Za-z_]\w*)\s*(?:<[^{;]*?>)?\s*\(")
+CALL_RE = re.compile(r"\b([A-Za-z_]\w*)\s*(?:::\s*)?\(")
+NOT_CALLS = frozenset(
+    {"if", "while", "for", "match", "return", "Some", "Ok", "Err", "None", "loop",
+     "async", "await", "move", "fn", "let", "vec", "format", "println", "write",
+     "unwrap", "expect", "map", "and_then", "unwrap_or", "to_string", "into"}
+)
+
+
+def _brace_body(text: str, open_index: int) -> tuple[int, int]:
+    """从 `{` 开始找配对的 `}`，返回 (起始, 结束) 的下标。"""
+    depth = 0
+    for i in range(open_index, len(text)):
+        ch = text[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return open_index, i + 1
+    return open_index, len(text)
+
+
+def rust_functions(path: str, text: str) -> list[tuple[str, int, int, str, str, str]]:
+    """列出文件里的函数：[(名字, 函数起始行, 正文起始行, 调用用正文, 路径, 命中用正文)]。
+
+    调用用正文抹掉字符串（避免把字符串里的同名词当调用）；
+    命中用正文保留字符串（`Command::new("/usr/bin/security")` 必须能被看见）。
+    跳过 trait 里的声明（`fn f();`），那种没有函数体，追进去会误判。
+    """
+    uncommented = rust_strip_comments(text)
+    calls_text = blank_strings(uncommented)
+    result: list[tuple[str, int, int, str, str, str]] = []
+
+    for m in FN_RE.finditer(calls_text):
+        brace = calls_text.find("{", m.end())
+        if brace < 0:
+            continue
+        if calls_text.find(";", m.end(), brace) >= 0:
+            continue
+        start, end = _brace_body(calls_text, brace)
+        line = calls_text.count("\n", 0, m.start()) + 1
+        body_line = calls_text.count("\n", 0, start) + 1
+        result.append(
+            (m.group(1), line, body_line, calls_text[start:end], path, uncommented[start:end])
+        )
+    return result
+
+
+def load_startup_rules(root: Path):
+    entry_rx: list[tuple[re.Pattern, str]] = []
+    api: list[tuple[str, re.Pattern, str]] = []
+
+    entry_path = root / "hooks/lib/startup-keychain-entry.tsv"
+    if entry_path.is_file():
+        for line in entry_path.read_text(encoding="utf-8-sig").splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            cols = line.split("\t")
+            if len(cols) < 2:
+                continue
+            entry_rx.append((re.compile(cols[1]), cols[2] if len(cols) > 2 else ""))
+
+    api_path = root / "hooks/lib/startup-keychain-api.tsv"
+    if api_path.is_file():
+        for line in api_path.read_text(encoding="utf-8-sig").splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            cols = line.split("\t")
+            if len(cols) < 3:
+                continue
+            api.append((cols[1], re.compile(cols[2]), cols[3] if len(cols) > 3 else ""))
+    return entry_rx, api
+
+
+def load_startup_allow(root: Path) -> tuple[dict, list[str]]:
+    allow: dict[tuple[str, str, str], str] = {}
+    problems: list[str] = []
+    path = root / "hooks/lib/startup-keychain-allow.tsv"
+    if not path.is_file():
+        return allow, problems
+    for lineno, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = line.split("\t")
+        if len(cols) < 4:
+            problems.append(f"hooks/lib/startup-keychain-allow.tsv:{lineno} 需要 4 列（路径/函数/规则/理由）")
+            continue
+        reason = cols[3].strip()
+        if len(reason) < 8:
+            problems.append(f"hooks/lib/startup-keychain-allow.tsv:{lineno} 理由太短，等于没写")
+            continue
+        allow[(norm(cols[0]), cols[1].strip(), cols[2].strip())] = reason
+    return allow, problems
+
+
+def gate_startup_keychain(root: Path, mode: str, paths: list[str], max_depth: int = 8) -> int:
+    """启动入口的调用链里出现凭据读取即失败。
+
+    判定看的是「从启动入口出发能不能走到」，不是「文件里有没有这个词」：
+    挂载流程里读钥匙串是正常的，启动流程里读才会弹授权框。
+    """
+    entry_rx, api = load_startup_rules(root)
+    if not entry_rx or not api:
+        print("[startup-keychain] 规则表缺失，无法判定（不要当成通过）", file=sys.stderr)
+        return 2
+
+    allow, problems = load_startup_allow(root)
+    report = Report("startup-keychain")
+    for problem in problems:
+        report.add(problem.split(":")[0], 0, "sk-allow-invalid", problem, "")
+
+    sources = paths if paths else [p for p in file_list(root, "all", []) if p.endswith(".rs")]
+    sources = [p for p in sources if p.endswith(".rs") and not is_fixture(p)
+               and "/target/" not in f"/{p}"]
+    if not sources:
+        if report.errors:
+            return report.finish()
+        print("[startup-keychain] 跳过：仓库内没有 Rust 源码（门禁在写入首个 .rs 后开始生效）")
+        return 0
+
+    functions: dict[str, list[tuple[str, int, int, str, str, str]]] = {}
+    for path in sources:
+        text = read_work(root, path)
+        for fn in rust_functions(path, text):
+            functions.setdefault(fn[0], []).append(fn)
+
+    entries = [fn for fns in functions.values() for fn in fns
+               if any(rx.search(fn[4]) for rx, _ in entry_rx)]
+    if not entries:
+        report.add("hooks/lib/startup-keychain-entry.tsv", 0, "sk-no-entry",
+                   "没有文件命中启动入口规则，门禁在此处会空转", "")
+        return report.finish()
+
+    seen: set[tuple[str, int]] = set()
+    parents: dict[tuple[str, int], tuple[str, int] | None] = {}
+    frontier = [(fn, None) for fn in entries]
+    depth = 0
+
+    while frontier and depth <= max_depth:
+        nxt = []
+        for (name, line, body_line, body, path, api_body), parent in frontier:
+            key = (path, line)
+            if key in seen:
+                continue
+            seen.add(key)
+            parents[key] = parent
+
+            for rule_id, rx, note in api:
+                hit = rx.search(api_body)
+                if not hit:
+                    continue
+                if (norm(path), name, rule_id) in allow:
+                    continue
+                chain = " → ".join(f"{Path(p).name}:{n}" for p, n in _chain(key, parents))
+                hit_line = body_line + api_body.count("\n", 0, hit.start())
+                report.add(path, hit_line, rule_id, f"{note}｜{chain}", "")
+
+            for call in CALL_RE.finditer(body):
+                callee = call.group(1)
+                if callee in NOT_CALLS:
+                    continue
+                for fn in functions.get(callee, []):
+                    if (fn[4], fn[1]) not in seen:
+                        nxt.append((fn, key))
+        frontier = nxt
+        depth += 1
+
+    return report.finish()
+
+
+def _chain(key, parents) -> list[tuple[str, int]]:
+    out = [key]
+    seen = {key}
+    while True:
+        parent = parents.get(out[-1])
+        if parent is None or parent in seen:
+            break
+        out.append(parent)
+        seen.add(parent)
+    return list(reversed(out))
+
+
+# ── 规则文档防漂移（rule-index） ─────────────────────────────────────
+
+REF_RE = re.compile(
+    r"(?<![\w/.-])((?:files|docs|hooks|server|scripts|design|spikes)/[\w\-./]+\.(?:md|tsv|py|rs|toml|sh|yml|yaml|json|css))"
+)
+SECTION_RE = re.compile(r"^(#{2,4})\s+(\d+(?:\.\d+)*)\.?\s+(.*)$")
+ADR_RE = re.compile(r"^##\s+ADR-(\d{3})\b(.*)$")
+MOVED_RE = re.compile(r"已迁出|已移除|已删除|见\s|指针")
+
+
+def load_rule_index_config(root: Path):
+    docs: list[tuple[str, str]] = []
+    scans: list[tuple[str, str]] = []
+    examples: list[re.Pattern] = []
+    pending: dict[str, str] = {}
+    path = root / "hooks/lib/rule-index-rules.tsv"
+    if not path.is_file():
+        return docs, scans, examples, pending
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = line.split("\t")
+        kind = cols[0].strip()
+        if kind == "DOC" and len(cols) >= 2:
+            docs.append((cols[1].strip(), cols[2].strip() if len(cols) > 2 else ""))
+        elif kind == "SCAN" and len(cols) >= 2:
+            scans.append((cols[1].strip(), cols[2].strip() if len(cols) > 2 else ""))
+        elif kind == "EXAMPLE" and len(cols) >= 2:
+            examples.append(re.compile(cols[1].strip()))
+        elif kind == "PENDING" and len(cols) >= 3:
+            pending[cols[1].strip()] = cols[2].strip()
+    return docs, scans, examples, pending
+
+
+def gate_rule_index(root: Path, mode: str, paths: list[str]) -> int:
+    """规则文档的编号与引用必须自洽。
+
+    编号重复的后果不是排版难看：两处写同一个章节号，改了一处，另一处就变成
+    「按旧规则干活」的陷阱；引用的路径写错则更隐蔽——读者点不到，也不知道该信哪份。
+    """
+    docs, scans, examples, pending = load_rule_index_config(root)
+    if not docs and not scans:
+        print("[rule-index] 规则索引配置为空，无法判定（不要当成通过）", file=sys.stderr)
+        return 2
+
+    report = Report("rule-index")
+    section_owner: dict[str, tuple[str, int]] = {}
+    adr_owner: dict[str, tuple[str, int]] = {}
+
+    def scan_doc(rel: str, want_sections: bool) -> None:
+        path = root / rel
+        if not path.is_file():
+            report.add(rel, 0, "ri-doc-missing", "配置里列出的文档不存在", "")
+            return
+        for idx, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
+            adr = ADR_RE.match(line)
+            if adr:
+                if adr.group(1) in adr_owner:
+                    other, oline = adr_owner[adr.group(1)]
+                    report.add(rel, idx, "ri-adr-dup",
+                               f"ADR-{adr.group(1)} 已在 {other}:{oline} 定义", line)
+                else:
+                    adr_owner[adr.group(1)] = (rel, idx)
+
+            if want_sections:
+                sec = SECTION_RE.match(line)
+                if sec and not MOVED_RE.search(sec.group(3)):
+                    sid = sec.group(2)
+                    if sid in section_owner:
+                        other, oline = section_owner[sid]
+                        report.add(rel, idx, "ri-section-dup",
+                                   f"章节 {sid} 已在 {other}:{oline} 定义", line)
+                    else:
+                        section_owner[sid] = (rel, idx)
+
+            for m in REF_RE.finditer(line):
+                ref = m.group(1)
+                if any(rx.search(ref) for rx in examples):
+                    continue
+                if (root / ref).exists():
+                    if ref in pending:
+                        report.add(rel, idx, "ri-pending-stale",
+                                   f"引用已存在，请从 PENDING 表删掉：{ref}", pending[ref])
+                    continue
+                if ref in pending:
+                    report.warns += 1
+                    continue
+                report.add(rel, idx, "ri-ref-missing", f"引用路径不存在：{ref}", line.strip())
+
+    for rel, _note in docs:
+        scan_doc(rel, True)
+    for rel, _note in scans:
+        scan_doc(rel, False)
+
+    return report.finish()
+
+
 def run_chain(root: Path, mode: str) -> int:
+    # 先查钩子本身是否真的在跑：它失效时后面的结论都不成立
+    code = gate_hygiene(root, mode, [])
+    if code:
+        return code
     code = gate_repo(root, mode, [])
     if code:
         return code
@@ -1443,6 +2106,22 @@ def run_chain(root: Path, mode: str) -> int:
         return code
     # 文件名与是否入库无关，始终扫整个工作区
     code = gate_naming(root, "all", [])
+    if code:
+        return code
+    code = gate_rule_index(root, "all", [])
+    if code:
+        return code
+    code = gate_size(root, "all", [])
+    if code:
+        return code
+    code = gate_ui_tokens(root, "all", [])
+    if code:
+        return code
+    code = gate_retired(root, "all", [])
+    if code:
+        return code
+    # 启动路径是跨文件属性，只跑「已改动文件」等于没查
+    code = gate_startup_keychain(root, "all", [])
     if code:
         return code
     return gate_comment(root, mode, [])
@@ -1537,6 +2216,18 @@ def main(argv: list[str]) -> int:
         return gate_privacy(root, mode, paths, message_file)
     if cmd == "repo":
         return gate_repo(root, mode, paths)
+    if cmd == "rule-index":
+        return gate_rule_index(root, mode, paths)
+    if cmd == "hygiene":
+        return gate_hygiene(root, mode, paths)
+    if cmd == "size":
+        return gate_size(root, mode, paths)
+    if cmd == "ui-tokens":
+        return gate_ui_tokens(root, mode, paths)
+    if cmd == "retired":
+        return gate_retired(root, mode, paths)
+    if cmd == "startup-keychain":
+        return gate_startup_keychain(root, mode, paths)
     if cmd == "testlock":
         return gate_testlock(root, mode, paths, message_file)
     if cmd == "oracleack":

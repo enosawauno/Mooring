@@ -1,0 +1,13 @@
+﻿# 文件规模门禁：阈值表
+# 列：类别 <TAB> 路径正则 <TAB> error 阈值 <TAB> warn 阈值
+# 自上而下首个命中生效，所以测试文件必须排在源码前面。
+# 计数跳过空行与纯注释行（对齐 ESLint max-lines 语义）。
+# 修改后必须跑：python3 hooks/selftest.py size
+
+test	(?:^|/)test_[^/]*\.py$	1200	800
+test	(?:^|/)[^/]*_test\.(?:py|rs)$	1200	800
+test	(?:^|/)tests?/.*\.(?:py|rs|ts)$	1200	800
+code	\.rs$	800	500
+script	\.py$	600	400
+style	\.(?:css|scss|html)$	1200	800
+doc	\.md$	600	400
