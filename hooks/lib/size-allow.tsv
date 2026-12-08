@@ -6,5 +6,5 @@
 # 上限比当前行数松 10% 以上时会给 warn，提醒收紧。
 
 files/internal/quality-gates.md	760	门禁细则单册，拆开会打断跨条引用，暂留一册
-hooks/mooring_gate.py	1920	各道门禁实现集中一处，拆分要按门禁切模块，排在下次重构
+hooks/mooring_gate.py	1922	各道门禁实现集中一处，拆分要按门禁切模块；新增私有面跳过分支净增 2 行
 hooks/selftest.py	850	用例随门禁增加，按门禁拆成目录后再收紧

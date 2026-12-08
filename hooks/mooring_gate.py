@@ -2045,11 +2045,19 @@ def gate_rule_index(root: Path, mode: str, paths: list[str]) -> int:
     section_owner: dict[str, tuple[str, int]] = {}
     adr_owner: dict[str, tuple[str, int]] = {}
 
+    # 私有面不入库：整个 files/ 都没检出时这是公开面克隆，配置项跳过；检出后缺失即真漂移。
+    private_tree_absent = not (root / "files").is_dir()
+    skipped_private = 0
+
     def scan_doc(rel: str, want_sections: bool) -> None:
-        path = root / rel
-        if not path.is_file():
-            report.add(rel, 0, "ri-doc-missing", "配置里列出的文档不存在", "")
+        nonlocal skipped_private
+        if not (root / rel).is_file():
+            if private_tree_absent and rel.startswith(PRIVATE_PUSH_PATHS):
+                skipped_private += 1
+            else:
+                report.add(rel, 0, "ri-doc-missing", "配置里列出的文档不存在", "")
             return
+        path = root / rel
         for idx, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
             adr = ADR_RE.match(line)
             if adr:
@@ -2089,6 +2097,9 @@ def gate_rule_index(root: Path, mode: str, paths: list[str]) -> int:
         scan_doc(rel, True)
     for rel, _note in scans:
         scan_doc(rel, False)
+
+    if skipped_private:
+        print(f"[rule-index] 跳过 {skipped_private} 处私有面文档：未检出 files/（公开面克隆）")
 
     return report.finish()
 

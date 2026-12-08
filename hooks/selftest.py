@@ -779,6 +779,21 @@ def run_rule_index(work: Path) -> None:
     _put(no_cfg, "files/internal/a.md", "## 1. 总则\n")
     expect_code("缺少索引配置时拒绝判定", 2, mg.gate_rule_index, no_cfg, "all", [])
 
+    # 公开面克隆：整个 files/ 都不在，私有面配置项只能跳过。若在这里失败，
+    # 任何人 clone 公开仓库跑一遍门禁，第一眼看到的就是红的。
+    pub = work / "ri-public"
+    _put(pub, "hooks/lib/rule-index-rules.tsv",
+         "DOC\tfiles/internal/a.md\t私有核心\nSCAN\tAGENTS.md\t私有常驻规则\n")
+    out = expect_code("公开面克隆缺私有文档时跳过", 0, mg.gate_rule_index, pub, "all", [])
+    expect_hit("跳过要说明跳过了什么", r"跳过 2 处私有面文档", out)
+
+    # 反过来：私有面已经检出，再说「文档不存在」就是真漂移，不能跟着放过。
+    drift = work / "ri-drift"
+    _put(drift, "hooks/lib/rule-index-rules.tsv", "DOC\tfiles/internal/a.md\t私有核心\n")
+    _put(drift, "files/internal/keep.md", "## 1. 占位，证明私有面已检出\n")
+    out = expect_code("私有面已检出但文档缺失即失败", 1, mg.gate_rule_index, drift, "all", [])
+    expect_hit("缺失被点名", r"ri-doc-missing", out)
+
 
 # ── startup-keychain ─────────────────────────────────────────────────
 
