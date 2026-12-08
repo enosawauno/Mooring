@@ -1,0 +1,240 @@
+//! 配置解析：JSON 本身，以及把它读成目标。
+//!
+//! 这份文件由人手改，所以两条判据：**写错要能指到位置**，**写歪不能被静默忽略**。
+//! 前者靠字节偏移，后者靠「认不出的字段直接报错」——`mount_point` 少一个字母如果被放过，
+//! 程序会拿空挂载点去跑，而人以为自己写对了。
+
+use mooring_cli::json::{self, Value};
+use mooring_cli::{parse, TargetConfig};
+use mooring_core::{Intent, Interval};
+
+fn parse_json(text: &str) -> Value {
+    json::parse(text).expect("应当解析成功")
+}
+
+// ── JSON ──────────────────────────────────────────────────────────────
+
+#[test]
+fn reads_the_six_kinds_of_value() {
+    let value = parse_json(r#"{"a":null,"b":true,"c":false,"d":1.5,"e":"text","f":[1,2]}"#);
+    assert_eq!(value.get("a"), Some(&Value::Null));
+    assert_eq!(value.get("b"), Some(&Value::Bool(true)));
+    assert_eq!(value.get("c"), Some(&Value::Bool(false)));
+    assert_eq!(value.get("d").and_then(Value::as_num), Some(1.5));
+    assert_eq!(value.get("e").and_then(Value::as_str), Some("text"));
+    assert_eq!(value.get("f").and_then(Value::as_arr).map(<[_]>::len), Some(2));
+}
+
+#[test]
+fn nested_objects_and_empty_collections() {
+    let value = parse_json(r#"{"a":{"b":[{"c":{}},[]]}}"#);
+    let inner = value
+        .get("a")
+        .and_then(|v| v.get("b"))
+        .and_then(Value::as_arr)
+        .expect("应当有数组");
+    assert_eq!(inner.len(), 2);
+    assert_eq!(inner[0].get("c"), Some(&Value::Obj(Vec::new())));
+}
+
+#[test]
+fn strings_carry_escapes_and_chinese() {
+    let value = parse_json(r#"{"s":"行\n制表\t引号\"反斜杠\\斜杠\/\u4e2d"}"#);
+    assert_eq!(
+        value.get("s").and_then(Value::as_str),
+        Some("行\n制表\t引号\"反斜杠\\斜杠/中")
+    );
+}
+
+#[test]
+fn numbers_accept_signs_and_exponents() {
+    for text in ["-1", "0", "12", "-0.5", "1e3", "2.5E-2"] {
+        assert!(
+            json::parse(text).expect("应当解析成功").as_num().is_some(),
+            "{text} 应当读成数字"
+        );
+    }
+}
+
+#[test]
+fn whitespace_anywhere_between_tokens_is_fine() {
+    let value = parse_json("{\n\t\"a\" : [ 1 , 2 ]\r\n}");
+    assert_eq!(value.get("a").and_then(Value::as_arr).map(<[_]>::len), Some(2));
+}
+
+#[test]
+fn garbage_after_the_value_is_rejected() {
+    // 静默忽略尾部等于把「文件被拼过两遍」当成正常，第二份配置永远不生效。
+    let err = json::parse("{\"a\":1} {\"b\":2}").expect_err("应当报错");
+    assert!(err.what.contains("多余"), "{}", err.what);
+}
+
+#[test]
+fn an_unterminated_string_is_rejected() {
+    assert!(json::parse("{\"a\":\"没有收尾}").is_err());
+}
+
+#[test]
+fn a_raw_control_character_in_a_string_is_rejected() {
+    // 裸 TAB 会让后面所有偏移都错，报错就指不到真位置。
+    assert!(json::parse("{\"a\":\"x\ty\"}").is_err());
+}
+
+#[test]
+fn a_duplicate_key_is_rejected() {
+    let err = json::parse("{\"a\":1,\"a\":2}").expect_err("应当报错");
+    assert!(err.what.contains("重复"), "{}", err.what);
+}
+
+#[test]
+fn an_unknown_escape_is_rejected() {
+    assert!(json::parse(r#"{"a":"\q"}"#).is_err());
+}
+
+#[test]
+fn the_error_points_at_a_byte_offset() {
+    let err = json::parse("{\"a\":}").expect_err("应当报错");
+    assert!(err.offset > 0, "要有位置");
+    assert!(err.to_string().contains("第"), "{}", err);
+}
+
+// ── 配置 ──────────────────────────────────────────────────────────────
+
+const FULL: &str = r#"{
+  "targets": [
+    {
+      "id": "media",
+      "host": "nas",
+      "share": "media",
+      "mountpoint": "/mnt/media",
+      "username": "someone",
+      "interval": 30,
+      "enabled": true,
+      "intent": "unmounted",
+      "auto_mount": false
+    }
+  ]
+}"#;
+
+fn one_target(text: &str) -> TargetConfig {
+    let config = parse(text).expect("应当解析成功");
+    assert_eq!(config.targets.len(), 1);
+    config.targets.into_iter().next().expect("有一个")
+}
+
+#[test]
+fn a_full_target_round_trips() {
+    let target = one_target(FULL);
+    assert_eq!(target.id, "media");
+    assert_eq!(target.host, "nas");
+    assert_eq!(target.share, "media");
+    assert_eq!(target.mountpoint.to_string_lossy(), "/mnt/media");
+    assert_eq!(target.username, "someone");
+    assert_eq!(target.interval, Interval::Secs30);
+    assert!(target.enabled);
+    assert_eq!(target.intent, Intent::Unmounted);
+    assert!(!target.auto_mount);
+}
+
+#[test]
+fn only_the_four_identity_fields_are_required() {
+    let target = one_target(
+        r#"{"targets":[{"id":"a","host":"h","share":"s","mountpoint":"/mnt/a"}]}"#,
+    );
+    assert_eq!(target.username, "", "缺省不带账号");
+    assert_eq!(target.interval, Interval::Secs15, "缺省走快档");
+    assert!(target.enabled);
+    assert_eq!(target.intent, Intent::Mounted);
+    assert!(target.auto_mount);
+}
+
+#[test]
+fn a_misspelled_field_is_an_error_not_a_default() {
+    // 这是本文件的主要防线：字段名写错被忽略，程序会拿默认值跑，而人以为配好了。
+    let err = parse(
+        r#"{"targets":[{"id":"a","host":"h","share":"s","mount_point":"/mnt/a"}]}"#,
+    )
+    .expect_err("应当报错");
+    assert!(err.contains("mount_point"), "{err}");
+}
+
+#[test]
+fn an_unknown_top_level_field_is_an_error() {
+    let err = parse(r#"{"targets":[],"extra":1}"#).expect_err("应当报错");
+    assert!(err.contains("extra"), "{err}");
+}
+
+#[test]
+fn missing_identity_fields_are_named() {
+    for missing in ["id", "host", "share", "mountpoint"] {
+        let json = match missing {
+            "id" => r#"{"targets":[{"host":"h","share":"s","mountpoint":"/mnt/a"}]}"#,
+            "host" => r#"{"targets":[{"id":"a","share":"s","mountpoint":"/mnt/a"}]}"#,
+            "share" => r#"{"targets":[{"id":"a","host":"h","mountpoint":"/mnt/a"}]}"#,
+            _ => r#"{"targets":[{"id":"a","host":"h","share":"s"}]}"#,
+        };
+        let err = parse(json).expect_err("应当报错");
+        assert!(err.contains(missing), "错误里要点名 {missing}，实际：{err}");
+    }
+}
+
+#[test]
+fn an_empty_string_is_not_a_value() {
+    let err = parse(r#"{"targets":[{"id":"a","host":"  ","share":"s","mountpoint":"/mnt/a"}]}"#)
+        .expect_err("应当报错");
+    assert!(err.contains("host"), "{err}");
+}
+
+#[test]
+fn interval_only_accepts_two_values() {
+    let err = parse(
+        r#"{"targets":[{"id":"a","host":"h","share":"s","mountpoint":"/mnt/a","interval":10}]}"#,
+    )
+    .expect_err("应当报错");
+    assert!(err.contains("15 或 30"), "{err}");
+    // 写成字符串也算错：那说明人以为它是个标签而不是数字。
+    assert!(parse(
+        r#"{"targets":[{"id":"a","host":"h","share":"s","mountpoint":"/mnt/a","interval":"30"}]}"#
+    )
+    .is_err());
+}
+
+#[test]
+fn intent_only_accepts_two_words() {
+    let err = parse(
+        r#"{"targets":[{"id":"a","host":"h","share":"s","mountpoint":"/mnt/a","intent":"maybe"}]}"#,
+    )
+    .expect_err("应当报错");
+    assert!(err.contains("mounted"), "{err}");
+}
+
+#[test]
+fn duplicate_ids_are_rejected() {
+    // 时间线与诊断都靠 id 认人，重名之后两条记录分不开。
+    let err = parse(
+        r#"{"targets":[
+            {"id":"a","host":"h","share":"s","mountpoint":"/mnt/a"},
+            {"id":"a","host":"h2","share":"s2","mountpoint":"/mnt/b"}
+        ]}"#,
+    )
+    .expect_err("应当报错");
+    assert!(err.contains("重复"), "{err}");
+}
+
+#[test]
+fn an_empty_target_list_is_rejected() {
+    let err = parse(r#"{"targets":[]}"#).expect_err("应当报错");
+    assert!(err.contains("空"), "{err}");
+}
+
+#[test]
+fn the_top_level_must_be_an_object() {
+    assert!(parse("[]").is_err());
+    assert!(parse(r#""text""#).is_err());
+}
+
+#[test]
+fn errors_from_the_parser_are_passed_through_with_position() {
+    let err = parse("{\"targets\": [ }").expect_err("应当报错");
+    assert!(err.contains("字节"), "{err}");
+}

@@ -97,6 +97,11 @@ pub enum Command {
     Persist(TargetId, Intent),
 }
 
+/// 没给策略时的默认档。只在策略表短于目标表时兜底，正常配置不会走到。
+const DEFAULT_POLICY: Policy = Policy {
+    interval: crate::state::Interval::Secs15,
+};
+
 /// 缓存窗内复用的探针结论。默认 10 秒：比最短的基础间隔还短，所以最多省掉一轮。
 const DEFAULT_CACHE_WINDOW: Duration = Duration::from_secs(10);
 
@@ -119,7 +124,6 @@ struct Slot {
 pub struct Scheduler {
     goals: Vec<Goal>,
     slots: Vec<Slot>,
-    policy: Policy,
     cache: HashMap<String, (Tick, ProbeOutcome)>,
     cache_window: Duration,
 }
@@ -139,29 +143,42 @@ impl Scheduler {
     /// 不该由程序替他改回来。这条靠落盘的意图表守着，没有它，一次重启就会把所有手动
     /// 弹出的卷全部挂回去。
     pub fn restore(goals: Vec<Goal>, policy: Policy, intent: impl Fn(&Goal) -> Intent) -> Self {
+        let policies = vec![policy; goals.len()];
+        Scheduler::restore_with(goals, policies, intent)
+    }
+
+    /// 同上，但每个目标可以有自己的间隔档：配置里 `interval` 是逐目标写的。
+    pub fn restore_with(
+        goals: Vec<Goal>,
+        policies: Vec<Policy>,
+        intent: impl Fn(&Goal) -> Intent,
+    ) -> Self {
         let slots = goals
             .iter()
-            .map(|goal| match intent(goal) {
-                Intent::Mounted => Slot {
-                    machine: Machine::new(State::Adrift, policy),
-                    next_probe: Some(Tick::ZERO),
-                    probing: false,
-                    acting: false,
-                    mounted: false,
-                },
-                Intent::Unmounted => Slot {
-                    machine: Machine::new(State::Unmoored, policy),
-                    next_probe: None,
-                    probing: false,
-                    acting: false,
-                    mounted: false,
-                },
+            .enumerate()
+            .map(|(index, goal)| {
+                let policy = policies.get(index).copied().unwrap_or(DEFAULT_POLICY);
+                match intent(goal) {
+                    Intent::Mounted => Slot {
+                        machine: Machine::new(State::Adrift, policy),
+                        next_probe: Some(Tick::ZERO),
+                        probing: false,
+                        acting: false,
+                        mounted: false,
+                    },
+                    Intent::Unmounted => Slot {
+                        machine: Machine::new(State::Unmoored, policy),
+                        next_probe: None,
+                        probing: false,
+                        acting: false,
+                        mounted: false,
+                    },
+                }
             })
             .collect();
         Scheduler {
             goals,
             slots,
-            policy,
             cache: HashMap::new(),
             cache_window: DEFAULT_CACHE_WINDOW,
         }
@@ -361,7 +378,8 @@ impl Scheduler {
         }
         self.slots[id.0].probing = true;
         // 在途期间也要有下一个时刻：探针线程万一回不来，到点才能靠「还没回来」告警。
-        self.slots[id.0].next_probe = Some(now.plus(self.policy.base()));
+        let base = self.slots[id.0].machine.policy().base();
+        self.slots[id.0].next_probe = Some(now.plus(base));
         out.push(Command::Probe(id));
     }
 

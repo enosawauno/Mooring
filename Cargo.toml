@@ -4,6 +4,7 @@ members = [
     "crates/mooring-core",
     "crates/mooring-platform-mac",
     "crates/mooring-platform-win",
+    "crates/mooring-cli",
 ]
 
 [workspace.package]

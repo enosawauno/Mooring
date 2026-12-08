@@ -1,0 +1,20 @@
+[package]
+name = "mooring-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "无人值守巡检入口：读配置、起引擎、按秒打点"
+
+[[bin]]
+name = "mooring"
+path = "src/main.rs"
+
+[dependencies]
+mooring-core = { path = "../mooring-core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+mooring-platform-mac = { path = "../mooring-platform-mac" }
+
+[target.'cfg(windows)'.dependencies]
+mooring-platform-win = { path = "../mooring-platform-win" }

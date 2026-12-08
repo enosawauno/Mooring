@@ -89,6 +89,14 @@ impl Intents {
         Intents { map, damaged: false }
     }
 
+    /// 表里有没有这个目标的记录。用来分辨「没写过」与「写的是挂载」。
+    pub fn find(&self, goal: &Goal) -> Option<Intent> {
+        if self.damaged {
+            return Some(Intent::Unmounted);
+        }
+        self.map.get(&key(goal)).copied()
+    }
+
     /// 这个目标的意图。查不到就是「挂载」：配置里写了它，就按它挂着。
     pub fn of(&self, goal: &Goal) -> Intent {
         if self.damaged {

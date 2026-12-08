@@ -78,7 +78,8 @@ impl<P: Platform + 'static> Engine<P> {
         policy: Policy,
         recorder: Arc<dyn Recorder>,
     ) -> Self {
-        Engine::build(platform, goals, policy, recorder, |_| Intent::Mounted)
+        let policies = vec![policy; goals.len()];
+        Engine::build(platform, goals, policies, recorder, |_| Intent::Mounted)
     }
 
     /// 起一个引擎，并沿用上次落盘的用户意图。
@@ -92,19 +93,31 @@ impl<P: Platform + 'static> Engine<P> {
         recorder: Arc<dyn Recorder>,
         intents: &crate::store::Intents,
     ) -> Self {
-        Engine::build(platform, goals, policy, recorder, |goal| intents.of(goal))
+        let policies = vec![policy; goals.len()];
+        Engine::build(platform, goals, policies, recorder, |goal| intents.of(goal))
+    }
+
+    /// 每个目标带自己的间隔档，并沿用上次落盘的意图。配置是逐目标写间隔的，走这条。
+    pub fn start_with(
+        platform: P,
+        goals: Vec<Goal>,
+        policies: Vec<Policy>,
+        recorder: Arc<dyn Recorder>,
+        intents: &crate::store::Intents,
+    ) -> Self {
+        Engine::build(platform, goals, policies, recorder, |goal| intents.of(goal))
     }
 
     fn build(
         platform: P,
         goals: Vec<Goal>,
-        policy: Policy,
+        policies: Vec<Policy>,
         recorder: Arc<dyn Recorder>,
         intent: impl Fn(&Goal) -> Intent,
     ) -> Self {
         let ctx = Arc::new(Ctx {
             platform: Arc::new(platform),
-            sched: Mutex::new(Scheduler::restore(goals, policy, intent)),
+            sched: Mutex::new(Scheduler::restore_with(goals, policies, intent)),
             recorder,
         });
         let (tx, rx) = channel();
@@ -236,9 +249,9 @@ fn round<P: Platform>(ctx: &Arc<Ctx<P>>, now: Tick, table: Option<&[MountEntry]>
     let previous = sched.snapshot();
     let mounts: Vec<_> = sched.goals().iter().map(|g| g.mountpoint.clone()).collect();
     let mut out = sched.on_table(now, |id| match table {
-        Some(entries) => entries
-            .iter()
-            .any(|entry| entry.mountpoint == mounts[id.0]),
+        // 比较规则走核心层那一份，不要在这里自己写 `==`：内核报的是真实路径，配置里写的
+        // 常是软链那一条，直接比会把挂着的卷判成没挂，然后去挂一个已经挂着的挂载点。
+        Some(entries) => platform::mount_present(entries, &mounts[id.0]),
         // 表读不到就不敢断言「不在」：那会把全绿判断成全掉，触发一轮重挂。
         None => previous[id.0].mounted,
     });

@@ -128,21 +128,7 @@ pub fn cstr(bytes: &[u8]) -> String {
 /// 是因为解整条要 `stat` 挂载点本身——那正是死挂载上会卡在不可中断睡眠里的调用。
 /// 父目录是普通目录，解它只碰本地元数据。
 pub fn mount_present(mounts: &[MountEntry], mountpoint: &Path) -> bool {
-    let want = normalize(mountpoint);
-    let want: Vec<_> = want.components().collect();
-    mounts
-        .iter()
-        .any(|entry| entry.mountpoint.components().eq(want.iter().copied()))
-}
-
-fn normalize(path: &Path) -> PathBuf {
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => match parent.canonicalize() {
-            Ok(parent) => parent.join(name),
-            // 解不开就按原样比：宁可判「没挂」也不要凭空造一条路径出来。
-            Err(_) => path.to_path_buf(),
-        },
-        // 根目录，或以 `..` 结尾这类没有最后一段的路径。
-        _ => path.to_path_buf(),
-    }
+    // 规则住在核心层：调度器判「还在不在」用的是同一条，两份实现必然分叉——这一处已经
+    // 分叉过一次，代价是挂着的卷被判成没挂，然后去挂一个已经挂着的挂载点。
+    mooring_core::platform::mount_present(mounts, mountpoint)
 }

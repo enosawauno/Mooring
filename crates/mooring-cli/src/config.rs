@@ -1,0 +1,167 @@
+//! 配置：一份 JSON，字段见架构文档。
+//!
+//! 解析是**严格**的：认不出的键直接报错。理由是这份文件由本程序读、由人手改，字段名写错
+//! 一个字母（`mount_point`）如果被静默忽略，程序会拿一个空挂载点去跑，而人以为自己写对了。
+//! 多写一个字段会被拒绝，比少读一个字段安全。
+
+use std::path::PathBuf;
+
+use mooring_core::{Intent, Interval};
+
+use crate::json::{self, Value};
+
+/// 一份配置。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    pub targets: Vec<TargetConfig>,
+}
+
+/// 一个目标。
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetConfig {
+    /// 稳定标识，用于时间线与命令行。改地址不变。
+    pub id: String,
+    pub host: String,
+    pub share: String,
+    pub mountpoint: PathBuf,
+    pub username: String,
+    pub interval: Interval,
+    pub enabled: bool,
+    /// 初始意图。状态文件里有记录时以状态文件为准——人点出来的「此刻不要」不该被
+    /// 一份可能被 Git 回滚的配置覆盖。
+    pub intent: Intent,
+    pub auto_mount: bool,
+}
+
+/// 读一份配置文本。错误消息带字节偏移，手改时按位置找。
+pub fn parse(text: &str) -> Result<Config, String> {
+    let root = json::parse(text).map_err(|err| err.to_string())?;
+    let fields = root
+        .as_obj()
+        .ok_or_else(|| format!("顶层应该是对象，实际是{}", root.kind()))?;
+
+    let mut targets = Vec::new();
+    let mut seen_ids: Vec<String> = Vec::new();
+    for (name, value) in fields {
+        match name.as_str() {
+            "targets" => {
+                let items = value
+                    .as_arr()
+                    .ok_or_else(|| format!("`targets` 应该是数组，实际是{}", value.kind()))?;
+                for (index, item) in items.iter().enumerate() {
+                    let target = target(item).map_err(|err| format!("第 {index} 个目标：{err}"))?;
+                    if seen_ids.contains(&target.id) {
+                        return Err(format!("`id` 重复了：{}", target.id));
+                    }
+                    seen_ids.push(target.id.clone());
+                    targets.push(target);
+                }
+            }
+            other => return Err(format!("认不出的顶层字段 `{other}`")),
+        }
+    }
+    if targets.is_empty() {
+        return Err("`targets` 是空的：没有目标就没有可巡检的东西".to_string());
+    }
+    Ok(Config { targets })
+}
+
+fn target(value: &Value) -> Result<TargetConfig, String> {
+    let fields = value
+        .as_obj()
+        .ok_or_else(|| format!("应该是对象，实际是{}", value.kind()))?;
+
+    let mut id = None;
+    let mut host = None;
+    let mut share = None;
+    let mut mountpoint = None;
+    let mut username = Some(String::new());
+    let mut interval = Some(Interval::Secs15);
+    let mut enabled = Some(true);
+    let mut intent = Some(Intent::Mounted);
+    let mut auto_mount = Some(true);
+
+    for (name, value) in fields {
+        match name.as_str() {
+            "id" => id = Some(text(value, "id")?),
+            "host" => host = Some(text(value, "host")?),
+            "share" => share = Some(text(value, "share")?),
+            "mountpoint" => mountpoint = Some(PathBuf::from(text(value, "mountpoint")?)),
+            "username" => username = Some(text(value, "username")?),
+            "interval" => interval = Some(interval_of(value)?),
+            "enabled" => enabled = Some(flag(value, "enabled")?),
+            "intent" => intent = Some(intent_of(value)?),
+            "auto_mount" => auto_mount = Some(flag(value, "auto_mount")?),
+            other => return Err(format!("认不出的字段 `{other}`")),
+        }
+    }
+
+    let id = id.ok_or("缺 `id`")?;
+    let host = host.ok_or("缺 `host`")?;
+    let share = share.ok_or("缺 `share`")?;
+    let mountpoint = mountpoint.ok_or("缺 `mountpoint`")?;
+    if id.trim().is_empty() {
+        return Err("`id` 是空的".to_string());
+    }
+    if host.trim().is_empty() {
+        return Err(format!("`{id}` 的 `host` 是空的"));
+    }
+    if share.trim().is_empty() {
+        return Err(format!("`{id}` 的 `share` 是空的"));
+    }
+    if mountpoint.as_os_str().is_empty() {
+        return Err(format!("`{id}` 的 `mountpoint` 是空的"));
+    }
+
+    Ok(TargetConfig {
+        id,
+        host,
+        share,
+        mountpoint,
+        username: username.unwrap_or_default(),
+        interval: interval.unwrap_or(Interval::Secs15),
+        enabled: enabled.unwrap_or(true),
+        intent: intent.unwrap_or(Intent::Mounted),
+        auto_mount: auto_mount.unwrap_or(true),
+    })
+}
+
+fn text(value: &Value, name: &str) -> Result<String, String> {
+    value
+        .as_str()
+        .map(|text| text.to_string())
+        .ok_or_else(|| format!("`{name}` 应该是字符串，实际是{}", value.kind()))
+}
+
+fn flag(value: &Value, name: &str) -> Result<bool, String> {
+    value
+        .as_bool()
+        .ok_or_else(|| format!("`{name}` 应该是 true 或 false，实际是{}", value.kind()))
+}
+
+/// 只允许两档。放开档位会让退避的墙钟位置失去参照。
+fn interval_of(value: &Value) -> Result<Interval, String> {
+    match value.as_num() {
+        Some(15.0) => Ok(Interval::Secs15),
+        Some(30.0) => Ok(Interval::Secs30),
+        Some(other) => Err(format!("`interval` 只能是 15 或 30，实际是 {other}")),
+        None => Err(format!(
+            "`interval` 应该是数字 15 或 30，实际是{}",
+            value.kind()
+        )),
+    }
+}
+
+fn intent_of(value: &Value) -> Result<Intent, String> {
+    match value.as_str() {
+        Some("mounted") => Ok(Intent::Mounted),
+        Some("unmounted") => Ok(Intent::Unmounted),
+        Some(other) => Err(format!(
+            "`intent` 只能是 mounted 或 unmounted，实际是 `{other}`"
+        )),
+        None => Err(format!(
+            "`intent` 应该是字符串，实际是{}",
+            value.kind()
+        )),
+    }
+}

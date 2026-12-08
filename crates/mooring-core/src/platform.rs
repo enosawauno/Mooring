@@ -91,6 +91,35 @@ pub struct MountEntry {
     pub fs_type: String,
 }
 
+/// 表里有没有这个挂载点。
+///
+/// 按分量比，但**只把查询路径的父目录解成真实路径**，最后一段按原样接回去。
+///
+/// 为什么不整条解：解整条要 `stat` 挂载点本身，而那正是死挂载上会卡在不可中断睡眠里的
+/// 调用——一个巡检用的比较函数绝不能碰它。
+///
+/// 为什么必须解父目录：内核报的是真实路径，配置里写的常是软链那一条（`/var` 与
+/// `/private/var` 这类）。按字符串比会判成「没挂载」，接着去挂一次，而它好好挂着。
+pub fn mount_present(entries: &[MountEntry], mountpoint: &Path) -> bool {
+    let want = normalize(mountpoint);
+    let want: Vec<_> = want.components().collect();
+    entries
+        .iter()
+        .any(|entry| entry.mountpoint.components().eq(want.iter().copied()))
+}
+
+fn normalize(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => match parent.canonicalize() {
+            Ok(parent) => parent.join(name),
+            // 解不开就按原样比：宁可判「没挂」也不要凭空造一条路径出来。
+            Err(_) => path.to_path_buf(),
+        },
+        // 根目录，或以 `..` 结尾这类没有最后一段的路径。
+        _ => path.to_path_buf(),
+    }
+}
+
 /// 平台事件。三类来源对应三种会改变判定的外部动作。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchEvent {

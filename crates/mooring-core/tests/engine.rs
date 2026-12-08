@@ -313,6 +313,82 @@ fn a_restart_does_not_resurrect_an_unmounted_share() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 表里报真实路径、配置里写软链那一条时，不能判成「没挂」。
+///
+/// 这条缺陷真发生过：调度器自己写了一遍 `==` 比较，绕过了平台层那条「只解父目录」的规则。
+/// 后果很具体——挂着的卷被判成没挂，于是去挂一个已经挂着的挂载点，平台返回「挂载点非空」，
+/// 目标直接进卡住。原有三十多个用例全绿，因为假平台给的都是同一个字符串。
+#[cfg(unix)]
+#[test]
+fn a_symlinked_mountpoint_is_still_recognised() {
+    let root = std::env::temp_dir().join(format!("mooring-engine-link-{}", std::process::id()));
+    let real = root.join("real");
+    let link = root.join("link");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&real).expect("建目录");
+    std::os::unix::fs::symlink(&real, &link).expect("建软链");
+    let canonical = std::fs::canonicalize(&real).expect("解真实路径");
+
+    // 平台看到的挂载点在真实路径下；配置里写的是软链那一条。
+    let reported = canonical.join("share");
+    let configured = link.join("share");
+    let fake = Fixed {
+        mountpoint: reported,
+        mounted: AtomicBool::new(true),
+    };
+    let engine = Engine::start(
+        fake,
+        vec![goal("nas", &configured.to_string_lossy())],
+        Policy::new(Interval::Secs15),
+        Arc::new(Silent),
+    );
+
+    assert!(
+        wait_until(&engine, Duration::from_secs(2), |entries| {
+            entries[0].state == State::Moored
+        }),
+        "经软链写的挂载点要能对上表里的真实路径，实际 {:?}",
+        engine.snapshot()
+    );
+    assert!(engine.snapshot()[0].mounted, "应当认作挂着");
+
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 表里固定报一条挂载，挂载与卸载都记账。
+struct Fixed {
+    mountpoint: PathBuf,
+    mounted: AtomicBool,
+}
+
+impl Platform for Fixed {
+    fn probe(&self, _target: &mooring_core::Target<'_>, _timeout: Duration) -> ProbeOutcome {
+        ProbeOutcome::Ok
+    }
+    fn mount(&self, _target: &mooring_core::Target<'_>, _timeout: Duration) -> MountOutcome {
+        // 判错了就会走到这里：真机上「挂载点非空」，目标立刻卡住。
+        MountOutcome::MountpointDirty
+    }
+    fn unmount(&self, _mountpoint: &std::path::Path, _timeout: Duration) -> UnmountOutcome {
+        UnmountOutcome::Ok
+    }
+    fn list_mounts(&self) -> Option<Vec<MountEntry>> {
+        if self.mounted.load(Ordering::SeqCst) {
+            Some(vec![MountEntry {
+                mountpoint: self.mountpoint.clone(),
+                source: r"\\nas\media".to_string(),
+                fs_type: "smbfs".to_string(),
+            }])
+        } else {
+            Some(Vec::new())
+        }
+    }
+    fn watch(&self) -> Box<dyn EventSource> {
+        Box::new(NoEvents)
+    }
+}
+
 // ── 两个假平台的包装 ──────────────────────────────────────────────────
 //
 // `Engine::start` 拿走一个平台对象，而这两个用例要同时从外面看计数。
