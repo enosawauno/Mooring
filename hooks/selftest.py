@@ -475,16 +475,16 @@ def run_commitmsg(work: Path) -> None:
 
 
 def run_push(work: Path) -> None:
-    """推送守卫：非快进 / 缺尾注 / 私有面 / tag 顺序。
+    """推送守卫：授权、尾注、私有面、非快进、tag 顺序。
 
     推送判定必须建真仓库——它读的是 git 拓扑（祖先关系、ls-tree、log 范围），
     用打桩数据测出来的结论对不上真实推送。
     """
+    import json as _json
     import subprocess as sp
 
     def g(repo: Path, *args: str) -> str:
-        # git 输出是 UTF-8；不指定编码的话 Windows 中文代码页会解成乱码，
-        # 提交信息里的字段名就对不上了。
+        # git 输出是 UTF-8；不指定编码的话 Windows 中文代码页会解成乱码。
         r = sp.run(["git", *args], cwd=repo, capture_output=True,
                    text=True, encoding="utf-8", errors="replace")
         return (r.stdout or "").strip()
@@ -508,19 +508,44 @@ def run_push(work: Path) -> None:
         sp.run(["git", "commit", "-qm", message], cwd=repo, capture_output=True)
         return g(repo, "rev-parse", "HEAD")
 
+    def allow(repo: Path, shas: list[str], ttl: int = 900) -> None:
+        mg.write_push_allow(repo, shas, "用户明确同意推送这一版", ttl)
+
     zero = "0" * 40
 
-    repo = newrepo("stamped")
-    sha = commit(repo, "fn a() {}\n// 注释\n", "feat: 加注释\n\nMooring-Gate: passed")
-    expect_code("推送：新分支带尾注放行", 0, mg.gate_push, repo,
-                f"refs/heads/main {sha} refs/heads/main {zero}\n")
-    expect_code("推送：空清单放行", 0, mg.gate_push, repo, "")
-    expect_code("推送：删除分支放行", 0, mg.gate_push, repo,
-                f"(delete) {zero} refs/heads/old {sha}\n")
+    # ── 授权是前置条件 ────────────────────────────────────────────
+    repo = newrepo("auth")
+    head = g(repo, "rev-parse", "HEAD")
+    updates = f"refs/heads/main {head} refs/heads/main {zero}\n"
+    out = expect_code("推送：没有授权就拦下", 1, mg.gate_push, repo, updates)
+    expect_hit("推送：报告说明怎么授权", "allow-push", out)
 
+    allow(repo, ["f" * 40])
+    out = expect_code("推送：授权绑的不是这次提交就拦下", 1, mg.gate_push, repo, updates)
+    expect_hit("推送：报告指出绑定不一致", "绑定", out)
+
+    allow(repo, [head], ttl=-1)
+    out = expect_code("推送：授权过期就拦下", 1, mg.gate_push, repo, updates)
+    expect_hit("推送：报告指出已过期", "过期", out)
+
+    token = mg.push_allow_path(repo)
+    token.write_text(_json.dumps({
+        "shas": [head], "reason": "行", "at": 0, "expires_at": 9e9,
+    }), encoding="utf-8")
+    out = expect_code("推送：授权理由太短就拦下", 1, mg.gate_push, repo, updates)
+    expect_hit("推送：报告指出理由太短", "理由", out)
+
+    allow(repo, [head])
+    expect_code("推送：授权有效则放行", 0, mg.gate_push, repo, updates)
+    expect_code("推送：空清单不需要授权", 0, mg.gate_push, repo, "")
+    expect_code("推送：删除分支不需要授权", 0, mg.gate_push, repo,
+                f"(delete) {zero} refs/heads/old {head}\n")
+
+    # ── 尾注 ────────────────────────────────────────────────────
     repo = newrepo("unstamped")
     bare = commit(repo, "fn a() {}\n// 无尾注\n", "feat: 没有尾注\n")
     updates = f"refs/heads/main {bare} refs/heads/main {zero}\n"
+    allow(repo, [bare])
     out = expect_code("推送：缺尾注拦下", 1, mg.gate_push, repo, updates)
     expect_hit("推送：报告指出是哪一条提交", "缺少 Mooring-Gate 尾注", out)
 
@@ -529,6 +554,7 @@ def run_push(work: Path) -> None:
     )
     expect_code("推送：尾注豁免清单放行", 0, mg.gate_push, repo, updates)
 
+    # ── 私有面 ──────────────────────────────────────────────────
     repo = newrepo("private")
     (repo / "files" / "internal").mkdir(parents=True, exist_ok=True)
     (repo / "files" / "internal" / "x.md").write_text("# 私有\n", encoding="utf-8")
@@ -536,20 +562,24 @@ def run_push(work: Path) -> None:
     sp.run(["git", "commit", "-qm", "docs: 加私有笔记\n\nMooring-Gate: passed"],
            cwd=repo, capture_output=True)
     priv = g(repo, "rev-parse", "HEAD")
+    allow(repo, [priv])
     out = expect_code("推送：私有面进历史拦下", 1, mg.gate_push, repo,
                       f"refs/heads/main {priv} refs/heads/main {zero}\n")
     expect_hit("推送：报告指出具体路径", "files/internal/x.md", out)
 
+    # ── 非快进 ──────────────────────────────────────────────────
     repo = newrepo("nonff")
     sp.run(["git", "checkout", "-q", "-b", "side"], cwd=repo, capture_output=True)
     side = commit(repo, "fn a() {}\n// 侧枝\n", "feat: 侧枝\n\nMooring-Gate: passed")
     sp.run(["git", "checkout", "-q", "main"], cwd=repo, capture_output=True)
     main_sha = commit(repo, "fn a() {}\n// 主干\n", "feat: 主干\n\nMooring-Gate: passed")
     updates = f"refs/heads/main {main_sha} refs/heads/main {side}\n"
+    allow(repo, [main_sha])
     out = expect_code("推送：非快进拦下", 1, mg.gate_push, repo, updates)
     expect_hit("推送：报告说明会覆盖远端", "非快进", out)
     expect_code("推送：显式允许覆盖时放行", 0, mg.gate_push, repo, updates, True)
 
+    # ── tag ─────────────────────────────────────────────────────
     repo = newrepo("tag")
     head = g(repo, "rev-parse", "HEAD")
     out = expect_code("推送：分支未推先推 tag 拦下", 1, mg.gate_push, repo,

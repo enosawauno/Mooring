@@ -20,6 +20,8 @@ xtask 到位后逐个子命令换成 Rust，规则表（hooks/lib/*.tsv）不变
     commitmsg --message-file F                    提交信息格式与 fix 证据
     push      [--updates F|-]                     推送范围守卫（非快进/尾注/私有面）
     cross     [--sha S|--updates F] [--targets F] 双端全量：本机与远端跑同一棵树
+    allow-push --sha S --reason TEXT [--ttl 秒]   写推送授权（只在用户明确同意后执行）
+    revoke-push                                   撤销推送授权
     pre-commit                                    repo→privacy→naming→comment→oracleack
     pre-push                                      同上（全仓）+ testlock 覆盖巡检
     rules                                         打印规则条数（自检用）
@@ -1005,6 +1007,41 @@ def gate_commitmsg(root: Path, message_file: str | None) -> int:
 # 私有面：一旦进入要推送的历史，抹不掉。
 PRIVATE_PUSH_PATHS = ("files/", "spikes/", "AGENTS.md")
 
+# 推送授权：绑定具体提交、有有效期、需要写明授权理由。
+# 它不是安全边界（本地文件谁都能改），而是把「谁同意推这一版」变成可查的事实。
+PUSH_ALLOW_NAME = "mooring-push-allow.json"
+PUSH_ALLOW_TTL = 15 * 60
+PUSH_ALLOW_MIN_REASON = 4
+
+
+def push_allow_path(root: Path) -> Path:
+    return root / ".git" / PUSH_ALLOW_NAME
+
+
+def read_push_allow(root: Path) -> dict:
+    path = push_allow_path(root)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_push_allow(root: Path, shas: list[str], reason: str, ttl: int) -> Path:
+    now = time.time()
+    data = {
+        "shas": shas,
+        "reason": reason,
+        "at": now,
+        "expires_at": now + ttl,
+    }
+    path = push_allow_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
 
 def parse_push_updates(text: str) -> list[dict[str, str]]:
     """git 通过 stdin 传来的推送清单：`<local ref> <local sha> <remote ref> <remote sha>`。"""
@@ -1063,6 +1100,35 @@ def gate_push(root: Path, updates_text: str, allow_force: bool = False) -> int:
     if not updates:
         return 0
     ack = load_stamp_ack(root)
+
+    # 授权先查：没有「用户明确说可以推」的凭据，其余什么都不必谈。
+    heads = [u["local_sha"] for u in updates
+             if not u["deletion"] and u["local_ref"].startswith("refs/heads/")]
+    if heads:
+        allow = read_push_allow(root)
+        shas = allow.get("shas") or []
+        reason = str(allow.get("reason") or "").strip()
+        expires = float(allow.get("expires_at") or 0)
+        missing = [h for h in heads if h not in shas]
+        if not allow:
+            report.add(
+                "<push>", 0, "no-auth",
+                "没有推送授权。用户明确同意后才能授权："
+                f"`mooring_gate.py allow-push --sha <提交> --reason \"<用户原话>\"`",
+            )
+        elif missing:
+            report.add(
+                "<push>", 0, "auth-mismatch",
+                "授权令牌绑定的不是这次要推的提交："
+                + ", ".join(m[:9] for m in missing),
+            )
+        elif len(reason) < PUSH_ALLOW_MIN_REASON:
+            report.add("<push>", 0, "auth-reason", "授权理由太短，需要写明用户是怎么同意的")
+        elif time.time() > expires:
+            report.add("<push>", 0, "auth-expired", "推送授权已过期，需要重新征得同意")
+        else:
+            left = int(expires - time.time())
+            print(f"[push] 已授权：{reason}（{left} 秒内有效）")
 
     for item in updates:
         if item["deletion"]:
@@ -1399,6 +1465,8 @@ def main(argv: list[str]) -> int:
     sha = ""
     targets_file: str | None = None
     force = False
+    reason = ""
+    ttl = PUSH_ALLOW_TTL
     root = repo_root()
 
     i = 0
@@ -1432,6 +1500,22 @@ def main(argv: list[str]) -> int:
                 print("[gate] --targets 需要一个路径", file=sys.stderr)
                 return 2
             targets_file = rest[i]
+        elif arg == "--reason":
+            i += 1
+            if i >= len(rest):
+                print("[gate] --reason 需要文本", file=sys.stderr)
+                return 2
+            reason = rest[i]
+        elif arg == "--ttl":
+            i += 1
+            if i >= len(rest):
+                print("[gate] --ttl 需要秒数", file=sys.stderr)
+                return 2
+            try:
+                ttl = int(rest[i])
+            except ValueError:
+                print("[gate] --ttl 必须是整数秒", file=sys.stderr)
+                return 2
         elif arg == "--force":
             force = True
         elif arg == "--root":
@@ -1472,6 +1556,27 @@ def main(argv: list[str]) -> int:
             print("[gate] push 需要 --updates（钩子会把 stdin 转成临时文件）", file=sys.stderr)
             return 2
         return gate_push(root, updates_text, allow_force=os.environ.get("MOORING_ALLOW_FORCE") == "1")
+    if cmd == "allow-push":
+        target = sha or _git_text(root, ["rev-parse", "HEAD"]).strip()
+        if not target:
+            print("[gate] 解析不出提交", file=sys.stderr)
+            return 2
+        if len(reason.strip()) < PUSH_ALLOW_MIN_REASON:
+            print("[gate] 授权理由不能为空，且要写明用户是怎么同意的", file=sys.stderr)
+            return 2
+        path = write_push_allow(root, [target], reason.strip(), ttl)
+        print(f"[allow-push] 已授权 {target[:9]}，{ttl} 秒内有效")
+        print(f"[allow-push] 理由：{reason.strip()}")
+        print(f"[allow-push] 令牌：{path}")
+        return 0
+    if cmd == "revoke-push":
+        path = push_allow_path(root)
+        if path.is_file():
+            path.unlink()
+            print("[revoke-push] 已撤销")
+        else:
+            print("[revoke-push] 本来就没有授权")
+        return 0
     if cmd == "cross":
         if not sha and updates_file:
             text = (sys.stdin.read() if updates_file == "-"
