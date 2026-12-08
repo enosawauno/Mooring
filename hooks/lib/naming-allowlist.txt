@@ -13,6 +13,7 @@ README.md
 AGENTS.md
 CHANGELOG.md
 LICENSE
+test-oracle-ack.md
 files/internal/quality-gates.md
 files/internal/architecture.md
 files/internal/decisions.md

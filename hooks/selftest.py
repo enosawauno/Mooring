@@ -243,6 +243,201 @@ def run_repo(work: Path) -> None:
     expect_code("纯 LF 通过", 0, mg.gate_repo, ROOT, "paths", [str(lf)])
 
 
+# ── testlock / oracleack ─────────────────────────────────────────────
+
+
+def fresh_repo(base: Path, name: str) -> Path:
+    """建一个最小 git 仓库：一个行为文件 + 一个测试文件，已完成首次提交。"""
+    repo = base / name
+    (repo / "src").mkdir(parents=True, exist_ok=True)
+    (repo / "hooks" / "lib").mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "hooks/lib/testlock-rules.tsv", repo / "hooks/lib/testlock-rules.tsv")
+    (repo / "src" / "checker.rs").write_text(
+        "pub fn check_hang() -> bool {\n    true\n}\n", encoding="utf-8"
+    )
+    (repo / "src" / "checker_test.rs").write_text(
+        "fn test_check_hang() {\n    assert!(check_hang());\n}\n", encoding="utf-8"
+    )
+    for cmd in (
+        ["git", "init", "-q"],
+        ["git", "config", "user.email", "t@example.com"],
+        ["git", "config", "user.name", "t"],
+        ["git", "add", "-A"],
+        ["git", "commit", "-qm", "init"],
+    ):
+        import subprocess as sp
+
+        sp.run(cmd, cwd=repo, check=False, capture_output=True)
+    return repo
+
+
+def stage(repo: Path) -> None:
+    import subprocess as sp
+
+    sp.run(["git", "add", "-A"], cwd=repo, check=False, capture_output=True)
+
+
+def msgfile(base: Path, name: str, body: str) -> str:
+    p = base / name
+    p.write_text(body.rstrip("\n") + "\n", encoding="utf-8")
+    return str(p)
+
+
+def run_testlock(work: Path) -> None:
+    print("\n== testlock")
+
+    # 1. 只改行为代码，没动测试
+    r = fresh_repo(work, "tl1")
+    (r / "src" / "checker.rs").write_text(
+        "pub fn check_hang() -> bool {\n    false\n}\n", encoding="utf-8"
+    )
+    stage(r)
+    expect_code("改代码不改测试被拦", 1, mg.gate_testlock, r, "staged", [], None)
+
+    # 2. 代码与测试同时改，且测试碰到同一个符号
+    r = fresh_repo(work, "tl2")
+    (r / "src" / "checker.rs").write_text(
+        "pub fn check_hang() -> bool {\n    false\n}\n", encoding="utf-8"
+    )
+    (r / "src" / "checker_test.rs").write_text(
+        "fn test_check_hang() {\n    assert!(!check_hang());\n}\n", encoding="utf-8"
+    )
+    stage(r)
+    expect_code("代码与测试同步被放行", 0, mg.gate_testlock, r, "staged", [], None)
+
+    # 3. 测试改了，但碰的不是被改动的符号
+    r = fresh_repo(work, "tl3")
+    (r / "src" / "checker.rs").write_text(
+        "pub fn check_hang() -> bool {\n    false\n}\n", encoding="utf-8"
+    )
+    (r / "src" / "checker_test.rs").write_text(
+        "fn test_check_hang() {\n    assert!(check_hang());\n}\n\n"
+        "fn test_unrelated_thing() {\n    assert!(1 == 1);\n}\n",
+        encoding="utf-8",
+    )
+    stage(r)
+    expect_code("测试与改动无关被拦", 1, mg.gate_testlock, r, "staged", [], None)
+
+    # 4. 只改注释
+    r = fresh_repo(work, "tl4")
+    (r / "src" / "checker.rs").write_text(
+        "// 探活超时就强卸，否则 Finder 会一直转圈\npub fn check_hang() -> bool {\n    true\n}\n",
+        encoding="utf-8",
+    )
+    stage(r)
+    expect_code("纯注释改动放行", 0, mg.gate_testlock, r, "staged", [], None)
+
+    # 5. 显式豁免，理由充分
+    r = fresh_repo(work, "tl5")
+    (r / "src" / "checker.rs").write_text(
+        "pub fn check_hang() -> bool {\n    false\n}\n", encoding="utf-8"
+    )
+    stage(r)
+    m = msgfile(work, "tl5-msg.txt", "refactor: 调整默认值\n\nTest-Exempt: 纯常量调整，等价测试位于集成层")
+    expect_code("合法豁免放行", 0, mg.gate_testlock, r, "staged", [], m)
+
+    # 6. 豁免理由敷衍
+    r = fresh_repo(work, "tl6")
+    (r / "src" / "checker.rs").write_text(
+        "pub fn check_hang() -> bool {\n    false\n}\n", encoding="utf-8"
+    )
+    stage(r)
+    m = msgfile(work, "tl6-msg.txt", "refactor: 调整默认值\n\nTest-Exempt: 略")
+    expect_code("敷衍的豁免被拦", 1, mg.gate_testlock, r, "staged", [], m)
+
+    # 7. 全仓巡检：行为文件从未被测试引用
+    r = fresh_repo(work, "tl7")
+    (r / "src" / "orphan.rs").write_text(
+        "pub fn nobody_tests_this() -> u8 {\n    1\n}\n", encoding="utf-8"
+    )
+    stage(r)
+    expect_code("无测试引用的源文件被拦", 1, mg.gate_testlock, r, "all", [], None)
+
+    # 8. 规则表缺失必须报错，不能静默通过
+    r = fresh_repo(work, "tl8")
+    (r / "hooks" / "lib" / "testlock-rules.tsv").unlink()
+    expect_code("规则表缺失即失败", 1, mg.gate_testlock, r, "all", [], None)
+
+
+def run_oracleack(work: Path) -> None:
+    print("\n== oracleack")
+
+    # 1. 改测试断言但没登记
+    r = fresh_repo(work, "oa1")
+    (r / "src" / "checker_test.rs").write_text(
+        "fn test_check_hang() {\n    assert!(true);\n}\n", encoding="utf-8"
+    )
+    stage(r)
+    expect_code("改断言不登记被拦", 1, mg.gate_oracleack, r, "staged", [], None)
+
+    # 2. 登记齐全且登记表本次被改
+    r = fresh_repo(work, "oa2")
+    (r / "src" / "checker_test.rs").write_text(
+        "fn test_check_hang() {\n    assert!(true);\n}\n", encoding="utf-8"
+    )
+    (r / "test-oracle-ack.md").write_text(
+        "# 断言变更登记\n\n"
+        "src/checker_test.rs | assert!(check_hang()) | assert!(true) | 探活改为常量后不再有返回值\n",
+        encoding="utf-8",
+    )
+    stage(r)
+    expect_code("登记齐全被放行", 0, mg.gate_oracleack, r, "staged", [], None)
+
+    # 3. 登记表没随本次提交改，旧条目不能背书
+    r = fresh_repo(work, "oa3")
+    (r / "test-oracle-ack.md").write_text(
+        "# 断言变更登记\n\n"
+        "src/checker_test.rs | assert!(check_hang()) | assert!(true) | 旧的一次变更\n",
+        encoding="utf-8",
+    )
+    stage(r)
+    import subprocess as sp
+
+    sp.run(["git", "commit", "-qm", "ack"], cwd=r, check=False, capture_output=True)
+    (r / "src" / "checker_test.rs").write_text(
+        "fn test_check_hang() {\n    assert!(false);\n}\n", encoding="utf-8"
+    )
+    stage(r)
+    expect_code("旧登记不能背书新改动", 1, mg.gate_oracleack, r, "staged", [], None)
+
+    # 4. 登记条目缺依据
+    r = fresh_repo(work, "oa4")
+    (r / "src" / "checker_test.rs").write_text(
+        "fn test_check_hang() {\n    assert!(true);\n}\n", encoding="utf-8"
+    )
+    (r / "test-oracle-ack.md").write_text(
+        "# 断言变更登记\n\nsrc/checker_test.rs | assert!(check_hang()) | assert!(true) |\n",
+        encoding="utf-8",
+    )
+    stage(r)
+    expect_code("缺依据的登记被拦", 1, mg.gate_oracleack, r, "staged", [], None)
+
+    # 5. 新增测试文件不触发
+    r = fresh_repo(work, "oa5")
+    (r / "src" / "extra_test.rs").write_text(
+        "fn test_extra() {\n    assert!(1 == 1);\n}\n", encoding="utf-8"
+    )
+    stage(r)
+    expect_code("新增测试不触发登记", 0, mg.gate_oracleack, r, "staged", [], None)
+
+    # 6. 登记表里的说明文字不能被当成条目
+    r = fresh_repo(work, "oa6")
+    (r / "src" / "checker_test.rs").write_text(
+        "fn test_check_hang() {\n    assert!(true);\n}\n", encoding="utf-8"
+    )
+    (r / "test-oracle-ack.md").write_text(
+        "# 断言变更登记\n\n"
+        "> 说明：改断言必须登记。\n\n"
+        "- 四段缺一不可\n"
+        "- 路径写仓库相对路径\n\n"
+        "这里是段落说明，没有竖线。\n\n"
+        "src/checker_test.rs | assert!(check_hang()) | assert!(true) | 探活改为常量后不再有返回值\n",
+        encoding="utf-8",
+    )
+    stage(r)
+    expect_code("说明文字不被当成条目", 0, mg.gate_oracleack, r, "staged", [], None)
+
+
 # ── 汇总 ─────────────────────────────────────────────────────────────
 
 
@@ -262,6 +457,10 @@ def main(argv: list[str]) -> int:
             run_privacy(work)
         if want("repo"):
             run_repo(work)
+        if want("testlock"):
+            run_testlock(work)
+        if want("oracleack"):
+            run_oracleack(work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

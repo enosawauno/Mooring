@@ -15,6 +15,8 @@ xtask 到位后逐个子命令换成 Rust，规则表（hooks/lib/*.tsv）不变
     naming    [--all|FILES...]                    文件名 yyyymmdd-主体.md
     privacy   [--staged|--all|--message-file F]   密钥与隐私
     repo      [--staged|--all|FILES...]           仓库卫生与清理
+    testlock  [--staged|--all|--message-file F]   行为改动必须被测试锁住
+    oracleack [--staged]                          改测试断言必须先登记
     pre-commit                                    依次跑四道（staged）
     pre-push                                      依次跑四道（all）
     rules                                         打印规则条数（自检用）
@@ -24,6 +26,7 @@ xtask 到位后逐个子命令换成 Rust，规则表（hooks/lib/*.tsv）不变
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 import subprocess
@@ -547,6 +550,338 @@ def gate_repo(root: Path, mode: str, paths: list[str]) -> int:
     return report.finish()
 
 
+# ── testlock：行为改动必须被测试锁住 ──────────────────────────────────
+
+TL_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+TL_PUNCT_ONLY = re.compile(r"^[\s{}()\[\];,.:=+*&|<>!?/\\-]*$")
+TL_COMMENT_HEADS = ("//", "#", "/*", "*", "*/", "--")
+TL_STOP = {
+    "fn", "let", "mut", "pub", "impl", "self", "super", "crate", "use", "mod",
+    "const", "static", "struct", "enum", "trait", "type", "match", "where",
+    "def", "class", "import", "from", "lambda", "pass", "raise", "yield",
+    "return", "true", "false", "none", "null", "nil", "void", "int", "str",
+    "bool", "float", "bytes", "list", "dict", "set", "tuple",
+    "and", "or", "not", "in", "is", "for", "while", "if", "else", "elif",
+    "try", "except", "finally", "with", "as", "async", "await", "break",
+    "continue", "new", "this", "that", "the", "for", "var", "val", "let",
+    "none", "self", "args", "kwargs", "print", "assert",
+}
+TL_INLINE_TEST = ("#[cfg(test)]", "#[test]", "def test_", "describe(", "it(", "assert_eq!", "assert!")
+
+
+def load_testlock_rules(root: Path) -> tuple[set[str], list[str], list[str], str]:
+    """返回 (源扩展名, 测试 glob, 跳过前缀, 错误信息)。规则表缺失必须报错，不能静默通过。"""
+    path = root / "hooks/lib/testlock-rules.tsv"
+    if not path.is_file():
+        return set(), [], [], "hooks/lib/testlock-rules.tsv 缺失"
+    src: set[str] = set()
+    tests: list[str] = []
+    skips: list[str] = []
+    text = path.read_bytes().decode("utf-8-sig", "replace")
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) < 2:
+            return set(), [], [], f"{path.name}:{lineno} 缺少 TAB 分隔"
+        kind, value = parts[0].strip(), parts[1].strip()
+        if kind == "SOURCE":
+            src.add(value if value.startswith(".") else "." + value)
+        elif kind == "TEST":
+            tests.append(value)
+        elif kind == "SKIP":
+            skips.append(value)
+        else:
+            return set(), [], [], f"{path.name}:{lineno} 未知类型 {kind}"
+    if not src or not tests:
+        return set(), [], [], "规则表里 SOURCE 或 TEST 为空"
+    return src, tests, skips, ""
+
+
+def tl_is_source(path: str, src: set[str]) -> bool:
+    return ext_of(path) in src
+
+
+def tl_is_test(path: str, tests: list[str]) -> bool:
+    name = path.rsplit("/", 1)[-1]
+    for pat in tests:
+        if fnmatch.fnmatch(path, pat) or fnmatch.fnmatch(name, pat):
+            return True
+    return False
+
+
+def tl_is_skip(path: str, skips: list[str]) -> bool:
+    return any(path == s.rstrip("/") or path.startswith(s) for s in skips)
+
+
+def tl_logic_lines(lines: list[str]) -> list[str]:
+    """剔除空行、纯符号行、纯注释行——这些改动不是行为改动。"""
+    out = []
+    for raw in lines:
+        line = raw.strip()
+        if not line or TL_PUNCT_ONLY.match(line):
+            continue
+        if line.startswith(TL_COMMENT_HEADS):
+            continue
+        out.append(line)
+    return out
+
+
+def tl_idents(lines: list[str]) -> set[str]:
+    out: set[str] = set()
+    for line in lines:
+        for token in TL_IDENT.findall(line):
+            if token.lower() in TL_STOP:
+                continue
+            out.add(token)
+    return out
+
+
+def parse_unified_diff(text: str) -> dict[str, dict[str, list[str]]]:
+    """把 git diff -U0 的文本解析成 {文件: {added, removed}}。"""
+    files: dict[str, dict[str, list[str]]] = {}
+    cur: dict[str, list[str]] | None = None
+    for line in text.splitlines():
+        if line.startswith("diff --git "):
+            cur = None
+            continue
+        if line.startswith("+++ "):
+            target = line[4:].strip()
+            if target == "/dev/null":
+                continue
+            path = target[2:] if target.startswith("b/") else target
+            cur = files.setdefault(path, {"added": [], "removed": []})
+            continue
+        if cur is None:
+            continue
+        if line.startswith("+") and not line.startswith("+++"):
+            cur["added"].append(line[1:])
+        elif line.startswith("-") and not line.startswith("---"):
+            cur["removed"].append(line[1:])
+    return files
+
+
+def tl_git_diff(root: Path, mode: str) -> str:
+    args = ["diff", "--no-color", "--no-ext-diff", "-U0"]
+    if mode == "staged":
+        args.append("--cached")
+    try:
+        out = subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=False)
+    except FileNotFoundError:
+        return ""
+    if out.returncode != 0:
+        return ""
+    return out.stdout.decode("utf-8", "replace")
+
+
+def tl_exempt_reason(message_file: str | None) -> str:
+    if not message_file:
+        return ""
+    p = Path(message_file)
+    if not p.is_file():
+        return ""
+    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = re.match(r"^Test-Exempt:\s*(.+?)\s*$", line, re.I)
+        if m:
+            reason = m.group(1).strip()
+            if len(reason) >= 8 and reason.lower() not in {"无", "略", "todo", "n/a", "skip"}:
+                return reason
+            return ""
+    return ""
+
+
+def tl_allowed_untested(root: Path) -> dict[str, str]:
+    """人工豁免清单：路径 -> 理由。没有理由的条目不算。"""
+    p = root / "hooks/lib/testlock-uncovered.txt"
+    out: dict[str, str] = {}
+    if not p.is_file():
+        return out
+    for line in p.read_bytes().decode("utf-8-sig", "replace").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) == 2 and len(parts[1].strip()) >= 6:
+            out[parts[0].strip()] = parts[1].strip()
+    return out
+
+
+def gate_testlock(root: Path, mode: str, paths: list[str], message_file: str | None = None) -> int:
+    report = Report("testlock")
+    src, tests, skips, err = load_testlock_rules(root)
+    if err:
+        report.add("hooks/lib/testlock-rules.tsv", 0, "rules", err)
+        return report.finish()
+
+    # 全仓巡检：每个行为文件都要被某个测试引用，或带内联测试，或列入人工豁免
+    if mode == "all":
+        allowed = tl_allowed_untested(root)
+        all_files = walk_files(root)
+        test_blob = "\n".join(
+            slurp(root, "all", p) for p in all_files if tl_is_test(p, tests)
+        )
+        for path in all_files:
+            if tl_is_skip(path, skips) or tl_is_test(path, tests):
+                continue
+            if not tl_is_source(path, src):
+                continue
+            if path in allowed:
+                continue
+            body = slurp(root, "all", path)
+            if any(marker in body for marker in TL_INLINE_TEST):
+                continue
+            stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+            if stem and stem in test_blob:
+                continue
+            report.add(path, 0, "uncovered", "没有任何测试引用这个文件（加测试或写入 testlock-uncovered.txt 并给理由）")
+        return report.finish()
+
+    diff = tl_git_diff(root, mode)
+    parsed = parse_unified_diff(diff)
+    if not parsed:
+        if LOG.debug:
+            print("[debug] testlock：diff 为空，视为无改动", file=sys.stderr)
+        return report.finish()
+
+    src_logic: dict[str, list[str]] = {}
+    test_idents: set[str] = set()
+    for path, hunks in parsed.items():
+        if tl_is_skip(path, skips):
+            continue
+        changed = hunks["added"] + hunks["removed"]
+        if tl_is_test(path, tests):
+            test_idents |= tl_idents(changed)
+            continue
+        if not tl_is_source(path, src):
+            continue
+        logic = tl_logic_lines(changed)
+        if logic:
+            src_logic[path] = logic
+
+    if not src_logic:
+        return report.finish()
+
+    missing_by_file: dict[str, set[str]] = {}
+    covered = False
+    for path, logic in src_logic.items():
+        own = tl_idents(logic)
+        if not own:
+            # 改的是字面量（true→false、15→30），diff 里没有可比的符号。
+            # 退化为文件级符号匹配：只要测试碰到了这个文件里的任一符号就算锁住。
+            own = tl_idents(slurp(root, mode, path).splitlines())
+        hit = own & test_idents
+        if hit:
+            covered = True
+        missing_by_file[path] = own - test_idents
+
+    if covered:
+        return report.finish()
+
+    if tl_exempt_reason(message_file):
+        print(f"[testlock] 放行：提交信息声明了 Test-Exempt: {tl_exempt_reason(message_file)}")
+        return 0
+
+    for path in sorted(missing_by_file):
+        missing = sorted(missing_by_file[path])
+        detail = "、".join(missing[:4]) if missing else "结构性改动"
+        report.add(
+            path, 0, "no-test",
+            f"行为改动没有对应测试（涉及 {detail}）；补测试，或在提交信息写 Test-Exempt: 理由",
+        )
+    return report.finish()
+
+
+# ── oracleack：改测试断言必须先登记 ──────────────────────────────────
+
+ORACLE_ACK = "test-oracle-ack.md"
+
+
+def tl_staged_name_status(root: Path) -> list[tuple[str, str]]:
+    """暂存区的 (状态, 路径) 列表。状态首字母：A/M/D/R。"""
+    raw = _git(root, ["diff", "--cached", "--name-status", "-z"])
+    out: list[tuple[str, str]] = []
+    for i in range(0, len(raw) - 1, 2):
+        out.append((raw[i], raw[i + 1]))
+    return out
+
+
+def parse_ack_entries(text: str) -> tuple[list[dict[str, str]], list[str]]:
+    """登记表格式：每行 `路径 | 改前 | 改后 | 依据`。
+
+    说明性文字（markdown 标题、列表、段落）不能被当成条目，否则每次有人给登记表
+    补一句注释，门禁就报格式错误——那种门禁会被关掉，而不是被遵守。
+    """
+    entries: list[dict[str, str]] = []
+    invalid: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(">"):
+            continue
+        if line.startswith(("- ", "* ", "+ ")):
+            continue
+        if "|" not in line:
+            continue
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) < 4 or not parts[0]:
+            invalid.append(line)
+            continue
+        entries.append({
+            "path": parts[0].strip("`"),
+            "before": parts[1],
+            "after": parts[2],
+            "basis": parts[3],
+        })
+    return entries, invalid
+
+
+def gate_oracleack(root: Path, mode: str, paths: list[str], message_file: str | None = None) -> int:
+    report = Report("oracleack")
+    if mode != "staged":
+        print("[oracleack] 只对暂存区生效，跳过")
+        return 0
+
+    src, tests, skips, err = load_testlock_rules(root)
+    if err:
+        report.add("hooks/lib/testlock-rules.tsv", 0, "rules", err)
+        return report.finish()
+
+    ns = tl_staged_name_status(root)
+    changed = [
+        (st, p) for st, p in ns
+        if st[:1] in ("M", "D") and tl_is_test(p, tests) and not tl_is_skip(p, skips)
+    ]
+    if not changed:
+        return report.finish()
+
+    ack_file = root / ORACLE_ACK
+    if not ack_file.is_file():
+        for st, p in changed:
+            report.add(p, 0, "no-ack", f"测试文件被改（{st}），但 {ORACLE_ACK} 不存在")
+        return report.finish()
+
+    entries, invalid = parse_ack_entries(
+        ack_file.read_bytes().decode("utf-8", "replace")
+    )
+    declared = {e["path"] for e in entries}
+    weak = {e["path"] for e in entries if len(e["basis"]) < 4 or not e["after"]}
+
+    # 本次提交必须自己动过登记表：否则旧条目会一直替新改动背书
+    if ORACLE_ACK not in {p for _st, p in ns}:
+        report.add(ORACLE_ACK, 0, "stale-ack",
+                   "登记表没有随本次提交修改，旧条目不能替新改动背书")
+
+    for st, p in changed:
+        if p not in declared:
+            report.add(p, 0, "no-ack", f"测试文件被改（{st}），登记表里没有这一行")
+        elif p in weak:
+            report.add(p, 0, "weak-ack", "登记条目的「改后断言」或「依据」为空，视为没写")
+
+    for line in invalid:
+        report.add(ORACLE_ACK, 0, "bad-ack",
+                   f"格式不合规（要 路径 | 改前 | 改后 | 依据）：{line[:50]}")
+
+    return report.finish()
+
+
 # ── 调度 ─────────────────────────────────────────────────────────────
 
 
@@ -623,10 +958,21 @@ def main(argv: list[str]) -> int:
         return gate_privacy(root, mode, paths, message_file)
     if cmd == "repo":
         return gate_repo(root, mode, paths)
+    if cmd == "testlock":
+        return gate_testlock(root, mode, paths, message_file)
+    if cmd == "oracleack":
+        return gate_oracleack(root, mode, paths, message_file)
     if cmd in ("pre-commit", "pre-push"):
-        return run_chain(root, "staged" if cmd == "pre-commit" else "all")
+        code = run_chain(root, mode)
+        if code:
+            return code
+        # testlock 需要提交信息才能判豁免，因此只在 commit-msg 里跑 staged 模式；
+        # 推送前跑全仓覆盖形状巡检（不涉及提交信息），oracleack 跟 pre-commit 走。
+        if cmd == "pre-commit":
+            return gate_oracleack(root, mode, [], None)
+        return gate_testlock(root, "all", [], None)
     if cmd == "rules":
-        for name in ("comment-rules", "privacy-rules", "repo-forbidden"):
+        for name in ("comment-rules", "privacy-rules", "repo-forbidden", "testlock-rules"):
             p = root / "hooks/lib" / f"{name}.tsv"
             if not p.is_file():
                 print(f"{name:<18} 缺失")

@@ -1,0 +1,27 @@
+﻿# testlock 门禁规则。TAB 分隔，三类：
+#   SOURCE	扩展名		算"行为代码"，改动必须被测试锁住
+#   TEST		glob		算测试文件；命中即视为"锁"
+#   SKIP		路径前缀	不参与判定的路径
+# 改规则不改代码，改完必须跑 python3 hooks/selftest.py testlock
+SOURCE	.rs	Rust 行为代码
+SOURCE	.py	Python 行为代码
+SOURCE	.ts	TypeScript 行为代码
+SOURCE	.tsx	TypeScript 行为代码
+SOURCE	.cs	C# 行为代码（Windows 安装器）
+TEST	**/tests/**	集成测试目录
+TEST	**/__tests__/**	前端测试目录
+TEST	*_test.rs	Rust 测试文件
+TEST	*_tests.rs	Rust 测试文件
+TEST	test_*.py	Python 测试
+TEST	*_test.py	Python 测试
+TEST	selftest.py	门禁自测（锁住门禁自身）
+TEST	*.test.ts	TS 测试
+TEST	*.test.tsx	TS 测试
+TEST	*.spec.ts	TS 测试
+SKIP	docs/	文档
+SKIP	files/	私人面
+SKIP	design/	设计稿
+SKIP	.githooks/	钩子编排
+SKIP	hooks/lib/	规则表本身
+SKIP	hooks/selftest/	用例夹具
+SKIP	spikes/	试验代码

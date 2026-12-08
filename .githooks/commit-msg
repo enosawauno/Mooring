@@ -1,8 +1,13 @@
 #!/bin/sh
-# Mooring commit-msg —— 提交信息也是公开文档，同样不能夹带地址与凭据。
+# Mooring commit-msg —— 提交信息本身要过两道：
 #
-# 最容易泄密的地方不是源码，是提交信息里顺手贴的 `ssh user@<ip>` 或一整段报错日志。
-# 格式校验（Conventional Commits / Evidence 五字段）等 xtask 到位后并入本钩子。
+#   1. privacy  提交信息也是公开文档，不能夹带地址与凭据。
+#               最容易泄密的地方不是源码，是提交信息里顺手贴的报错日志。
+#   2. testlock 行为改动必须被测试锁住。这道必须在这里而不是 pre-commit：
+#               豁免写在提交正文（Test-Exempt: 理由），pre-commit 阶段还没有提交信息，
+#               只能一刀切拦下，人就会养成乱写豁免的习惯。
+#
+# 逃生舱：MOORING_SKIP_GATES=1，用了必须在汇报里说明跳过了什么、为什么、怎么补。
 set -e
 
 ROOT=$(git rev-parse --show-toplevel)
@@ -21,4 +26,5 @@ else
     exit 127
 fi
 
-exec "$PY" "$ROOT/hooks/mooring_gate.py" privacy --message-file "$1"
+"$PY" "$ROOT/hooks/mooring_gate.py" privacy --message-file "$1"
+"$PY" "$ROOT/hooks/mooring_gate.py" testlock --staged --message-file "$1"

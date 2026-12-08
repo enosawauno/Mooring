@@ -3,7 +3,10 @@
 #
 # 只对「这次真要提交的东西」负责：查工作区里没暂存的改动没有意义，
 # 而且会让 `git commit path/` 这种部分提交莫名失败。
-# 门禁本身按 便宜→昂贵 的顺序排（repo → privacy → naming → comment）。
+# 门禁本身按 便宜→昂贵 的顺序排（repo → privacy → naming → comment → oracleack）。
+#
+# 这里没有 testlock：它需要读提交信息判断豁免，所以在 commit-msg 里跑。
+# oracleack 之所以在这里：它只看暂存区里「测试文件是否被改动」，不需要提交信息。
 #
 # 逃生舱：MOORING_SKIP_GATES=1，用了必须在汇报里说明跳过了什么、为什么、怎么补。
 set -e
