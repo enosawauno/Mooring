@@ -5,6 +5,13 @@
 //!
 //! 平台能力经 trait 注入，实现在 `mooring-platform-*`。本 crate 只负责判定与调度。
 
+pub mod platform;
+
+pub use platform::{
+    EventPoll, EventSource, MountEntry, MountOutcome, Platform, ProbeOutcome, Target,
+    UnmountOutcome, WatchEvent,
+};
+
 /// 工作区版本，供 CLI、日志与诊断输出引用。
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")

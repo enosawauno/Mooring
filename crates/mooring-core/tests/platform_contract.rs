@@ -1,0 +1,176 @@
+//! 契约测试：`Platform` 的形状与几条不能含糊的语义。
+//!
+//! 用假实现跑，不碰真挂载。这里锁的不是算法，是**接口不许撒谎**的那几处：
+//! 超时由调用方给、「读不到」不等于「没有」、「已不在」算卸载成功、
+//! 没有事件源要报关闭而不是永远等下去。
+
+use std::collections::VecDeque;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use mooring_core::{
+    EventPoll, EventSource, MountEntry, MountOutcome, Platform, ProbeOutcome, Target,
+    UnmountOutcome, WatchEvent,
+};
+use mooring_core::platform::timeout;
+
+struct FakePlatform {
+    sealed: Mutex<Vec<(&'static str, Duration)>>,
+    mounts: Option<Vec<MountEntry>>,
+    events: Mutex<VecDeque<EventPoll>>,
+}
+
+impl FakePlatform {
+    fn new(mounts: Option<Vec<MountEntry>>) -> Self {
+        FakePlatform {
+            sealed: Mutex::new(Vec::new()),
+            mounts,
+            events: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    fn with_events(mounts: Option<Vec<MountEntry>>, events: Vec<EventPoll>) -> Self {
+        FakePlatform {
+            sealed: Mutex::new(Vec::new()),
+            mounts,
+            events: Mutex::new(events.into()),
+        }
+    }
+
+    fn calls(&self) -> Vec<(&'static str, Duration)> {
+        self.sealed.lock().unwrap().clone()
+    }
+}
+
+struct FakeSource {
+    events: Mutex<VecDeque<EventPoll>>,
+    closed: Mutex<bool>,
+}
+
+impl EventSource for FakeSource {
+    fn poll(&self, _wait: Duration) -> EventPoll {
+        if *self.closed.lock().unwrap() {
+            return EventPoll::Closed;
+        }
+        match self.events.lock().unwrap().pop_front() {
+            Some(poll) => {
+                if poll == EventPoll::Closed {
+                    *self.closed.lock().unwrap() = true;
+                }
+                poll
+            }
+            // 队列空了就按「没有事件源」处理，绝不返回 Idle 让调用方以为还能等。
+            None => {
+                *self.closed.lock().unwrap() = true;
+                EventPoll::Closed
+            }
+        }
+    }
+}
+
+impl Platform for FakePlatform {
+    fn probe(&self, _target: &Target<'_>, timeout: Duration) -> ProbeOutcome {
+        self.sealed.lock().unwrap().push(("probe", timeout));
+        ProbeOutcome::Ok
+    }
+
+    fn mount(&self, _target: &Target<'_>, timeout: Duration) -> MountOutcome {
+        self.sealed.lock().unwrap().push(("mount", timeout));
+        MountOutcome::Ok
+    }
+
+    fn unmount(&self, _mountpoint: &Path, timeout: Duration) -> UnmountOutcome {
+        self.sealed.lock().unwrap().push(("unmount", timeout));
+        UnmountOutcome::AlreadyGone
+    }
+
+    fn list_mounts(&self) -> Option<Vec<MountEntry>> {
+        self.mounts.clone()
+    }
+
+    fn watch(&self) -> Box<dyn EventSource> {
+        Box::new(FakeSource {
+            events: Mutex::new(self.events.lock().unwrap().clone()),
+            closed: Mutex::new(false),
+        })
+    }
+}
+
+fn target<'a>(host: &'a str, share: &'a str, username: &'a str, mp: &'a Path) -> Target<'a> {
+    Target { host, share, username, mountpoint: mp }
+}
+
+#[test]
+fn caller_decides_every_timeout() {
+    let platform = FakePlatform::new(None);
+    let mp = Path::new("/Volumes/media");
+    let t = target("nas", "media", "me", mp);
+
+    platform.probe(&t, timeout::PROBE);
+    platform.mount(&t, timeout::MOUNT);
+    platform.unmount(mp, timeout::UNMOUNT);
+
+    assert_eq!(
+        platform.calls(),
+        vec![
+            ("probe", timeout::PROBE),
+            ("mount", timeout::MOUNT),
+            ("unmount", timeout::UNMOUNT),
+        ]
+    );
+    assert_eq!(timeout::PROBE, Duration::from_secs(3));
+}
+
+#[test]
+fn trait_is_object_safe_for_injection() {
+    let boxed: Box<dyn Platform> = Box::new(FakePlatform::new(None));
+    assert_eq!(boxed.list_mounts(), None);
+}
+
+#[test]
+fn unreadable_table_is_not_an_empty_one() {
+    let unreadable = FakePlatform::new(None);
+    let empty = FakePlatform::new(Some(Vec::new()));
+
+    assert_eq!(unreadable.list_mounts(), None);
+    assert_eq!(empty.list_mounts(), Some(Vec::new()));
+    assert_ne!(unreadable.list_mounts(), Some(Vec::new()));
+}
+
+#[test]
+fn already_gone_counts_as_unmounted() {
+    assert!(UnmountOutcome::Ok.is_success());
+    assert!(UnmountOutcome::AlreadyGone.is_success());
+    assert!(!UnmountOutcome::Timeout.is_success());
+    assert!(!UnmountOutcome::Failed.is_success());
+}
+
+#[test]
+fn silence_is_not_the_same_as_no_source() {
+    let platform = FakePlatform::with_events(
+        None,
+        vec![
+            EventPoll::Idle,
+            EventPoll::Event(WatchEvent::NetworkChanged),
+            EventPoll::Closed,
+        ],
+    );
+    let source = platform.watch();
+
+    assert_eq!(source.poll(Duration::from_secs(1)), EventPoll::Idle);
+    assert_eq!(
+        source.poll(Duration::from_secs(1)),
+        EventPoll::Event(WatchEvent::NetworkChanged)
+    );
+    assert_eq!(source.poll(Duration::from_secs(1)), EventPoll::Closed);
+    // 关闭之后必须一直是 Closed：调用方据此退化为纯轮询，不能再被吊着等。
+    assert_eq!(source.poll(Duration::from_secs(1)), EventPoll::Closed);
+}
+
+#[test]
+fn drained_source_closes_instead_of_idling_forever() {
+    let platform = FakePlatform::with_events(None, Vec::new());
+    let source = platform.watch();
+    assert_eq!(source.poll(Duration::from_secs(1)), EventPoll::Closed);
+}

@@ -1,0 +1,185 @@
+//! `Platform` 契约：核心层认识平台的唯一入口。
+//!
+//! 只有五件事：探活、挂载、卸载、读挂载表、收平台事件。实现只在 `mooring-platform-*`，
+//! 核心层不出现任何平台 API，也不 import 平台绑定 crate。
+//!
+//! 为什么全部是阻塞签名而不是 `async`：卸载可能被拖住两分钟以上，而巡检不能跟着停。
+//! 把它们各自放在专用线程里、用硬超时兜住，比在同一个 reactor 上抢时间更容易做对；
+//! 写成 `async` 会强迫整个执行模型跟着换。
+//!
+//! 超时由调用方传入，默认值见 [`timeout`]。平台层不得自己决定等多久——
+//! 两端的差异只能体现在「怎么问」，不能体现在「问多久」。
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// 一次操作的目标：一个共享，以及它该挂在哪里。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target<'a> {
+    /// 主机名或地址。
+    pub host: &'a str,
+    /// 共享名。判「共享还在不在」必须用它，只看主机判不出来。
+    pub share: &'a str,
+    /// 账户名，不含密码。密码不进配置文件，也不进这个结构。
+    pub username: &'a str,
+    /// 挂载点路径。
+    pub mountpoint: &'a Path,
+}
+
+/// 探活结果。分类直接对应状态机事件，上层不再做二次解释。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProbeOutcome {
+    /// 会话建立，且共享在服务器给出的清单里。
+    Ok,
+    /// 服务器明确拒绝认证。
+    AuthRejected,
+    /// 会话建立，但清单里没有该共享。
+    ShareMissing,
+    /// 连接被拒或立即失败。主机不在，不是服务的问题。
+    HostDown,
+    /// 到超时仍未返回，探针进程已回收。
+    Hung,
+}
+
+/// 挂载结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MountOutcome {
+    /// 挂载命令报成功。注意：这本身不可信，上层还要再验一次。
+    Ok,
+    /// 挂载时认证被拒。
+    AuthRejected,
+    /// 挂载点被占用，或卷名冲突。
+    Busy,
+    /// 挂载点目录非空。上层据此停下等处理，平台层不得自行清理目录。
+    MountpointDirty,
+    /// 其余失败。
+    Other,
+}
+
+/// 卸载结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnmountOutcome {
+    /// 命令成功，挂载已不在。
+    Ok,
+    /// 命令报了错，但挂载确实已经不在了。
+    ///
+    /// 这个分支必须单独存在：死挂载放到十分钟后再卸，命令会报
+    /// `not currently mounted` 并返回非零，而挂载确实已经没了。
+    /// 目标是「挂载不在」，不是「命令返回 0」。
+    AlreadyGone,
+    /// 到超时仍未返回。不是失败，也不能当成成功。
+    Timeout,
+    /// 其余失败。只记日志与告警，不重试删除。
+    Failed,
+}
+
+impl UnmountOutcome {
+    /// 是否已经达到「挂载不在」这个目标。
+    pub fn is_success(self) -> bool {
+        matches!(self, UnmountOutcome::Ok | UnmountOutcome::AlreadyGone)
+    }
+}
+
+/// 挂载表里的一行。只描述看到的事实。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountEntry {
+    /// 挂载点。
+    pub mountpoint: PathBuf,
+    /// 远端地址，原样保留服务器与共享的写法。
+    pub source: String,
+    /// 文件系统类型（`smbfs` / `nfs` / `apfs` …）。
+    pub fs_type: String,
+}
+
+/// 平台事件。三类来源对应三种会改变判定的外部动作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WatchEvent {
+    /// 网络接口变化：插拔网线、切换 Wi-Fi、VPN 起落。
+    NetworkChanged,
+    /// 系统从睡眠唤醒。
+    ///
+    /// 这条只能当提示，不能当证据：唤醒瞬间网卡与地址往往还没就绪，
+    /// 立刻去探会得到一排假失败。
+    Resumed,
+    /// 挂载表条目消失，且不是本方动作。
+    VolumeVanished(PathBuf),
+}
+
+/// 事件源的一次轮询结果。
+///
+/// 三态而不是 `Option`：得把「这一段时间没有事件」和「这个平台根本没有事件源」分开。
+/// 混成一个 `None`，前者会退化成永久阻塞，后者会退化成静默关掉事件驱动。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventPoll {
+    /// 收到了一个事件。
+    Event(WatchEvent),
+    /// 等了 `wait` 没有事件，继续等。
+    Idle,
+    /// 没有事件源，或已关闭。上层必须退化为纯轮询，并在界面上标出来。
+    Closed,
+}
+
+/// 平台事件源。
+///
+/// 实现可以是回调、通道或子进程输出，但对外只能是这一种形状：调用方给等待上限，
+/// 拿回三态结果。这样一个线程就能同时服务事件与轮询兜底，不必依赖事件一定到达。
+pub trait EventSource: Send {
+    /// 最多等 `wait`。
+    fn poll(&self, wait: Duration) -> EventPoll;
+}
+
+/// 平台能力。实现方只允许出现在 `mooring-platform-mac` 与 `mooring-platform-win`。
+pub trait Platform: Send + Sync {
+    /// 新建一次短会话，只读共享清单，不做任何文件操作。
+    ///
+    /// 不要用「读一下挂载点」替代：SMB 连接半死时，文件操作会从缓存里返回成功，
+    /// 连容量数字都和断开前一模一样，照着它判会把死挂载判成健康。
+    ///
+    /// 返回 `Hung` 意味着到现在还没答，进程必须已经被回收——留着它，下次巡检还会撞上同一个卡住的调用。
+    fn probe(&self, target: &Target<'_>, timeout: Duration) -> ProbeOutcome;
+
+    /// 挂载。调用前必须确认挂载点目录为空，非空就返回 [`MountOutcome::MountpointDirty`]。
+    fn mount(&self, target: &Target<'_>, timeout: Duration) -> MountOutcome;
+
+    /// 卸载。只在恢复阶段调用：探针已确认服务器可达、而挂载表里仍留着这条路径。
+    ///
+    /// 断开期间不要调：服务器不可达时它会等会话收干净，实测两百秒仍未返回，
+    /// 换来的只是一个卡住的线程；而挂载通常自己就消失了。
+    fn unmount(&self, mountpoint: &Path, timeout: Duration) -> UnmountOutcome;
+
+    /// 读挂载表。只回答「在不在」，不回答「通不通」。
+    ///
+    /// 返回 `None` 表示表没读出来。读不到时不能返回空列表——「读不到」和「没挂载」
+    /// 在调用方看来必须可区分，否则一次读取失败会被当成「全部掉了」而触发一轮重挂。
+    ///
+    /// 实现必须是纯状态读取：不得产生网络 I/O，也不得让调用方等在无响应的挂载上。
+    fn list_mounts(&self) -> Option<Vec<MountEntry>>;
+
+    /// 事件源。拿不到事件的平台返回一个永远 `Closed` 的源，不要返回 `None`，
+    /// 也不要假装能收到事件——降级成纯轮询是允许的，假装有能力不行。
+    fn watch(&self) -> Box<dyn EventSource>;
+}
+
+/// 默认超时与并发上限。
+///
+/// 数值来自两端实测：健康探针最慢 369 ms，自然超时 60 秒；卸载在服务器可达时 13 ms、
+/// 不可达时两百秒不返回。调用方可以覆盖，但不该随手调大——这些数防的是「一轮巡检
+/// 叠在上一轮身上」。
+pub mod timeout {
+    use std::time::Duration;
+
+    /// 探活。健康最慢样本的八倍，自然超时的二十分之一。
+    pub const PROBE: Duration = Duration::from_secs(3);
+    /// 挂载。
+    pub const MOUNT: Duration = Duration::from_secs(30);
+    /// 卸载。
+    pub const UNMOUNT: Duration = Duration::from_secs(15);
+}
+
+/// 探针并发上限：全局与每主机。
+///
+/// 每主机只允许一个，是因为断连期间进程会卡在不可中断睡眠里，
+/// 按固定间隔继续 fork 只会累积，最后耗尽进程资源。
+pub const PROBE_CONCURRENCY_GLOBAL: usize = 4;
+/// 同一主机同时只允许一个探针在途。
+pub const PROBE_CONCURRENCY_PER_HOST: usize = 1;
