@@ -33,3 +33,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-platform-mac/tests/mounts.rs` | 7 例，挂载点比较只按路径分量 | 8 例，新增「父目录是软链时仍能对上」 | `mount_present` 改为先把父目录解成真实路径再比：内核报 `/private/var/…`，配置里写 `/var/…`，按分量比必判没挂载。旧口径下所有测试仍全绿，是端到端验收才暴露，故必须补一条不依赖真实挂载的用例
 `crates/mooring-platform-mac/tests/mount.rs` | 11 例，只有一条真跑 umount 的验收 | 12 例，新增端到端验收 `real_mount_roundtrip`（挂载 → 表里可见 → 卸载 → 表里消失），默认 `#[ignore]`，主机与共享名走环境变量 | 端到端只在手动执行时跑，不进门禁，因为要真实主机与钥匙串凭据；它存在的意义正是抓判定层测不出的东西（这次就抓到了软链路径比较的缺陷）
 `crates/mooring-platform-mac/tests/{mounts,watch}.rs` | 15 例，导入未按平台门控 | 15 例不变，`fs` 加 `cfg(unix)`、`Platform` 与 `MacPlatform` 加 `cfg(target_os = "macos")` | 被门控的用例只在对应平台编译，导入没门控就会在另一端报未使用；用例、断言与期望值一字未改
+`crates/mooring-core/tests/engine.rs` | 5 例，记账器按目标序号记录；没有重启用例 | 6 例，新增 `a_restart_does_not_resurrect_an_unmounted_share`；记账器改收 `&Goal`，三处断言改为按共享名匹配 | 落盘之后写进文件的东西必须能认出是哪个共享，序号只在一份配置里有意义，故 `Recorder` 的三个方法改收 `&Goal`；新增的端到端用例锁住「点过解缆 → 重启不复活」这条链路，它是这次改动的唯一验收标准。既有五例的断言条件与期望值未变

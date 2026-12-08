@@ -9,8 +9,10 @@ pub mod engine;
 pub mod platform;
 pub mod scheduler;
 pub mod state;
+pub mod store;
 
 pub use engine::{Engine, Recorder, Silent};
+pub use store::{FileRecorder, Intents};
 pub use platform::{
     EventPoll, EventSource, MountEntry, MountOutcome, Platform, ProbeOutcome, Target,
     UnmountOutcome, WatchEvent,

@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mooring_core::engine::{Engine, Recorder, Silent};
+use mooring_core::store::{FileRecorder, Intents};
 use mooring_core::{
     Entry, EventPoll, EventSource, Goal, Interval, Intent, MountEntry, MountOutcome, Platform,
     Policy, ProbeOutcome, State, SystemEvent, TargetId, Timeline, UnmountOutcome, UserAction,
@@ -209,14 +210,20 @@ fn the_recorder_hears_about_intent_and_timeline() {
     struct Log(Mutex<Vec<String>>);
 
     impl Recorder for Log {
-        fn timeline(&self, id: TargetId, what: Timeline) {
-            self.0.lock().unwrap().push(format!("{id:?} {what:?}"));
+        fn timeline(&self, goal: &Goal, what: Timeline) {
+            self.0.lock().unwrap().push(format!("{} {what:?}", goal.share));
         }
-        fn warn(&self, id: TargetId, reason: &str) {
-            self.0.lock().unwrap().push(format!("{id:?} warn {reason}"));
+        fn warn(&self, goal: &Goal, reason: &str) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("{} warn {reason}", goal.share));
         }
-        fn intent(&self, id: TargetId, intent: Intent) {
-            self.0.lock().unwrap().push(format!("{id:?} {intent:?}"));
+        fn intent(&self, goal: &Goal, intent: Intent) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("{} {intent:?}", goal.share));
         }
     }
 
@@ -240,6 +247,70 @@ fn the_recorder_hears_about_intent_and_timeline() {
     let seen = log.0.lock().unwrap().clone();
     assert!(seen.iter().any(|line| line.contains("Recovered")), "{seen:?}");
     assert!(seen.iter().any(|line| line.contains("Unmounted")), "{seen:?}");
+}
+
+/// 重启之后不许把用户弹出的卷挂回来。
+///
+/// 这是整条落盘链路的验收：点一次解缆 → 意图写到磁盘 → 进程结束 → 新进程读回来 →
+/// 那个目标不参与巡检、一次探针都不发。
+#[test]
+fn a_restart_does_not_resurrect_an_unmounted_share() {
+    let dir = std::env::temp_dir().join(format!(
+        "mooring-engine-restart-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("建不出临时目录");
+
+    let fake = Arc::new(Fake::new("/mnt/media", Duration::ZERO));
+    {
+        let recorder: Arc<dyn Recorder> = Arc::new(FileRecorder::open(&dir));
+        let engine = Engine::start(
+            Shared(Arc::clone(&fake)),
+            vec![goal("nas", "/mnt/media")],
+            Policy::new(Interval::Secs15),
+            recorder,
+        );
+        assert!(wait_until(&engine, Duration::from_secs(2), |entries| {
+            entries[0].state == State::Moored
+        }));
+        engine.user(TargetId(0), UserAction::Unmount);
+        assert!(wait_until(&engine, Duration::from_millis(500), |entries| {
+            entries[0].state == State::Unmoored
+        }));
+        // 意图是异步写的，等它落到磁盘上再「退出进程」。
+        let path = dir.join("intent.tsv");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if std::fs::read_to_string(&path)
+                .map(|text| text.contains("unmounted"))
+                .unwrap_or(false)
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    // 进程结束，卷还挂着（用户只是解缆，没有卸载）。
+    let intents = Intents::load(&dir);
+    assert_eq!(intents.of(&goal("nas", "/mnt/media")), Intent::Unmounted);
+
+    let after = Arc::new(Fake::new("/mnt/media", Duration::ZERO));
+    after.mounted.store(true, Ordering::SeqCst);
+    let engine = Engine::start_restored(
+        Shared(Arc::clone(&after)),
+        vec![goal("nas", "/mnt/media")],
+        Policy::new(Interval::Secs15),
+        Arc::new(Silent),
+        &intents,
+    );
+    thread::sleep(Duration::from_millis(100));
+
+    let snapshot = engine.snapshot();
+    assert_eq!(snapshot[0].state, State::Unmoored, "解缆的目标重启后不该复活");
+    assert_eq!(after.probes(), 0, "解缆的目标一次探针都不该发");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // ── 两个假平台的包装 ──────────────────────────────────────────────────

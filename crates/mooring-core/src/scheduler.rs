@@ -130,14 +130,32 @@ impl Scheduler {
     /// 不从「已挂载」起步是有意的：启动时还没探过，说自己已挂载就是编。多花一轮探针换
     /// 「界面上不会先显示正常再打脸」，值得。
     pub fn new(goals: Vec<Goal>, policy: Policy) -> Self {
+        Scheduler::restore(goals, policy, |_| Intent::Mounted)
+    }
+
+    /// 按用户上次的意图设初态。
+    ///
+    /// 解缆的目标直接落在 `Unmoored` 且不排探针：那是用户做的决定，不是故障，重启之后
+    /// 不该由程序替他改回来。这条靠落盘的意图表守着，没有它，一次重启就会把所有手动
+    /// 弹出的卷全部挂回去。
+    pub fn restore(goals: Vec<Goal>, policy: Policy, intent: impl Fn(&Goal) -> Intent) -> Self {
         let slots = goals
             .iter()
-            .map(|_| Slot {
-                machine: Machine::new(State::Adrift, policy),
-                next_probe: Some(Tick::ZERO),
-                probing: false,
-                acting: false,
-                mounted: false,
+            .map(|goal| match intent(goal) {
+                Intent::Mounted => Slot {
+                    machine: Machine::new(State::Adrift, policy),
+                    next_probe: Some(Tick::ZERO),
+                    probing: false,
+                    acting: false,
+                    mounted: false,
+                },
+                Intent::Unmounted => Slot {
+                    machine: Machine::new(State::Unmoored, policy),
+                    next_probe: None,
+                    probing: false,
+                    acting: false,
+                    mounted: false,
+                },
             })
             .collect();
         Scheduler {

@@ -29,19 +29,22 @@ use crate::state::{Intent, Policy, SystemEvent, Timeline, UserAction};
 /// 记账：时间线、告警、用户意图。
 ///
 /// 单写者，且放在执行层外面：写日志慢了不该拖住巡检。
+///
+/// 三个方法都收 [`Goal`] 而不是序号：落盘之后要能认出「这是哪个共享」，序号只在一份
+/// 配置里有意义，写进文件就成了谜语。
 pub trait Recorder: Send + Sync {
-    fn timeline(&self, id: TargetId, what: Timeline);
-    fn warn(&self, id: TargetId, reason: &str);
-    fn intent(&self, id: TargetId, intent: Intent);
+    fn timeline(&self, goal: &Goal, what: Timeline);
+    fn warn(&self, goal: &Goal, reason: &str);
+    fn intent(&self, goal: &Goal, intent: Intent);
 }
 
 /// 什么都不记。给还没接日志的调用方与测试用。
 pub struct Silent;
 
 impl Recorder for Silent {
-    fn timeline(&self, _id: TargetId, _what: Timeline) {}
-    fn warn(&self, _id: TargetId, _reason: &str) {}
-    fn intent(&self, _id: TargetId, _intent: Intent) {}
+    fn timeline(&self, _goal: &Goal, _what: Timeline) {}
+    fn warn(&self, _goal: &Goal, _reason: &str) {}
+    fn intent(&self, _goal: &Goal, _intent: Intent) {}
 }
 
 /// 工作线程回到主循环的消息。
@@ -68,16 +71,40 @@ pub struct Engine<P: Platform> {
 }
 
 impl<P: Platform + 'static> Engine<P> {
-    /// 起一个引擎，立刻开始第一轮巡检。
+    /// 起一个引擎，立刻开始第一轮巡检。所有目标都按「该挂着」处理。
     pub fn start(
         platform: P,
         goals: Vec<Goal>,
         policy: Policy,
         recorder: Arc<dyn Recorder>,
     ) -> Self {
+        Engine::build(platform, goals, policy, recorder, |_| Intent::Mounted)
+    }
+
+    /// 起一个引擎，并沿用上次落盘的用户意图。
+    ///
+    /// 上次被用户解缆的目标不会参与巡检：不沿用意图的话，一次重启就会把所有手动弹出的
+    /// 卷挂回去，看起来像程序在跟用户对着干。
+    pub fn start_restored(
+        platform: P,
+        goals: Vec<Goal>,
+        policy: Policy,
+        recorder: Arc<dyn Recorder>,
+        intents: &crate::store::Intents,
+    ) -> Self {
+        Engine::build(platform, goals, policy, recorder, |goal| intents.of(goal))
+    }
+
+    fn build(
+        platform: P,
+        goals: Vec<Goal>,
+        policy: Policy,
+        recorder: Arc<dyn Recorder>,
+        intent: impl Fn(&Goal) -> Intent,
+    ) -> Self {
         let ctx = Arc::new(Ctx {
             platform: Arc::new(platform),
-            sched: Mutex::new(Scheduler::new(goals, policy)),
+            sched: Mutex::new(Scheduler::restore(goals, policy, intent)),
             recorder,
         });
         let (tx, rx) = channel();
@@ -240,9 +267,9 @@ fn dispatch<P: Platform + 'static>(
             }
             Command::Mount(id) => spawn_mount(ctx, tx, id),
             Command::Teardown(id) => spawn_teardown(ctx, tx, id),
-            Command::Record(id, what) => ctx.recorder.timeline(id, what),
-            Command::Warn(id, reason) => ctx.recorder.warn(id, reason),
-            Command::Persist(id, intent) => ctx.recorder.intent(id, intent),
+            Command::Record(id, what) => ctx.recorder.timeline(&goal_of(ctx, id), what),
+            Command::Warn(id, reason) => ctx.recorder.warn(&goal_of(ctx, id), reason),
+            Command::Persist(id, intent) => ctx.recorder.intent(&goal_of(ctx, id), intent),
         }
     }
 
@@ -292,6 +319,10 @@ fn spawn_teardown<P: Platform + 'static>(ctx: &Arc<Ctx<P>>, tx: &Sender<Msg>, id
 
 fn host_of<P: Platform>(ctx: &Arc<Ctx<P>>, id: TargetId) -> String {
     lock(&ctx.sched).goal(id).host.clone()
+}
+
+fn goal_of<P: Platform>(ctx: &Arc<Ctx<P>>, id: TargetId) -> Goal {
+    lock(&ctx.sched).goal(id).clone()
 }
 
 /// 锁糖。毒化只可能来自某个线程 panic，那已经说明有更严重的问题；
