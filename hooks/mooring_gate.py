@@ -1204,8 +1204,11 @@ def _run_local(archive: bytes, plan: list[list[str]], python: str,
                                capture_output=True, timeout=1800)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return False, f"无法执行 {python}：{exc}"
+        out = (r.stdout + r.stderr).decode("utf-8", "replace").strip()
+        if os.environ.get("MOORING_CROSS_VERBOSE") == "1" and out:
+            print(out, flush=True)
         if r.returncode != 0:
-            tail = (r.stdout + r.stderr).decode("utf-8", "replace").strip().splitlines()[-10:]
+            tail = out.splitlines()[-10:]
             return False, "退出码 %d\n%s" % (r.returncode, "\n".join(tail))
         return True, ""
     except (OSError, tarfile.TarError) as exc:
@@ -1260,9 +1263,11 @@ def _run_ssh(target: dict[str, str], archive: bytes) -> tuple[bool, str]:
             if scp.returncode != 0:
                 return False, f"传到 {host} 失败：{scp.stderr.decode('utf-8', 'replace')[:200]}"
 
+            # -X utf8：PC 上 python 默认按代码页（cp936）输出，回传后全是乱码，
+            # 失败时连"哪个用例挂了"都读不出来。
             run = _ssh(
                 host,
-                f'{py} "{workdir}/cross_run.py" "{workdir}" "{workdir}/cross-plan.json"',
+                f'{py} -X utf8 "{workdir}/cross_run.py" "{workdir}" "{workdir}/cross-plan.json"',
             )
         ok = run.returncode == 0
         out = (run.stdout + run.stderr).decode("utf-8", "replace").strip()

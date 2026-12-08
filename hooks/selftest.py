@@ -593,6 +593,15 @@ def run_cross(work: Path) -> None:
                     targets("t-broken.tsv",
                             [both[0], "pc\tlocal\t-\t/no/such/interpreter"]), True)
 
+        # 输出被吞掉时，"通过"和"什么都没跑"长得一模一样。verbose 必须有回显。
+        _os.environ["MOORING_CROSS_VERBOSE"] = "1"
+        try:
+            out = expect_code("双端：verbose 回显执行过程", 0, mg.gate_cross, repo, sha,
+                              targets("t-both.tsv", both), True)
+            expect_hit("双端：回显里带出执行命令", r"\[cross\] \$", out)
+        finally:
+            _os.environ.pop("MOORING_CROSS_VERBOSE", None)
+
         # 上一步失败不该写凭据，所以这里还能靠 ok 那次留下的凭据直接放行。
         _os.environ["MOORING_CROSS_CHECK"] = "fail"
         expect_code("双端：同一提交复用绿凭据", 0, mg.gate_cross, repo, sha,
