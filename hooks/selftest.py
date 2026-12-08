@@ -483,7 +483,10 @@ def run_push(work: Path) -> None:
     import subprocess as sp
 
     def g(repo: Path, *args: str) -> str:
-        r = sp.run(["git", *args], cwd=repo, capture_output=True, text=True)
+        # git 输出是 UTF-8；不指定编码的话 Windows 中文代码页会解成乱码，
+        # 提交信息里的字段名就对不上了。
+        r = sp.run(["git", *args], cwd=repo, capture_output=True,
+                   text=True, encoding="utf-8", errors="replace")
         return (r.stdout or "").strip()
 
     def newrepo(name: str) -> Path:
