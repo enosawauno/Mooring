@@ -15,7 +15,7 @@ D	priv-bearer	(?i)\bBearer\s+[A-Za-z0-9._-]{20,}\b	Bearer token
 D	priv-assign	(?i)\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key)\b\s*[:=]\s*["'][^"']{6,}["']	硬编码凭据
 
 # ── 隐私：地址与身份 ───────────────────────────────────────────────
-D	priv-email	[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}	真实邮箱
+D	priv-email	(?<![A-Za-z0-9._%+-])(?!(?:git|hg|svn)@)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}	真实邮箱（`git@` / `hg@` / `svn@` 是版本控制的服务账号，不是个人邮箱）
 D	priv-userpath	(?i)\b[A-Z]:\\(?:Users|Documents and Settings)\\[^\\\s"'\u3000-\u303f]+	真实本机用户目录
 D	priv-lan-ip	\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b	真实内网地址	public
 D	priv-volume	/Volumes/(?=[A-Za-z0-9_\u4e00-\u9fa5])[^\s/]+	真实卷名	public

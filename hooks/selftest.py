@@ -204,6 +204,22 @@ def run_privacy(work: Path) -> None:
     msg_ok.write_text("docs: 挂载点示例改成 /Volumes/media\n", encoding="utf-8")
     expect_code("提交信息里的示例卷名不误报", 0, mg.gate_privacy, ROOT, "paths", [], str(msg_ok))
 
+    # git 地址里的用户名长得像邮箱。它是最常见的一类误报：仓库地址写进文档就会被拦，
+    # 而唯一的绕法是删掉地址，等于让门禁逼着人写不全。
+    vcs = private / "vcs.txt"
+    vcs.write_text("origin = ssh://git@ssh.github.com:443/org/repo.git\n", encoding="utf-8")
+    expect_code("版本控制服务账号不当作邮箱", 0, mg.gate_privacy, ROOT, "paths", [str(vcs)], None)
+
+    # 但只放过服务账号本身：同一个文件里出现真实个人邮箱仍然要拦。
+    vcs_mixed = private / "vcs-mixed.txt"
+    # 邮箱在运行时拼出来：写成字面量会让门禁扫到自测文件本身，而给它开例外等于留后门。
+    fake_mail = "someone.real" + "@" + "gmail.example"
+    vcs_mixed.write_text(
+        "origin = ssh://git@ssh.github.com:443/org/repo.git\n" + f"联系 {fake_mail}\n",
+        encoding="utf-8",
+    )
+    expect_code("放行服务账号后仍拦真实邮箱", 1, mg.gate_privacy, ROOT, "paths", [str(vcs_mixed)], None)
+
 
 # ── repo ─────────────────────────────────────────────────────────────
 
