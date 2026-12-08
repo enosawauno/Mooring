@@ -1,0 +1,9 @@
+[package]
+name = "mooring-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "平台无关核心：状态机、调度、退避、时间线"
+
+[dependencies]

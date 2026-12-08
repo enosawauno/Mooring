@@ -1,0 +1,10 @@
+[package]
+name = "mooring-platform-win"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Windows 平台层：探针、映射、解除、挂载表、事件流"
+
+[dependencies]
+mooring-core = { path = "../mooring-core" }

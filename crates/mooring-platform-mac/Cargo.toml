@@ -1,0 +1,10 @@
+[package]
+name = "mooring-platform-mac"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "macOS 平台层：探针、挂载、卸载、挂载表、事件流"
+
+[dependencies]
+mooring-core = { path = "../mooring-core" }
