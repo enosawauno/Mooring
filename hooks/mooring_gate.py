@@ -17,8 +17,10 @@ xtask 到位后逐个子命令换成 Rust，规则表（hooks/lib/*.tsv）不变
     repo      [--staged|--all|FILES...]           仓库卫生与清理
     testlock  [--staged|--all|--message-file F]   行为改动必须被测试锁住
     oracleack [--staged]                          改测试断言必须先登记
-    pre-commit                                    依次跑四道（staged）
-    pre-push                                      依次跑四道（all）
+    commitmsg --message-file F                    提交信息格式与 fix 证据
+    push      [--updates F|-]                     推送范围守卫（非快进/尾注/私有面）
+    pre-commit                                    repo→privacy→naming→comment→oracleack
+    pre-push                                      同上（全仓）+ testlock 覆盖巡检
     rules                                         打印规则条数（自检用）
 
 退出码：0 通过（可能有 warning），1 有 error，2 环境/规则错误。
@@ -897,6 +899,226 @@ GATES = [
 ]
 
 
+# ── 提交规范（commitmsg） ─────────────────────────────────────────────
+
+ZERO_SHA_RE = re.compile(r"^0+$")
+EVIDENCE_EXEMPT_RE = re.compile(r"^Evidence-Exempt:\s*(\S.*)$", re.MULTILINE)
+STAMP_RE = re.compile(r"^Mooring-Gate:\s*(passed|skipped)\b.*$", re.MULTILINE)
+
+
+def load_commit_rules(root: Path) -> tuple[list[str], list[str], list[str]]:
+    """返回 (types, skips, evidence_labels)。缺表时三者皆空，等同不校验。"""
+    types: list[str] = []
+    skips: list[str] = []
+    evidence: list[str] = []
+    path = root / "hooks" / "lib" / "commit-rules.tsv"
+    if not path.is_file():
+        return types, skips, evidence
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        kind, value = parts[0].strip(), parts[1].strip()
+        if kind == "type":
+            types.append(value)
+        elif kind == "skip":
+            skips.append(value)
+        elif kind == "evidence":
+            evidence.append(value)
+    return types, skips, evidence
+
+
+def _msg_subject(text: str) -> str:
+    for line in text.splitlines():
+        if line.startswith("#"):
+            continue
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def gate_commitmsg(root: Path, message_file: str | None) -> int:
+    """提交信息是第一份公开文档：格式、证据、尾注都在这里管。
+
+    尾注（`Mooring-Gate: passed`）不是装饰。它是「钩子确实跑过」的唯一凭证——
+    `--no-verify` 会同时跳过 pre-commit 与 commit-msg，提交照样产生，
+    只有尾注能留下缺口，让 pre-push 有机会拦住。
+    """
+    report = Report("commitmsg")
+    if not message_file:
+        print("[gate] commitmsg 需要 --message-file", file=sys.stderr)
+        return 2
+    path = Path(message_file)
+    if not path.is_file():
+        print(f"[gate] 找不到提交信息文件: {message_file}", file=sys.stderr)
+        return 2
+    text = path.read_bytes().decode("utf-8", "replace")
+    subject = _msg_subject(text)
+    if not subject:
+        report.add("<commit-msg>", 0, "empty", "提交信息为空")
+        return report.finish()
+
+    types, skips, evidence = load_commit_rules(root)
+    if any(subject.startswith(s) for s in skips):
+        return 0
+
+    if types:
+        pattern = re.compile(
+            r"^(?:%s)(?:\([a-z0-9._/-]+\))?: .+$" % "|".join(re.escape(t) for t in types)
+        )
+        if not pattern.match(subject):
+            report.add(
+                "<commit-msg>", 0, "format",
+                "主题须为 `type(scope): 描述`，type 见 hooks/lib/commit-rules.tsv",
+            )
+        elif len(subject) > 100:
+            report.add("<commit-msg>", 0, "too-long", f"主题 {len(subject)} 字符，上限 100")
+
+    if subject.startswith("fix") and evidence:
+        if not EVIDENCE_EXEMPT_RE.search(text):
+            has_block = re.search(r"^Evidence[:：]\s*$", text, re.MULTILINE) is not None
+            missing = [
+                label for label in evidence
+                if not re.search(rf"^\s*{re.escape(label)}\s*[:：]", text, re.MULTILINE)
+            ]
+            if not has_block or missing:
+                lack = "、".join(missing) if missing else "Evidence: 标题行"
+                report.add(
+                    "<commit-msg>", 0, "evidence",
+                    f"fix: 提交须在正文给出证据，缺：{lack}"
+                    "（确无证据时写 `Evidence-Exempt: 理由`，理由不得少于 8 字）",
+                )
+    return report.finish()
+
+
+# ── 推送守卫（push） ─────────────────────────────────────────────────
+
+# 私有面：一旦进入要推送的历史，抹不掉。
+PRIVATE_PUSH_PATHS = ("files/", "spikes/", "AGENTS.md")
+
+
+def parse_push_updates(text: str) -> list[dict[str, str]]:
+    """git 通过 stdin 传来的推送清单：`<local ref> <local sha> <remote ref> <remote sha>`。"""
+    out: list[dict[str, str]] = []
+    for line in text.splitlines():
+        parts = line.strip().split()
+        if len(parts) != 4:
+            continue
+        local_ref, local_sha, remote_ref, remote_sha = parts
+        out.append({
+            "local_ref": local_ref,
+            "local_sha": local_sha,
+            "remote_ref": remote_ref,
+            "remote_sha": remote_sha,
+            "deletion": ZERO_SHA_RE.match(local_sha) is not None,
+        })
+    return out
+
+
+def _git_text(root: Path, args: list[str]) -> str:
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, check=False
+        )
+    except FileNotFoundError:
+        return ""
+    if out.returncode != 0:
+        return ""
+    return out.stdout.decode("utf-8", "replace")
+
+
+def load_stamp_ack(root: Path) -> list[str]:
+    """历史提交的尾注豁免（引入尾注机制之前产生的提交）。"""
+    path = root / "hooks" / "lib" / "mooring-gate-ack.txt"
+    if not path.is_file():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        out.append(line.split()[0])
+    return out
+
+
+def gate_push(root: Path, updates_text: str, allow_force: bool = False) -> int:
+    """推送前按「真正要发出去的范围」判定，不是按工作区。
+
+    三条守卫，各拦一类事故：
+    1. 非快进 —— 远端有本地不知道的提交，推上去会覆盖别人的工作。
+    2. 缺尾注 —— 提交绕过了钩子（`--no-verify`），没跑过任何门禁。
+    3. 私有面 —— `files/` 与 `AGENTS.md` 进了历史，等于永久泄露。
+    """
+    report = Report("push")
+    updates = parse_push_updates(updates_text)
+    if not updates:
+        return 0
+    ack = load_stamp_ack(root)
+
+    for item in updates:
+        if item["deletion"]:
+            continue
+        local_ref = item["local_ref"]
+        local_sha = item["local_sha"]
+        remote_sha = item["remote_sha"]
+
+        if local_ref.startswith("refs/tags/"):
+            # 先推分支再推 tag：否则远端出现指向不存在提交的 tag。
+            contains = _git_text(root, ["branch", "-r", "--contains", local_sha]).strip()
+            if not contains:
+                report.add(
+                    "<push>", 0, "tag-order",
+                    f"{item['remote_ref']} 指向的提交还不在任何远端分支上；先推分支",
+                )
+            continue
+        if not local_ref.startswith("refs/heads/"):
+            continue
+
+        if ZERO_SHA_RE.match(remote_sha):
+            files = _git_text(root, ["ls-tree", "-r", "--name-only", local_sha])
+            log = _git_text(root, ["log", "--format=%H%x1f%B%x1e", local_sha, "--not", "--remotes"])
+        else:
+            anc = subprocess.run(
+                ["git", "-C", str(root), "merge-base", "--is-ancestor", remote_sha, local_sha],
+                capture_output=True, check=False,
+            )
+            if anc.returncode != 0 and not allow_force:
+                report.add(
+                    "<push>", 0, "non-ff",
+                    f"{item['remote_ref']} 非快进：远端有本地没有的提交，推上去会覆盖它",
+                )
+                continue
+            files = _git_text(root, ["diff", "--name-only", f"{remote_sha}..{local_sha}"])
+            log = _git_text(root, ["log", "--format=%H%x1f%B%x1e", f"{remote_sha}..{local_sha}"])
+
+        for name in files.splitlines():
+            name = norm(name.strip())
+            if not name:
+                continue
+            if name in PRIVATE_PUSH_PATHS or name.startswith(("files/", "spikes/")):
+                report.add(name, 0, "private-path", "私有面文件进入了本次要推送的历史")
+
+        for chunk in log.split("\x1e"):
+            if "\x1f" not in chunk:
+                continue
+            sha, body = chunk.split("\x1f", 1)
+            sha = sha.strip()
+            stamp = STAMP_RE.search(body)
+            if not stamp:
+                if any(sha.startswith(a) for a in ack):
+                    continue
+                subject = _msg_subject(body)
+                report.add(
+                    "<push>", 0, "no-stamp",
+                    f"{sha[:9]} 缺少 Mooring-Gate 尾注（提交时跳过了钩子）：{subject[:50]}",
+                )
+            elif stamp.group(1) == "skipped":
+                print(f"[push] 警告：{sha[:9]} 提交时跳过了门禁 —— {stamp.group(0).strip()}")
+    return report.finish()
+
+
 def run_chain(root: Path, mode: str) -> int:
     code = gate_repo(root, mode, [])
     if code:
@@ -924,6 +1146,7 @@ def main(argv: list[str]) -> int:
         mode = "staged"
     paths: list[str] = []
     message_file: str | None = None
+    updates_file: str | None = None
     root = repo_root()
 
     i = 0
@@ -939,6 +1162,12 @@ def main(argv: list[str]) -> int:
                 print("[gate] --message-file 需要一个路径", file=sys.stderr)
                 return 2
             message_file = rest[i]
+        elif arg == "--updates":
+            i += 1
+            if i >= len(rest):
+                print("[gate] --updates 需要一个路径（或用 - 读 stdin）", file=sys.stderr)
+                return 2
+            updates_file = rest[i]
         elif arg == "--root":
             i += 1
             root = Path(rest[i])
@@ -962,6 +1191,21 @@ def main(argv: list[str]) -> int:
         return gate_testlock(root, mode, paths, message_file)
     if cmd == "oracleack":
         return gate_oracleack(root, mode, paths, message_file)
+    if cmd == "commitmsg":
+        return gate_commitmsg(root, message_file)
+    if cmd == "push":
+        if updates_file == "-":
+            updates_text = sys.stdin.read()
+        elif updates_file:
+            fp = Path(updates_file)
+            if not fp.is_file():
+                print(f"[gate] 找不到推送清单: {updates_file}", file=sys.stderr)
+                return 2
+            updates_text = fp.read_bytes().decode("utf-8", "replace")
+        else:
+            print("[gate] push 需要 --updates（钩子会把 stdin 转成临时文件）", file=sys.stderr)
+            return 2
+        return gate_push(root, updates_text, allow_force=os.environ.get("MOORING_ALLOW_FORCE") == "1")
     if cmd in ("pre-commit", "pre-push"):
         code = run_chain(root, mode)
         if code:
@@ -972,7 +1216,8 @@ def main(argv: list[str]) -> int:
             return gate_oracleack(root, mode, [], None)
         return gate_testlock(root, "all", [], None)
     if cmd == "rules":
-        for name in ("comment-rules", "privacy-rules", "repo-forbidden", "testlock-rules"):
+        for name in ("comment-rules", "privacy-rules", "repo-forbidden",
+                     "testlock-rules", "commit-rules"):
             p = root / "hooks/lib" / f"{name}.tsv"
             if not p.is_file():
                 print(f"{name:<18} 缺失")

@@ -1,21 +1,16 @@
 #!/bin/sh
-# Mooring commit-msg —— 提交信息本身要过两道：
+# Mooring commit-msg —— 提交信息本身也是公开文档。
 #
-#   1. privacy  提交信息也是公开文档，不能夹带地址与凭据。
-#               最容易泄密的地方不是源码，是提交信息里顺手贴的报错日志。
-#   2. testlock 行为改动必须被测试锁住。这道必须在这里而不是 pre-commit：
-#               豁免写在提交正文（Test-Exempt: 理由），pre-commit 阶段还没有提交信息，
-#               只能一刀切拦下，人就会养成乱写豁免的习惯。
+# 四道，顺序不能换：
+#   1. privacy   提交信息里最常出现的是一整段报错日志，里面往往带内网地址。
+#   2. testlock  行为改动必须被测试锁住。豁免写在正文里，只有这一阶段拿得到。
+#   3. commitmsg 格式（type(scope)）与 fix: 的五字段证据。
+#   4. 盖章      尾注是「钩子确实跑过」的凭证，pre-push 靠它识别 --no-verify。
 #
-# 逃生舱：MOORING_SKIP_GATES=1，用了必须在汇报里说明跳过了什么、为什么、怎么补。
+# 盖章必须放在最后：先盖章后校验，等于自己给自己发合格证。
 set -e
 
 ROOT=$(git rev-parse --show-toplevel)
-
-if [ "$MOORING_SKIP_GATES" = "1" ]; then
-    echo "[commit-msg] MOORING_SKIP_GATES=1：已跳过门禁" >&2
-    exit 0
-fi
 
 if command -v python3 >/dev/null 2>&1; then
     PY=python3
@@ -26,5 +21,19 @@ else
     exit 127
 fi
 
-"$PY" "$ROOT/hooks/mooring_gate.py" privacy --message-file "$1"
-"$PY" "$ROOT/hooks/mooring_gate.py" testlock --staged --message-file "$1"
+if [ "$MOORING_SKIP_GATES" = "1" ]; then
+    # 跳过也要留痕：pre-push 读到 skipped 会打印警告，绕不过去只能被看见。
+    if ! grep -q '^Mooring-Gate:' "$1" 2>/dev/null; then
+        printf '\nMooring-Gate: skipped 环境变量 MOORING_SKIP_GATES=1\n' >> "$1"
+    fi
+    echo "[commit-msg] MOORING_SKIP_GATES=1：已跳过门禁，尾注记为 skipped" >&2
+    exit 0
+fi
+
+"$PY" "$ROOT/hooks/mooring_gate.py" privacy   --message-file "$1"
+"$PY" "$ROOT/hooks/mooring_gate.py" testlock  --staged --message-file "$1"
+"$PY" "$ROOT/hooks/mooring_gate.py" commitmsg --message-file "$1"
+
+if ! grep -q '^Mooring-Gate:' "$1" 2>/dev/null; then
+    printf '\nMooring-Gate: passed\n' >> "$1"
+fi

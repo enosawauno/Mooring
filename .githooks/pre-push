@@ -1,19 +1,17 @@
 #!/bin/sh
-# Mooring pre-push —— 全仓巡检。
+# Mooring pre-push —— 三道，按「越便宜越先」排。
 #
-# 暂存区通过只说明「这一次是干净的」，推送前要保证「整个仓库是干净的」：
-# 历史文件可能是在门禁存在之前就写坏的。
+#   1. push     按真正要发出去的范围判定：非快进 / 缺尾注 / 私有面。
+#               这一步最便宜，也最该先跑——它拦的是「推上去就抹不掉」的事。
+#   2. pre-push 全仓巡检。暂存区通过只说明这一次干净，推送前要保证整个仓库干净：
+#               历史文件可能是在门禁存在之前就写坏的。
+#   3. selftest 门禁自身的 60 多个反向用例。钩子失效时不会报错、只会安静地什么都不做，
+#               所以推送前用「门禁自己的测试」证明门禁还活着。
 #
-# 不在钩子里跑 selftest：40 多个用例放在每次推送太慢。
-# 改过规则表或门禁代码之后手工跑一次，这是门禁卫生的要求。
+# 逃生舱：MOORING_SKIP_GATES=1，用了必须在汇报里说明跳过了什么、为什么、怎么补。
 set -e
 
 ROOT=$(git rev-parse --show-toplevel)
-
-if [ "$MOORING_SKIP_GATES" = "1" ]; then
-    echo "[pre-push] MOORING_SKIP_GATES=1：已跳过全部门禁" >&2
-    exit 0
-fi
 
 if command -v python3 >/dev/null 2>&1; then
     PY=python3
@@ -24,4 +22,16 @@ else
     exit 127
 fi
 
-exec "$PY" "$ROOT/hooks/mooring_gate.py" pre-push
+if [ "$MOORING_SKIP_GATES" = "1" ]; then
+    echo "[pre-push] MOORING_SKIP_GATES=1：已跳过全部门禁" >&2
+    exit 0
+fi
+
+# git 通过 stdin 传推送清单，只能读一次；转成临时文件再交给门禁。
+UPDATES=$(mktemp "${TMPDIR:-/tmp}/mooring-push.XXXXXX")
+trap 'rm -f "$UPDATES"' EXIT
+cat > "$UPDATES"
+
+"$PY" "$ROOT/hooks/mooring_gate.py" push --updates "$UPDATES"
+"$PY" "$ROOT/hooks/mooring_gate.py" pre-push
+"$PY" "$ROOT/hooks/selftest.py"

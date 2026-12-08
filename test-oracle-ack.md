@@ -15,3 +15,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 ## 登记
 
 `hooks/selftest.py` | 44 例，无 testlock / oracleack 用例 | 59 例，新增 testlock 8 例、oracleack 6 例 | 新增两道门禁，按其卫生要求必须自带反向用例
+`hooks/selftest.py` | 59 例，无 commitmsg / push 用例 | 81 例，新增 commitmsg 9 例、push 13 例 | 新增两道门禁（提交信息格式与证据、推送范围守卫），按其卫生要求必须自带反向用例

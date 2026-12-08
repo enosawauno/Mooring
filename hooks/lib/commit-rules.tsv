@@ -1,0 +1,30 @@
+﻿# 提交规范规则表
+#
+# 三列：kind \t value \t 说明
+#   type      允许的提交类型（Conventional Commits）
+#   skip      主题以此开头时整条跳过（合并、回滚、修补提交不按常规校验）
+#   evidence  fix: 提交正文必须逐条给出的证据字段
+#
+# 主题允许中文（本项目是中文项目，强制英文只会让描述变差）。
+# 主题上限 100 字符，不允许以句号结尾。
+
+type	feat	新功能
+type	fix	缺陷修复
+type	docs	文档
+type	test	测试
+type	refactor	重构（不改行为）
+type	perf	性能
+type	build	构建与依赖
+type	ci	CI 配置
+type	chore	杂务（不进入产物）
+
+skip	Merge	合并提交
+skip	Revert	回滚提交
+skip	fixup!	autosquash 修补提交
+skip	squash!	autosquash 压缩提交
+
+evidence	复现	怎么稳定重现
+evidence	根因	为什么坏
+evidence	假设	本次只验证哪一个假设
+evidence	不变量	不能破坏什么
+evidence	RED	先失败的测试是哪一个

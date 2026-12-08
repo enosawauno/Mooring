@@ -438,6 +438,122 @@ def run_oracleack(work: Path) -> None:
     expect_code("说明文字不被当成条目", 0, mg.gate_oracleack, r, "staged", [], None)
 
 
+def run_commitmsg(work: Path) -> None:
+    """提交信息：格式与证据。不需要 git，只需要规则表。"""
+    root = work / "cm"
+    (root / "hooks" / "lib").mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "hooks/lib/commit-rules.tsv", root / "hooks/lib/commit-rules.tsv")
+
+    def msg(name: str, text: str) -> str:
+        p = work / f"msg-{name}.txt"
+        p.write_text(text, encoding="utf-8")
+        return str(p)
+
+    expect_code("提交信息：合规主题放行", 0, mg.gate_commitmsg, root,
+                msg("ok", "feat(core): 增加探活超时\n"))
+    expect_code("提交信息：缺 type 拦下", 1, mg.gate_commitmsg, root,
+                msg("no-type", "加一个探活超时\n"))
+    expect_code("提交信息：超长主题拦下", 1, mg.gate_commitmsg, root,
+                msg("long", "feat: " + "很长的描述" * 20 + "\n"))
+    expect_code("提交信息：合并提交跳过", 0, mg.gate_commitmsg, root,
+                msg("merge", "Merge branch 'probe'\n"))
+    expect_code("提交信息：空提交信息拦下", 1, mg.gate_commitmsg, root, msg("empty", "\n\n"))
+
+    out = expect_code("提交信息：fix 缺证据拦下", 1, mg.gate_commitmsg, root,
+                      msg("fix-bad", "fix: 修正重连判定\n\n随便写了两句\n"))
+    expect_hit("提交信息：报告指出缺哪个字段", "缺", out)
+    expect_code("提交信息：fix 带五字段放行", 0, mg.gate_commitmsg, root,
+                msg("fix-ok",
+                    "fix: 修正重连判定\n\nEvidence:\n"
+                    "复现: 停掉共享服务后仍报正常\n"
+                    "根因: 读的是文件层缓存\n"
+                    "假设: 只有会话层能区分真假\n"
+                    "不变量: 不重复卸载\n"
+                    "RED: tests/reconnect.rs::cached_false_ok\n"))
+    expect_code("提交信息：Evidence-Exempt 放行", 0, mg.gate_commitmsg, root,
+                msg("fix-ex", "fix: 修正文档错字\n\nEvidence-Exempt: 纯文案改动，无行为变化\n"))
+
+
+def run_push(work: Path) -> None:
+    """推送守卫：非快进 / 缺尾注 / 私有面 / tag 顺序。
+
+    推送判定必须建真仓库——它读的是 git 拓扑（祖先关系、ls-tree、log 范围），
+    用打桩数据测出来的结论对不上真实推送。
+    """
+    import subprocess as sp
+
+    def g(repo: Path, *args: str) -> str:
+        r = sp.run(["git", *args], cwd=repo, capture_output=True, text=True)
+        return (r.stdout or "").strip()
+
+    def newrepo(name: str) -> Path:
+        repo = work / "push" / name
+        (repo / "src").mkdir(parents=True, exist_ok=True)
+        (repo / "hooks" / "lib").mkdir(parents=True, exist_ok=True)
+        (repo / "src" / "a.rs").write_text("fn a() {}\n", encoding="utf-8")
+        for cmd in (("init", "-q", "-b", "main"),
+                    ("config", "user.email", "t@example.com"),
+                    ("config", "user.name", "t"),
+                    ("add", "-A"),
+                    ("commit", "-qm", "chore: 初始化\n\nMooring-Gate: passed")):
+            sp.run(["git", *cmd], cwd=repo, capture_output=True)
+        return repo
+
+    def commit(repo: Path, body: str, message: str) -> str:
+        (repo / "src" / "a.rs").write_text(body, encoding="utf-8")
+        sp.run(["git", "add", "-A"], cwd=repo, capture_output=True)
+        sp.run(["git", "commit", "-qm", message], cwd=repo, capture_output=True)
+        return g(repo, "rev-parse", "HEAD")
+
+    zero = "0" * 40
+
+    repo = newrepo("stamped")
+    sha = commit(repo, "fn a() {}\n// 注释\n", "feat: 加注释\n\nMooring-Gate: passed")
+    expect_code("推送：新分支带尾注放行", 0, mg.gate_push, repo,
+                f"refs/heads/main {sha} refs/heads/main {zero}\n")
+    expect_code("推送：空清单放行", 0, mg.gate_push, repo, "")
+    expect_code("推送：删除分支放行", 0, mg.gate_push, repo,
+                f"(delete) {zero} refs/heads/old {sha}\n")
+
+    repo = newrepo("unstamped")
+    bare = commit(repo, "fn a() {}\n// 无尾注\n", "feat: 没有尾注\n")
+    updates = f"refs/heads/main {bare} refs/heads/main {zero}\n"
+    out = expect_code("推送：缺尾注拦下", 1, mg.gate_push, repo, updates)
+    expect_hit("推送：报告指出是哪一条提交", "缺少 Mooring-Gate 尾注", out)
+
+    (repo / "hooks" / "lib" / "mooring-gate-ack.txt").write_text(
+        f"{bare} 引入尾注机制之前的历史提交\n", encoding="utf-8"
+    )
+    expect_code("推送：尾注豁免清单放行", 0, mg.gate_push, repo, updates)
+
+    repo = newrepo("private")
+    (repo / "files" / "internal").mkdir(parents=True, exist_ok=True)
+    (repo / "files" / "internal" / "x.md").write_text("# 私有\n", encoding="utf-8")
+    sp.run(["git", "add", "-Af"], cwd=repo, capture_output=True)
+    sp.run(["git", "commit", "-qm", "docs: 加私有笔记\n\nMooring-Gate: passed"],
+           cwd=repo, capture_output=True)
+    priv = g(repo, "rev-parse", "HEAD")
+    out = expect_code("推送：私有面进历史拦下", 1, mg.gate_push, repo,
+                      f"refs/heads/main {priv} refs/heads/main {zero}\n")
+    expect_hit("推送：报告指出具体路径", "files/internal/x.md", out)
+
+    repo = newrepo("nonff")
+    sp.run(["git", "checkout", "-q", "-b", "side"], cwd=repo, capture_output=True)
+    side = commit(repo, "fn a() {}\n// 侧枝\n", "feat: 侧枝\n\nMooring-Gate: passed")
+    sp.run(["git", "checkout", "-q", "main"], cwd=repo, capture_output=True)
+    main_sha = commit(repo, "fn a() {}\n// 主干\n", "feat: 主干\n\nMooring-Gate: passed")
+    updates = f"refs/heads/main {main_sha} refs/heads/main {side}\n"
+    out = expect_code("推送：非快进拦下", 1, mg.gate_push, repo, updates)
+    expect_hit("推送：报告说明会覆盖远端", "非快进", out)
+    expect_code("推送：显式允许覆盖时放行", 0, mg.gate_push, repo, updates, True)
+
+    repo = newrepo("tag")
+    head = g(repo, "rev-parse", "HEAD")
+    out = expect_code("推送：分支未推先推 tag 拦下", 1, mg.gate_push, repo,
+                      f"refs/tags/v0.1.0 {head} refs/tags/v0.1.0 {zero}\n")
+    expect_hit("推送：报告要求先推分支", "先推分支", out)
+
+
 # ── 汇总 ─────────────────────────────────────────────────────────────
 
 
@@ -461,6 +577,10 @@ def main(argv: list[str]) -> int:
             run_testlock(work)
         if want("oracleack"):
             run_oracleack(work)
+        if want("commitmsg"):
+            run_commitmsg(work)
+        if want("push"):
+            run_push(work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
