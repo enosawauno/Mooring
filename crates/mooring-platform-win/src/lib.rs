@@ -3,10 +3,14 @@
 //! 唯一允许出现 `WNetAddConnection2`、凭据管理器与盘符操作的地方。核心层不得反向依赖
 //! 本 crate。只做用户会话内的进程，不碰 Session 0——那里映射的盘用户看不见。
 //!
-//! 目前只接了挂载表。探针、挂载、解除仍是**明确不可用**的桩，原因写在各自的实现上：
-//! Windows 上「新建一次短会话」没有只读版本，建了之后要不要删、删了会不会动到用户已有的
-//! 盘符，是个还没定的取舍。没定之前返回失败，比返回一个看起来成功的值安全。
+//! 挂载点是盘符，不是目录：Windows 没有「把共享挂到某个空目录」这回事，只有一个字母。
+//! 所以「挂载点非空」在这端等于「这个字母已经被占」——本地卷、别人的映射、只剩记住项的，
+//! 三种都算占，一律不碰。
+//!
+//! 事件源仍是空的：Windows 上还没有不打扰用户的接口变化来源。如实报关闭，让调用方
+//! 退化成纯轮询，比假装能收到事件安全。
 
+pub mod connect;
 pub mod mappings;
 pub mod negotiate;
 
@@ -35,19 +39,28 @@ impl Platform for WindowsPlatform {
         negotiate::probe(target.host, timeout)
     }
 
-    /// 未接。返回 `Other` 而不是 `Ok`：让调用方拿到失败，而不是以为挂上了。
-    fn mount(&self, _target: &Target<'_>, _timeout: Duration) -> MountOutcome {
-        MountOutcome::Other
+    /// 在指定盘符上建连接。盘符被占就不动它，见 [`connect::plan_mount`]。
+    fn mount(&self, target: &Target<'_>, timeout: Duration) -> MountOutcome {
+        let Some(letter) = connect::letter_of(target.mountpoint) else {
+            return MountOutcome::Other;
+        };
+        connect::mount_at(letter, target.host, target.share, timeout)
     }
 
-    /// 未接。返回 `Failed` 而不是 `AlreadyGone`：后者会被当成「已经不在」。
-    fn unmount(&self, _mountpoint: &Path, _timeout: Duration) -> UnmountOutcome {
-        UnmountOutcome::Failed
+    /// 断掉该盘符上的连接。只剩记住项的不动——那不是挂载。
+    fn unmount(&self, mountpoint: &Path, timeout: Duration) -> UnmountOutcome {
+        let Some(letter) = connect::letter_of(mountpoint) else {
+            return UnmountOutcome::Failed;
+        };
+        connect::unmount_at(letter, timeout)
     }
 
-    /// 读 `Get-SmbMapping`。读不到返回 `None`，不返回空表——后者会被当成「全掉了」。
+    /// 读 `Get-SmbMapping`，再逐个问连接表，只留下确实连着的。
+    ///
+    /// 两步都要：映射表知道远端是谁，连接表知道它现在还通不通。只读前者会把「只剩记住项」
+    /// 的条目当成挂载，于是一排打不开的盘符在界面上显示为正常。
     fn list_mounts(&self) -> Option<Vec<MountEntry>> {
-        mappings::read()
+        mappings::read().map(|rows| connect::retain_connected(rows, connect::is_connected))
     }
 
     /// 未接。Windows 上还没有不打扰用户的接口变化来源，如实报关闭，让调用方退化为纯轮询。

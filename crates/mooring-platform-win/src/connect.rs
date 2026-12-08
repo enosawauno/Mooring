@@ -1,0 +1,403 @@
+//! 盘符连接：建、查、断。
+//!
+//! 只碰当前用户会话里的网络连接表，三条边界决定了下面每个分支：
+//!
+//! 建连接时 `dwFlags` 传 0，即**不写注册表**，所以卸载时不可能删掉用户自己攒下的记住项；
+//! 断连同样永远不传「更新配置」，最坏情况是断开一条活连接，下次访问或登录会自己连回来。
+//! 盘符上已经有东西就不动它——本地卷、别人的映射、还留着记住项的，都算「这里不是空的」。
+//!
+//! 超时靠线程而不是 API：`WNetAddConnection2` 没有超时参数，也无法取消。到点先返回，
+//! 线程留在原地自己收场。挂载到底成没成由上层重新读连接表判断，这一层不猜。
+
+use std::path::Path;
+use std::time::Duration;
+
+use mooring_core::{MountEntry, MountOutcome, UnmountOutcome};
+
+// ── 返回码 ────────────────────────────────────────────────────────────
+//
+// 这几个码的含义靠实测确认过：同一个盘符上已有「别的远端」，返回的是 85 而不是文档里
+// 说的「已有分配」；而只有**记住项**指向别的远端时才是 1202。两者都算占位，分开记
+// 只是为了让日志说得清是哪种占位。
+
+/// 这条本地名字没有任何连接，也没有记住项。
+pub const NOT_CONNECTED: u32 = 2250;
+/// 有记住项，但当前没连着。缓冲区里仍然带着远端路径。
+pub const CONNECTION_UNAVAIL: u32 = 1201;
+/// 本地设备名已被占用（活连接、本地卷都走这个）。
+pub const ALREADY_ASSIGNED: u32 = 85;
+/// 本地设备名有记住的连接，但指向的是**另一个**网络资源。
+pub const DEVICE_ALREADY_REMEMBERED: u32 = 1202;
+/// 用户名或密码不对。
+pub const LOGON_FAILURE: u32 = 1326;
+/// 账户受限（时段、登录类型、空密码策略）。
+pub const ACCOUNT_RESTRICTION: u32 = 1327;
+/// 同一个服务器上已用另一套身份连过，Windows 不允许并存。
+pub const SESSION_CREDENTIAL_CONFLICT: u32 = 1219;
+
+/// 盘符当前的样子。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Occupancy {
+    /// 空的，可以挂。
+    Free,
+    /// 本地卷或别的设备占着这个字母。
+    LocalVolume,
+    /// 已经连着某个远端。
+    Connected(String),
+    /// 只剩记住项，当前没连着。
+    Remembered(String),
+}
+
+/// 从挂载点取盘符。
+///
+/// 只认带冒号的形式：`F:`、`F:\`、`F:/`。不带冒号的路径在 Windows 上可能是相对目录，
+/// 当成盘符去操作就是往错的字母上挂东西，宁可判成「这不是盘符」。
+pub fn letter_of(mountpoint: &Path) -> Option<char> {
+    let text = mountpoint.to_str()?.trim();
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    if !first.is_ascii_alphabetic() || chars.next()? != ':' {
+        return None;
+    }
+    // 冒号后面只允许空、或是光秃秃一个分隔符：再往下的东西是盘符里的路径，不是盘符。
+    match chars.next() {
+        None => Some(first.to_ascii_uppercase()),
+        Some('\\') | Some('/') if chars.next().is_none() => Some(first.to_ascii_uppercase()),
+        Some(_) => None,
+    }
+}
+
+/// 拼 UNC 路径。主机或共享名为空时返回 `None`。
+///
+/// 两端都去空白：从命令行或配置文件传进来的值经常带尾随空格，而带空格的路径不会报
+/// 「格式错」，只会变成一台不存在的主机，最终表现为服务器不在——查错会查到完全错的方向。
+pub fn unc(host: &str, share: &str) -> Option<String> {
+    let host = host.trim();
+    let share = share.trim().trim_matches(['\\', '/']);
+    if host.is_empty() || share.is_empty() {
+        return None;
+    }
+    Some(format!("\\\\{host}\\{share}"))
+}
+
+/// 两个 UNC 是否指同一个共享。
+///
+/// 比较前统一去掉尾随反斜杠并折叠大小写：UNC 名字本身不区分大小写，而 `\\host\share`
+/// 与 `\\host\share\` 是同一件事。主机名别名（IP 与机器名）**不**做等价处理——
+/// 那需要解析，解析不到时会给出错误的「不同」，不如老实按字面比。
+pub fn same_remote(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.trim().trim_end_matches(['\\', '/']).to_ascii_lowercase();
+    norm(a) == norm(b)
+}
+
+/// 判定盘符被什么占着。
+///
+/// 位图来自 `GetLogicalDrives`，只能反映「有本地设备」的字母；**记住项不占位图**，
+/// 所以必须再问一次连接表，否则会把一个只剩记住项的字母当成空的。
+pub fn occupancy(bits: u32, letter: char, rc: u32, remote: &str) -> Occupancy {
+    match rc {
+        0 => Occupancy::Connected(remote.to_string()),
+        CONNECTION_UNAVAIL => Occupancy::Remembered(remote.to_string()),
+        _ if bit_taken(bits, letter) => Occupancy::LocalVolume,
+        _ => Occupancy::Free,
+    }
+}
+
+/// 位图里这一位是否为 1。`GetLogicalDrives` 最低位是 A。
+pub fn bit_taken(bits: u32, letter: char) -> bool {
+    let lower = letter.to_ascii_uppercase();
+    if !lower.is_ascii_uppercase() {
+        return false;
+    }
+    bits & (1u32 << (lower as u32 - 'A' as u32)) != 0
+}
+
+/// 挂载前先看要不要真的调 API。
+///
+/// 返回 `Some` 表示已经有结论，不必再问系统；返回 `None` 表示可以试着建连接。
+/// 只有「空的」和「只剩同一条远端的记住项」两种可以往下走——后者实测能直接重连成功，
+/// 不需要先删记住项，也就不用去写用户的注册表。
+pub fn plan_mount(occ: &Occupancy, expected: &str) -> Option<MountOutcome> {
+    match occ {
+        Occupancy::Free => None,
+        Occupancy::LocalVolume => Some(MountOutcome::MountpointDirty),
+        // 已是目标状态。上层挂完必须再探一次，这里不假装验证过。
+        Occupancy::Connected(remote) => Some(if same_remote(remote, expected) {
+            MountOutcome::Ok
+        } else {
+            MountOutcome::MountpointDirty
+        }),
+        // 只剩记住项时可以直接重连，不必先删记住项，也就用不着写注册表。
+        Occupancy::Remembered(remote) => {
+            if same_remote(remote, expected) {
+                None
+            } else {
+                Some(MountOutcome::MountpointDirty)
+            }
+        }
+    }
+}
+
+/// 建连接的返回码翻译成结论。
+///
+/// 「拒绝访问」不算认证失败：共享权限、NTFS 权限、账户被策略拦住都会给同一个码，
+/// 判成密码错会让目标停下等用户改一个本来正确的密码，而问题在别处。
+pub fn classify_connect(rc: u32) -> MountOutcome {
+    match rc {
+        0 => MountOutcome::Ok,
+        ALREADY_ASSIGNED | DEVICE_ALREADY_REMEMBERED => MountOutcome::MountpointDirty,
+        LOGON_FAILURE | ACCOUNT_RESTRICTION | SESSION_CREDENTIAL_CONFLICT => {
+            MountOutcome::AuthRejected
+        }
+        _ => MountOutcome::Other,
+    }
+}
+
+/// 断连的返回码翻译成结论。
+///
+/// 「本来就没连着」算达成目标，不算失败：目标是「这里不再有挂载」，不是「系统返回 0」。
+pub fn classify_cancel(rc: u32) -> UnmountOutcome {
+    match rc {
+        0 => UnmountOutcome::Ok,
+        NOT_CONNECTED | CONNECTION_UNAVAIL => UnmountOutcome::AlreadyGone,
+        _ => UnmountOutcome::Failed,
+    }
+}
+
+/// 按位图与已有映射分成「空着的」和「占着的」两组。
+///
+/// 两路合起来才是完整的占用集合：位图漏掉只剩记住项的网络映射，连接表漏掉本地卷。
+pub fn split_letters(bits: u32, mapped: &[char]) -> (Vec<char>, Vec<char>) {
+    let mut free = Vec::new();
+    let mut busy = Vec::new();
+    for byte in b'A'..=b'Z' {
+        let letter = byte as char;
+        if bit_taken(bits, letter) || mapped.iter().any(|m| m.eq_ignore_ascii_case(&letter)) {
+            busy.push(letter);
+        } else {
+            free.push(letter);
+        }
+    }
+    (free, busy)
+}
+
+/// 只留下确实连着的条目。
+///
+/// `Get-SmbMapping` 会把只剩记住项的映射也列出来，状态词是 `Unavailable`。直接当成
+/// 「还挂着」会得出「六个共享都好好的」这种结论，而它们一个都打不开；反过来把它们
+/// 丢掉最坏也只是多挂一次，而挂载会自己认出「已经是目标状态」。
+pub fn retain_connected(
+    entries: Vec<MountEntry>,
+    connected: impl Fn(&Path) -> bool,
+) -> Vec<MountEntry> {
+    entries
+        .into_iter()
+        .filter(|entry| connected(&entry.mountpoint))
+        .collect()
+}
+
+/// 把一次调用放到线程里，最多等 `timeout`。
+///
+/// 等不到就先返回：调用不可取消，线程会继续跑完。这不是泄漏——平台 API 没有取消接口，
+/// 掐断线程只会让连接表停在一个谁都不知道的状态。迟到的结果由上层重新读表来纠正。
+fn within<T: Send + 'static>(
+    timeout: Duration,
+    task: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(task());
+    });
+    rx.recv_timeout(timeout).ok()
+}
+
+/// 这个盘符上是不是已经有东西。
+pub fn is_taken(letter: char) -> bool {
+    let (rc, _) = sys::get_connection(letter);
+    rc != NOT_CONNECTED || bit_taken(sys::logical_drives(), letter)
+}
+
+/// 这个盘符是不是连着。
+pub fn is_connected(mountpoint: &Path) -> bool {
+    match letter_of(mountpoint) {
+        Some(letter) => sys::get_connection(letter).0 == 0,
+        // 不是盘符的本地路径在 Windows 上不该出现在 SMB 映射表里，出现也验不了。
+        None => false,
+    }
+}
+
+/// 当前空着的盘符。
+///
+/// 只是给诊断与配置建议用的参考，**不能**当成挂载的前置判据：从看到这一眼到真正建连接
+/// 之间，别的程序完全可能把字母占走。真正的判据是建连接那一刻的返回码。
+pub fn free_letters() -> Vec<char> {
+    let bits = sys::logical_drives();
+    let mapped: Vec<char> = (b'A'..=b'Z')
+        .map(|b| b as char)
+        .filter(|&c| sys::get_connection(c).0 != NOT_CONNECTED)
+        .collect();
+    split_letters(bits, &mapped).0
+}
+
+/// 在指定盘符上建连接。
+pub fn mount_at(letter: char, host: &str, share: &str, timeout: Duration) -> MountOutcome {
+    let Some(want) = unc(host, share) else {
+        return MountOutcome::Other;
+    };
+
+    let (rc, remote) = sys::get_connection(letter);
+    let occ = occupancy(sys::logical_drives(), letter, rc, &remote);
+    if let Some(outcome) = plan_mount(&occ, &want) {
+        return outcome;
+    }
+
+    let target = want.clone();
+    match within(timeout, move || sys::add_connection(letter, &target)) {
+        // 到点没回来：连接建没建成不知道，当成失败让上层去读表。
+        None => MountOutcome::Other,
+        Some(code) => {
+            // 预检与建连接之间可能被别人抢走，85 就是那一刻的样子。
+            if code == ALREADY_ASSIGNED && same_remote(&sys::get_connection(letter).1, &want) {
+                return MountOutcome::Ok;
+            }
+            classify_connect(code)
+        }
+    }
+}
+
+/// 断掉指定盘符上的连接。
+///
+/// 只剩记住项的一律不动：那不是挂载，删它等于替用户放弃一个他攒下的盘符。
+/// 断开活连接时也不更新注册表，所以哪怕断错了，用户下次访问就回来了。
+pub fn unmount_at(letter: char, timeout: Duration) -> UnmountOutcome {
+    match sys::get_connection(letter).0 {
+        NOT_CONNECTED | CONNECTION_UNAVAIL => UnmountOutcome::AlreadyGone,
+        _ => match within(timeout, move || sys::cancel_connection(letter)) {
+            None => UnmountOutcome::Timeout,
+            Some(rc) => classify_cancel(rc),
+        },
+    }
+}
+
+#[cfg(windows)]
+mod sys {
+
+    /// `NETRESOURCEW`：四个 DWORD 后跟四个指针，没有额外的对齐要求。
+    #[repr(C)]
+    struct NetResourceW {
+        scope: u32,
+        kind: u32,
+        display_type: u32,
+        usage: u32,
+        local: *const u16,
+        remote: *const u16,
+        comment: *const u16,
+        provider: *const u16,
+    }
+
+    // 结构体与系统头文件对不上时，越界的字段会被当成指针解引用。
+    const _: () = assert!(
+        std::mem::size_of::<NetResourceW>() == 16 + 4 * std::mem::size_of::<*const u16>()
+    );
+
+    const RESOURCETYPE_DISK: u32 = 1;
+    /// 建连接时用的标志：0 表示不写注册表，重启后不自动重连。
+    const NO_PERSIST: u32 = 0;
+    /// 断连时用的标志：0 表示不动注册表里的记住项。
+    const KEEP_PROFILE: u32 = 0;
+    const FORCE: i32 = 1;
+
+    #[link(name = "mpr")]
+    extern "system" {
+        fn WNetAddConnection2W(
+            resource: *const NetResourceW,
+            password: *const u16,
+            user: *const u16,
+            flags: u32,
+        ) -> u32;
+        fn WNetGetConnectionW(local: *const u16, remote: *mut u16, len: *mut u32) -> u32;
+        fn WNetCancelConnection2W(name: *const u16, flags: u32, force: i32) -> u32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLogicalDrives() -> u32;
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn from_wide(buf: &[u16]) -> String {
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..end])
+    }
+
+    pub fn logical_drives() -> u32 {
+        unsafe { GetLogicalDrives() }
+    }
+
+    /// 问连接表。返回码非 0 时缓冲区也可能有远端路径：只剩记住项时就是这个样子。
+    pub fn get_connection(letter: char) -> (u32, String) {
+        let name = wide(&format!("{}:", letter));
+        let mut buf = vec![0u16; 1024];
+        let mut len = buf.len() as u32;
+        let rc = unsafe { WNetGetConnectionW(name.as_ptr(), buf.as_mut_ptr(), &mut len) };
+        (rc, from_wide(&buf))
+    }
+
+    /// 建连接。用户名与密码都传空，交给系统用当前身份的凭据。
+    ///
+    /// 不带交互标志：需要凭据时由系统直接拒绝，不会弹出账号密码对话框把调用挂在那里。
+    pub fn add_connection(letter: char, remote: &str) -> u32 {
+        let local = wide(&format!("{}:", letter));
+        let target = wide(remote);
+        let resource = NetResourceW {
+            scope: 0,
+            kind: RESOURCETYPE_DISK,
+            display_type: 0,
+            usage: 0,
+            local: local.as_ptr(),
+            remote: target.as_ptr(),
+            comment: std::ptr::null(),
+            provider: std::ptr::null(),
+        };
+        unsafe {
+            WNetAddConnection2W(
+                &resource,
+                std::ptr::null(),
+                std::ptr::null(),
+                NO_PERSIST,
+            )
+        }
+    }
+
+    pub fn cancel_connection(letter: char) -> u32 {
+        let name = wide(&format!("{}:", letter));
+        unsafe { WNetCancelConnection2W(name.as_ptr(), KEEP_PROFILE, FORCE) }
+    }
+}
+
+#[cfg(not(windows))]
+mod sys {
+    use super::NOT_CONNECTED;
+
+    /// `ERROR_NOT_SUPPORTED`：这一端没有盘符。
+    const NOT_SUPPORTED: u32 = 50;
+
+    pub fn logical_drives() -> u32 {
+        0
+    }
+
+    pub fn get_connection(_letter: char) -> (u32, String) {
+        (NOT_CONNECTED, String::new())
+    }
+
+    pub fn add_connection(_letter: char, _remote: &str) -> u32 {
+        NOT_SUPPORTED
+    }
+
+    pub fn cancel_connection(_letter: char) -> u32 {
+        NOT_SUPPORTED
+    }
+}
