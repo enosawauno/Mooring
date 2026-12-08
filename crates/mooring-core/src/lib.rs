@@ -6,10 +6,15 @@
 //! 平台能力经 trait 注入，实现在 `mooring-platform-*`。本 crate 只负责判定与调度。
 
 pub mod platform;
+pub mod state;
 
 pub use platform::{
     EventPoll, EventSource, MountEntry, MountOutcome, Platform, ProbeOutcome, Target,
     UnmountOutcome, WatchEvent,
+};
+pub use state::{
+    Action, Event, Intent, Interval, Machine, Observation, Outcome, Policy, State, SystemEvent,
+    TeardownOutcome, Timeline, UserAction,
 };
 
 /// 工作区版本，供 CLI、日志与诊断输出引用。

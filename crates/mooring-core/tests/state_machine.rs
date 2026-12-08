@@ -1,0 +1,411 @@
+//! 状态机测试：迁移表逐格、八条不变量、以及被下游依赖的那几个数字。
+//!
+//! 全部是纯判定测试：不跑线程、不看时钟、不碰真挂载。状态机本身不含时间源，
+//! 所以「10 秒后才探」这类规则在这里只表现为一个 `ProbeAfter` 的值。
+
+use std::time::Duration;
+
+use mooring_core::{
+    Action, Event, Intent, Interval, Machine, MountOutcome, Observation, Policy, ProbeOutcome,
+    State, SystemEvent, TeardownOutcome, Timeline, UserAction,
+};
+
+fn machine(state: State) -> Machine {
+    Machine::new(state, Policy::new(Interval::Secs15))
+}
+
+fn probe(outcome: ProbeOutcome) -> Event {
+    Event::Probe(Observation { outcome, mount_present: true })
+}
+
+fn probe_with(outcome: ProbeOutcome, mount_present: bool) -> Event {
+    Event::Probe(Observation { outcome, mount_present })
+}
+
+fn user(action: UserAction) -> Event {
+    Event::User(action)
+}
+
+fn sys(event: SystemEvent) -> Event {
+    Event::System(event)
+}
+
+fn has(actions: &[Action], wanted: &Action) -> bool {
+    actions.iter().any(|a| a == wanted)
+}
+
+fn has_any(actions: &[Action], kinds: &[&str]) -> bool {
+    actions.iter().any(|a| {
+        let name = match a {
+            Action::ProbeNow => "probe",
+            Action::ProbeAfter(_) => "defer",
+            Action::BeginHaul => "haul",
+            Action::ClearObstruction => "unmount",
+            Action::Mount => "mount",
+            Action::PersistIntent(_) => "persist",
+            Action::Record(_) => "record",
+            Action::Warn(_) => "warn",
+        };
+        kinds.contains(&name)
+    })
+}
+
+fn delay_of(actions: &[Action]) -> Option<Duration> {
+    actions.iter().find_map(|a| match a {
+        Action::ProbeAfter(d) => Some(*d),
+        _ => None,
+    })
+}
+
+// ── 迁移表逐格 ────────────────────────────────────────────────────────
+
+#[test]
+fn from_moored() {
+    let cases: Vec<(Event, State)> = vec![
+        (probe(ProbeOutcome::Ok), State::Moored),
+        (probe(ProbeOutcome::HostDown), State::Adrift),
+        (probe(ProbeOutcome::Hung), State::Adrift),
+        (probe(ProbeOutcome::ShareMissing), State::Adrift),
+        (probe(ProbeOutcome::AuthRejected), State::Adrift),
+        (sys(SystemEvent::Vanished), State::Adrift),
+        (user(UserAction::Unmount), State::Unmoored),
+        (user(UserAction::Disable), State::Unmoored),
+        // 网络抖动不改状态：每次都进脱缆会把「掉线次数」灌成噪音。
+        (sys(SystemEvent::NetworkChanged), State::Moored),
+        (sys(SystemEvent::Resumed), State::Moored),
+    ];
+    for (event, want) in cases {
+        let mut m = machine(State::Moored);
+        assert_eq!(m.apply(event).to, want, "Moored + {:?}", event);
+    }
+}
+
+#[test]
+fn from_adrift() {
+    let cases: Vec<(Event, State)> = vec![
+        (probe_with(ProbeOutcome::Ok, true), State::Moored),
+        (probe_with(ProbeOutcome::Ok, false), State::Hauling),
+        (probe(ProbeOutcome::HostDown), State::Adrift),
+        (probe(ProbeOutcome::Hung), State::Adrift),
+        (probe(ProbeOutcome::ShareMissing), State::Adrift),
+        (probe(ProbeOutcome::AuthRejected), State::Adrift),
+        (sys(SystemEvent::Vanished), State::Adrift),
+        (sys(SystemEvent::Resumed), State::Adrift),
+        (user(UserAction::Retry), State::Hauling),
+        (user(UserAction::Unmount), State::Unmoored),
+        (user(UserAction::Disable), State::Unmoored),
+    ];
+    for (event, want) in cases {
+        let mut m = machine(State::Adrift);
+        assert_eq!(m.apply(event).to, want, "Adrift + {:?}", event);
+    }
+}
+
+#[test]
+fn from_hauling() {
+    let cases: Vec<(Event, State)> = vec![
+        (Event::Teardown(TeardownOutcome::Cleared), State::Hauling),
+        (Event::Teardown(TeardownOutcome::Failed), State::Adrift),
+        (Event::Mount(MountOutcome::Ok), State::Hauling),
+        (Event::Mount(MountOutcome::MountpointDirty), State::Snagged),
+        (Event::Mount(MountOutcome::AuthRejected), State::Adrift),
+        (Event::Mount(MountOutcome::Busy), State::Adrift),
+        (Event::Mount(MountOutcome::Other), State::Adrift),
+        (probe(ProbeOutcome::Ok), State::Moored),
+        (probe(ProbeOutcome::Hung), State::Adrift),
+        (user(UserAction::Disable), State::Unmoored),
+    ];
+    for (event, want) in cases {
+        let mut m = machine(State::Hauling);
+        assert_eq!(m.apply(event).to, want, "Hauling + {:?}", event);
+    }
+}
+
+#[test]
+fn from_snagged_and_unmoored() {
+    let snagged: Vec<(Event, State)> = vec![
+        (user(UserAction::Retry), State::Hauling),
+        (user(UserAction::Resolve), State::Hauling),
+        (user(UserAction::Unmount), State::Unmoored),
+        (user(UserAction::Disable), State::Unmoored),
+    ];
+    for (event, want) in snagged {
+        let mut m = machine(State::Snagged);
+        assert_eq!(m.apply(event).to, want, "Snagged + {:?}", event);
+    }
+
+    let unmoored: Vec<(Event, State)> = vec![
+        (user(UserAction::Mount), State::Hauling),
+        (user(UserAction::Enable), State::Hauling),
+    ];
+    for (event, want) in unmoored {
+        let mut m = machine(State::Unmoored);
+        assert_eq!(m.apply(event).to, want, "Unmoored + {:?}", event);
+    }
+}
+
+// ── 八条不变量 ────────────────────────────────────────────────────────
+
+#[test]
+fn stalled_states_have_no_automatic_out_edges() {
+    let automatic = vec![
+        probe(ProbeOutcome::Ok),
+        probe(ProbeOutcome::HostDown),
+        probe(ProbeOutcome::Hung),
+        probe(ProbeOutcome::AuthRejected),
+        probe(ProbeOutcome::ShareMissing),
+        Event::Mount(MountOutcome::Ok),
+        Event::Teardown(TeardownOutcome::Cleared),
+        sys(SystemEvent::NetworkChanged),
+        sys(SystemEvent::Resumed),
+        sys(SystemEvent::Vanished),
+    ];
+    for state in [State::Snagged, State::Unmoored] {
+        for event in &automatic {
+            let mut m = machine(state);
+            let outcome = m.apply(*event);
+            assert_eq!(outcome.to, state, "{:?} + {:?} 不该迁移", state, event);
+            assert!(
+                outcome.actions.is_empty(),
+                "{:?} + {:?} 不该发动作，实际 {:?}",
+                state,
+                event,
+                outcome.actions
+            );
+        }
+    }
+}
+
+#[test]
+fn moored_never_jumps_straight_to_hauling() {
+    let events = vec![
+        probe(ProbeOutcome::Ok),
+        probe(ProbeOutcome::HostDown),
+        probe(ProbeOutcome::Hung),
+        probe(ProbeOutcome::AuthRejected),
+        sys(SystemEvent::Vanished),
+        sys(SystemEvent::NetworkChanged),
+        sys(SystemEvent::Resumed),
+        Event::Mount(MountOutcome::Ok),
+        Event::Teardown(TeardownOutcome::Cleared),
+    ];
+    for event in events {
+        let mut m = machine(State::Moored);
+        assert_ne!(
+            m.apply(event).to,
+            State::Hauling,
+            "Moored 不该直达 Hauling，必须先有失败判定（事件 {:?}）",
+            event
+        );
+    }
+}
+
+#[test]
+fn disconnected_state_never_touches_the_mount() {
+    let failures = vec![
+        probe(ProbeOutcome::HostDown),
+        probe(ProbeOutcome::Hung),
+        probe(ProbeOutcome::ShareMissing),
+    ];
+    for event in failures {
+        let mut m = machine(State::Adrift);
+        let outcome = m.apply(event);
+        assert!(
+            !has_any(&outcome.actions, &["unmount", "mount", "haul"]),
+            "断开期间不该发起拆卸或重挂，实际 {:?}",
+            outcome.actions
+        );
+        assert!(
+            has_any(&outcome.actions, &["defer"]),
+            "应该只排下一次探针，实际 {:?}",
+            outcome.actions
+        );
+    }
+}
+
+#[test]
+fn teardown_failure_only_warns() {
+    let mut m = machine(State::Hauling);
+    let outcome = m.apply(Event::Teardown(TeardownOutcome::Failed));
+    assert_eq!(outcome.to, State::Adrift);
+    assert!(has_any(&outcome.actions, &["warn"]));
+    assert!(
+        !has_any(&outcome.actions, &["mount"]),
+        "清障失败不能接着挂，更不能重试删除"
+    );
+}
+
+#[test]
+fn dirty_mountpoint_goes_to_snagged() {
+    let mut m = machine(State::Hauling);
+    let outcome = m.apply(Event::Mount(MountOutcome::MountpointDirty));
+    assert_eq!(outcome.to, State::Snagged);
+    assert!(!has_any(&outcome.actions, &["mount"]), "不得自行清理后重挂");
+}
+
+#[test]
+fn mounted_is_not_usable_until_verified() {
+    let mut m = machine(State::Hauling);
+    let outcome = m.apply(Event::Mount(MountOutcome::Ok));
+    assert_eq!(outcome.to, State::Hauling, "挂上了不等于能用");
+    assert!(has(&outcome.actions, &Action::ProbeNow), "必须再探一次");
+
+    // 验证失败：回到脱缆，计数继续累计，不能当成一次成功。
+    let after = m.apply(probe(ProbeOutcome::HostDown));
+    assert_eq!(after.to, State::Adrift);
+    assert_eq!(m.fails(), 1);
+}
+
+#[test]
+fn stalled_states_are_not_polled() {
+    assert!(State::Moored.is_polled());
+    assert!(State::Adrift.is_polled());
+    assert!(State::Hauling.is_polled());
+    assert!(!State::Snagged.is_polled());
+    assert!(!State::Unmoored.is_polled());
+}
+
+#[test]
+fn every_transition_carries_both_ends() {
+    let mut m = machine(State::Moored);
+    let outcome = m.apply(probe(ProbeOutcome::HostDown));
+    assert_eq!(outcome.from, State::Moored);
+    assert_eq!(outcome.to, State::Adrift);
+}
+
+// ── 数字 ──────────────────────────────────────────────────────────────
+
+#[test]
+fn backoff_follows_the_documented_sequence() {
+    let policy = Policy::new(Interval::Secs15);
+    let got: Vec<u64> = (1..=8).map(|n| policy.backoff(n).as_secs()).collect();
+    assert_eq!(got, vec![15, 15, 30, 30, 30, 60, 60, 60], "1,1,2,2,2,4,4…");
+
+    let thirty = Policy::new(Interval::Secs30);
+    assert_eq!(thirty.backoff(1).as_secs(), 30);
+    assert_eq!(thirty.backoff(6).as_secs(), 120);
+}
+
+#[test]
+fn backoff_never_exceeds_four_times() {
+    let policy = Policy::new(Interval::Secs15);
+    for n in 1..20 {
+        assert!(
+            policy.backoff(n).as_secs() <= 60,
+            "第 {} 次就超过 4 倍封顶：{:?}",
+            n,
+            policy.backoff(n)
+        );
+    }
+}
+
+#[test]
+fn low_frequency_starts_at_twenty() {
+    let policy = Policy::new(Interval::Secs15);
+    assert_eq!(policy.backoff(19).as_secs(), 60, "第 19 次还在退避档");
+    assert_eq!(policy.backoff(20).as_secs(), 300, "第 20 次转低频档");
+    assert_eq!(policy.backoff(50).as_secs(), 300, "低频档不再放大");
+}
+
+#[test]
+fn dropout_is_recorded_once_at_threshold() {
+    let mut m = machine(State::Moored);
+    m.apply(probe(ProbeOutcome::HostDown));
+
+    let second = m.apply(probe(ProbeOutcome::HostDown));
+    assert!(!has(&second.actions, &Action::Record(Timeline::Dropout)));
+
+    let third = m.apply(probe(ProbeOutcome::HostDown));
+    assert_eq!(m.fails(), 3);
+    assert!(has(&third.actions, &Action::Record(Timeline::Dropout)), "第 3 次失败才记掉线");
+
+    let fourth = m.apply(probe(ProbeOutcome::HostDown));
+    assert!(
+        !has(&fourth.actions, &Action::Record(Timeline::Dropout)),
+        "同一轮只记一条，否则掉线次数会被灌成噪音"
+    );
+}
+
+#[test]
+fn auth_failures_use_their_own_slow_retry() {
+    let mut m = machine(State::Moored);
+
+    let first = m.apply(probe(ProbeOutcome::AuthRejected));
+    assert_eq!(first.to, State::Adrift);
+    assert_eq!(delay_of(&first.actions), Some(Duration::from_secs(60)));
+    assert_eq!(m.fails(), 0, "认证失败不占普通失败的计数");
+
+    let second = m.apply(probe(ProbeOutcome::AuthRejected));
+    assert_eq!(second.to, State::Adrift);
+    assert_eq!(delay_of(&second.actions), Some(Duration::from_secs(120)));
+
+    let third = m.apply(probe(ProbeOutcome::AuthRejected));
+    assert_eq!(third.to, State::Snagged, "第 3 次仍失败才停手");
+}
+
+#[test]
+fn success_clears_both_counters() {
+    let mut m = machine(State::Moored);
+    m.apply(probe(ProbeOutcome::HostDown));
+    m.apply(probe(ProbeOutcome::HostDown));
+    assert_eq!(m.fails(), 2);
+
+    m.apply(probe(ProbeOutcome::Ok));
+    assert_eq!(m.fails(), 0);
+
+    let mut m2 = machine(State::Moored);
+    m2.apply(probe(ProbeOutcome::AuthRejected));
+    assert_eq!(m2.auths(), 1);
+    m2.apply(probe(ProbeOutcome::Ok));
+    assert_eq!(m2.auths(), 0);
+}
+
+#[test]
+fn wake_silence_delays_the_first_probe() {
+    let mut m = machine(State::Adrift);
+    m.apply(probe(ProbeOutcome::HostDown));
+    let before = m.fails();
+
+    let outcome = m.apply(sys(SystemEvent::Resumed));
+    assert_eq!(outcome.to, State::Adrift);
+    assert_eq!(
+        delay_of(&outcome.actions),
+        Some(Duration::from_secs(10)),
+        "唤醒后必须等静默期，立刻探会得到一排假失败"
+    );
+    assert_eq!(m.fails(), 0, "静默期重置计数，但不制造新的失败");
+    assert!(before > 0);
+}
+
+#[test]
+fn network_change_probes_immediately() {
+    let mut m = machine(State::Adrift);
+    m.apply(probe(ProbeOutcome::HostDown));
+    let outcome = m.apply(sys(SystemEvent::NetworkChanged));
+    assert!(has(&outcome.actions, &Action::ProbeNow), "插网线是真的变了，立刻探");
+    assert!(
+        delay_of(&outcome.actions).is_none(),
+        "不该排延迟，网络刚回来就是要马上确认"
+    );
+}
+
+#[test]
+fn recovery_with_missing_mount_goes_hauling() {
+    let mut m = machine(State::Adrift);
+    let outcome = m.apply(probe_with(ProbeOutcome::Ok, false));
+    assert_eq!(outcome.to, State::Hauling);
+    assert!(has(&outcome.actions, &Action::BeginHaul));
+    assert!(has(&outcome.actions, &Action::Record(Timeline::Recovered)));
+}
+
+#[test]
+fn disabling_while_mounted_still_unmounts() {
+    let mut m = machine(State::Moored);
+    let outcome = m.apply(user(UserAction::Disable));
+    assert_eq!(outcome.to, State::Unmoored);
+    assert!(has(&outcome.actions, &Action::PersistIntent(Intent::Unmounted)));
+    assert!(
+        has(&outcome.actions, &Action::ClearObstruction),
+        "停用不等于卸载，还挂着就得先卸"
+    );
+}
