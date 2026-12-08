@@ -8,6 +8,7 @@
 //! 盘符，是个还没定的取舍。没定之前返回失败，比返回一个看起来成功的值安全。
 
 pub mod mappings;
+pub mod negotiate;
 
 use std::path::Path;
 use std::time::Duration;
@@ -26,13 +27,12 @@ pub fn platform_name() -> &'static str {
 pub struct WindowsPlatform;
 
 impl Platform for WindowsPlatform {
-    /// 未接。Windows 上没有只读的「新建一次短会话」：`net use \\host\share` 会真的建连接，
-    /// 而同一共享的删除动作可能连带用户已有的盘符。机制未定之前不实现。
+    /// 在 TCP 上完成一次 SMB2 协商，只问「服务在不在答」。
     ///
-    /// 返回 `Hung`（没有答案），不返回 `Ok`（看起来通了）。`HostDown` 也不合适——那是在
-    /// 断言主机确实不可达，而我们根本没去问。上层不得把这里的任何一个值当成证据。
-    fn probe(&self, _target: &Target<'_>, _timeout: Duration) -> ProbeOutcome {
-        ProbeOutcome::Hung
+    /// 不建连接、不碰盘符：Windows 上没有只读的「建一次短会话」，`net use` 建出来的
+    /// 连接对象与用户的盘符是同一个，删它可能连带删掉用户的盘符。
+    fn probe(&self, target: &Target<'_>, timeout: Duration) -> ProbeOutcome {
+        negotiate::probe(target.host, timeout)
     }
 
     /// 未接。返回 `Other` 而不是 `Ok`：让调用方拿到失败，而不是以为挂上了。
