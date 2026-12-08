@@ -6,9 +6,7 @@
 //! 这张表只回答「在不在」，不回答「通不通」。看得见挂载点与连接是否还活着是两件事，
 //! 混起来就成了「卷还在、实际不通」那种假象。
 
-use std::path::Path;
-#[cfg(target_os = "macos")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use mooring_core::MountEntry;
 

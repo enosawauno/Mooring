@@ -6,8 +6,11 @@
 
 use std::time::{Duration, Instant};
 
-use mooring_core::{EventPoll, EventSource, Platform};
+use mooring_core::{EventPoll, EventSource};
+#[cfg(target_os = "macos")]
+use mooring_core::Platform;
 use mooring_platform_mac::watch::{signature, InterfaceWatcher};
+#[cfg(target_os = "macos")]
 use mooring_platform_mac::MacPlatform;
 
 const SAMPLE: &str = "\
