@@ -10,13 +10,17 @@ import shutil
 import sys
 from pathlib import Path
 
+import cross_run as cr
+
 from _support import (
     ROOT,
+    bad,
     expect_code,
     expect_hit,
     fresh_repo,
     mg,
     msgfile,
+    ok,
     stage,
 )
 
@@ -363,10 +367,11 @@ def run_push(work: Path) -> None:
 
 
 def run_cross(work: Path) -> None:
-    """双端全量：调度、目标数、执行器缺失、凭据复用。
+    """双端全量：调度、目标数、执行器缺失、凭据复用，以及 Rust 段的失败边界。
 
     用 `MOORING_CROSS_CHECK=ok|fail` 把检查换成极短进程，否则每验一次就要真跑两遍全量。
     生产路径不受影响：不设这个变量时跑的就是完整套件。
+    Rust 段单独验：夹具树里没有 Cargo.toml，所以不受那个短路口令影响。
     """
     import os as _os
 
@@ -413,6 +418,34 @@ def run_cross(work: Path) -> None:
                     targets("t-both.tsv", both))
         expect_code("双端：--force 不吃凭据", 1, mg.gate_cross, repo, sha,
                     targets("t-both.tsv", both), True)
+
+        # Rust 段：无 manifest 才是「无此项」；有 manifest 就必须真有工具链、真编过。
+        plain = work / "rust-plain"
+        plain.mkdir(parents=True, exist_ok=True)
+        expect_code("交叉：树里没有 Cargo.toml 时空过", 0, cr.run_rust, plain)
+
+        manifest = work / "rust-manifest"
+        manifest.mkdir(parents=True, exist_ok=True)
+        (manifest / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+        out = expect_code("交叉：有 manifest 缺工具链判失败", 4, cr.run_rust,
+                          manifest, "/no/such/cargo")
+        expect_hit("交叉：缺工具链要指名缺的是什么", "找不到 cargo", out)
+
+        # 用解释器冒充 cargo：参数被当成脚本名，必然非零退出，验证失败会被上报。
+        out = expect_code("交叉：编译失败判失败", 5, cr.run_rust, manifest,
+                          sys.executable)
+        expect_hit("交叉：失败要指出挂在哪一步", r"cargo build", out)
+
+        fake_home = work / "rust-home"
+        fake_bin = fake_home / ".cargo" / "bin"
+        fake_bin.mkdir(parents=True, exist_ok=True)
+        fake_cargo = fake_bin / "cargo"
+        fake_cargo.write_text("#!/bin/sh\n", encoding="utf-8")
+        found = cr.resolve_cargo(home=fake_home, path_env="")
+        if found == str(fake_cargo):
+            ok("交叉：PATH 上没有 cargo 时回落到家目录")
+        else:
+            bad("交叉：PATH 上没有 cargo 时回落到家目录", f"解析结果 {found!r}")
     finally:
         if previous is None:
             _os.environ.pop("MOORING_CROSS_CHECK", None)
