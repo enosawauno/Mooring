@@ -1,0 +1,148 @@
+//! 挂载与卸载的判定：报错文本怎么翻译成结论，挂载点能挂不能挂。
+//!
+//! 不跑真挂载：真挂载要 NAS、要凭据，进了测试就是随机红。跑的是判定本身——
+//! 它出错的方式很隐蔽：一个映射写反，界面会把「密码错」和「没权限」显示成同一件事，
+//! 或者把已经完成的卸载记成失败去重试。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use mooring_core::{MountOutcome, UnmountOutcome};
+use mooring_platform_mac::mount::{
+    classify_mount, classify_umount, inspect_mountpoint, unmount, MountpointState,
+};
+
+// ── 挂载 ──────────────────────────────────────────────────────────────
+
+#[test]
+fn mount_success_is_only_the_command_succeeding() {
+    assert_eq!(classify_mount(0, ""), MountOutcome::Ok);
+}
+
+#[test]
+fn server_rejecting_credentials_is_auth() {
+    let stderr = "mount_smbfs: server rejected the connection: Authentication error";
+    assert_eq!(classify_mount(1, stderr), MountOutcome::AuthRejected);
+}
+
+#[test]
+fn permission_denied_is_not_auth() {
+    // 权限不足同样出现在共享权限与本地挂载点权限上。判成密码错会让目标直接停手等用户，
+    // 而真正的问题在别处——这正是同类产品踩过的坑。
+    assert_eq!(
+        classify_mount(1, "mount_smbfs: mount error: Permission denied"),
+        MountOutcome::Other
+    );
+}
+
+#[test]
+fn already_mounted_is_busy() {
+    for stderr in [
+        "mount_smbfs: mount point /x is already mounted",
+        "mount_smbfs: File exists",
+        "mount_smbfs: Resource busy",
+    ] {
+        assert_eq!(classify_mount(1, stderr), MountOutcome::Busy, "{stderr}");
+    }
+}
+
+#[test]
+fn unknown_failure_stays_other() {
+    assert_eq!(classify_mount(1, "mount_smbfs: something odd"), MountOutcome::Other);
+    // 启动失败时执行器给的 code 是 -1，也走这条。
+    assert_eq!(classify_mount(-1, "无法启动子进程"), MountOutcome::Other);
+}
+
+// ── 卸载 ──────────────────────────────────────────────────────────────
+
+#[test]
+fn umount_success_is_ok() {
+    assert_eq!(classify_umount(0, ""), UnmountOutcome::Ok);
+}
+
+#[test]
+fn not_currently_mounted_counts_as_done() {
+    // 死挂载放久了会自己消失，此时命令报错而目标状态已经达成。
+    // 判成失败会让上层去重试一件已经完成的事。
+    let stderr = "umount: /Volumes/media: not currently mounted";
+    assert_eq!(classify_umount(1, stderr), UnmountOutcome::AlreadyGone);
+}
+
+#[test]
+fn umount_failure_stays_failed() {
+    assert_eq!(
+        classify_umount(1, "umount: /Volumes/media: Resource busy"),
+        UnmountOutcome::Failed
+    );
+}
+
+// ── 挂载点 ────────────────────────────────────────────────────────────
+
+/// 造一个只属于本次测试的目录，用完逐层删干净。
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("mooring-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("建临时目录");
+        Scratch(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn missing_mountpoint_is_reported_as_missing() {
+    let scratch = Scratch::new("mount-missing");
+    let target = scratch.path().join("not-yet");
+    assert_eq!(
+        inspect_mountpoint(&target).expect("不该报错"),
+        MountpointState::Missing
+    );
+}
+
+#[test]
+fn empty_mountpoint_is_ready() {
+    let scratch = Scratch::new("mount-empty");
+    assert_eq!(
+        inspect_mountpoint(scratch.path()).expect("不该报错"),
+        MountpointState::Empty
+    );
+}
+
+#[test]
+fn mountpoint_with_anything_inside_is_dirty() {
+    let scratch = Scratch::new("mount-dirty");
+    fs::write(scratch.path().join("local.txt"), b"x").expect("写文件");
+    // 挂上去会把这个文件盖住，之后写入落到本机磁盘——必须在这里停下，不能自行删。
+    assert_eq!(
+        inspect_mountpoint(scratch.path()).expect("不该报错"),
+        MountpointState::Dirty
+    );
+}
+
+/// 真跑一次 `umount`，目标是个普通目录。
+///
+/// 只验两件事：`/sbin/umount` 的路径对不对，以及真实报错文本能不能被「已经不在」
+/// 这条分支认出来。普通目录不是挂载点，命令只会报错，不会真的卸掉任何东西。
+#[ignore = "要跑真的 umount，手动执行"]
+#[test]
+fn real_umount_of_a_plain_directory_reports_already_gone() {
+    let scratch = Scratch::new("umount-real");
+    let outcome = unmount(scratch.path(), Duration::from_secs(15));
+    assert_eq!(
+        outcome,
+        UnmountOutcome::AlreadyGone,
+        "真实报错文本要能被认出来，否则同一条命令在真机上会被反复重试"
+    );
+}

@@ -5,11 +5,13 @@
 //!
 //! 超时必须是硬性的：客户端自己的自然超时可达六十秒，按它排巡检会一轮叠在上一轮身上。
 
-use std::io::Read;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use mooring_core::{ProbeOutcome, Target};
+
+/// 执行器在 `proc`。这里转出去，外部既有的 `smbutil::run_with_deadline` 写法不用改。
+pub use crate::proc::{run_with_deadline, RunResult};
 
 /// 绝对路径：PATH 里出现同名程序就会换掉判据。
 const SMBUTIL: &str = "/usr/bin/smbutil";
@@ -19,17 +21,6 @@ const SMBUTIL: &str = "/usr/bin/smbutil";
 /// 共享名可以含空格，所以不能按列切分——只能认「名字之后紧跟类型词」，
 /// 否则 `SN` 会把 `SN 640` 也当成自己。
 const SHARE_TYPES: [&str; 3] = ["Disk", "IPC", "Printer"];
-
-/// 一次子进程执行的结果。
-pub enum RunResult {
-    Done {
-        code: i32,
-        stdout: String,
-        stderr: String,
-    },
-    /// 到点未返回，进程已被回收。
-    Hung,
-}
 
 /// 探活。
 ///
@@ -94,65 +85,3 @@ pub fn share_listed(listing: &str, share: &str) -> bool {
     })
 }
 
-/// 跑一个子进程，最多等 `timeout`，到点杀掉。
-///
-/// 输出由两个线程各自抽干：只 wait 不读，管道写满时子进程会阻塞在写上，
-/// 于是「等它结束」变成「等一个永远不会结束的进程」。
-pub fn run_with_deadline(cmd: &mut Command, timeout: Duration) -> RunResult {
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = match cmd.spawn() {
-        Ok(child) => child,
-        Err(err) => {
-            return RunResult::Done {
-                code: -1,
-                stdout: String::new(),
-                stderr: format!("无法启动子进程：{err}"),
-            }
-        }
-    };
-
-    let out = drain(child.stdout.take());
-    let errs = drain(child.stderr.take());
-
-    let deadline = Instant::now() + timeout;
-    let mut status = None;
-    loop {
-        match child.try_wait() {
-            Ok(Some(done)) => {
-                status = Some(done);
-                break;
-            }
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(15));
-            }
-            _ => {
-                // 到点、或者问不到状态：杀掉收尸，绝不留给下一轮。
-                let _ = child.kill();
-                let _ = child.wait();
-                break;
-            }
-        }
-    }
-
-    let stdout = out.join().unwrap_or_default();
-    let stderr = errs.join().unwrap_or_default();
-    match status {
-        Some(done) => RunResult::Done {
-            code: done.code().unwrap_or(-1),
-            stdout,
-            stderr,
-        },
-        None => RunResult::Hung,
-    }
-}
-
-fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<String> {
-    let mut pipe = pipe;
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut handle) = pipe.take() {
-            let _ = handle.read_to_end(&mut buf);
-        }
-        String::from_utf8_lossy(&buf).into_owned()
-    })
-}
