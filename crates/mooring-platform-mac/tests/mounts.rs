@@ -7,7 +7,9 @@
 use std::path::Path;
 
 use mooring_core::MountEntry;
-use mooring_platform_mac::mounts::{cstr, mount_present, read};
+use mooring_platform_mac::mounts::{cstr, mount_present};
+#[cfg(target_os = "macos")]
+use mooring_platform_mac::mounts::read;
 
 fn entry(mountpoint: &str) -> MountEntry {
     MountEntry {

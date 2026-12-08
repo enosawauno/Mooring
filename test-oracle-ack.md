@@ -28,3 +28,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `hooks/selftest.py` | 171 例集中在一个文件（900 代码行，顶穿 size 上限） | 171 例不变，用例按门禁拆到 hooks/tests/ 四个文件，共享夹具进 _support.py | 纯结构搬运，未改任何断言期望值或用例名；拆前拆后各跑一遍均为 171 通过 0 失败，故断言语义不变
 `hooks/tests/test_git.py` | cross 9 例，Rust 从未纳入双端全量 | cross 15 例，新增 Rust 段六条：无 manifest 空过、缺工具链判失败、编译失败上报、失败点明步骤、PATH 回落到家目录、回落结果可比对 | cross 原先只跑 Python 门禁，Rust 编不过的树照样放行。新增分支必须同时锁住「缺工具链算失败」与「只有无 manifest 才算无此项」两个方向，否则跳过会重新伪装成全绿
 `crates/mooring-core/tests/state_machine.rs` | 22 例，未区分「挂载还在就回已挂载」与「人工重试才清障」 | 23 例，新增 `recovery_leaves_a_mount_that_is_still_there_alone` | 恢复路径两条边动作不同（自动恢复不发拆卸也不发挂载，人工重试才进恢复作业），迁移表只测去向测不出这个区别；不锁的话，为了省事把两条边合并不会被发现，而合并的代价是拆掉一个在用的挂载。既有 22 例的期望值一字未改
+`crates/mooring-platform-mac/tests/mounts.rs` | 13 例，导入未按平台门控 | 13 例不变，仅把 `read` 的导入挪到 `cfg(target_os = "macos")` 下 | 该用例本身只在 macOS 跑，未门控会在 Windows 构建出 unused 警告；用例、断言与期望值一字未改
