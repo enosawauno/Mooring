@@ -12,9 +12,9 @@ DOC	files/internal/quality-gates.md	门禁细则，章节号在全仓唯一
 DOC	files/internal/decisions.md	决策记录，编号在全仓唯一
 SCAN	AGENTS.md	常驻规则，先读什么表里的路径必须存在
 SCAN	README.md	对外说明引用的路径必须存在
+SCAN	files/internal/architecture.md	分层与契约文档，引用的路径必须存在
 
 # 文档里用来演示命名格式的假路径，不能当引用查（带日期前缀的示例也一并放过）
 EXAMPLE	/(?:\d{8}-)?(?:foo|bar|example|sample|demo)[\w-]*\.md$
 
 # 尚未创建但已被引用：存在即报错，提醒清理这一行
-PENDING	files/internal/architecture.md	分层与 trait 契约文档，等 Windows 顶部条方案定了再写
