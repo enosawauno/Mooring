@@ -101,6 +101,38 @@ fn from_adrift() {
     }
 }
 
+/// 服务器恢复时挂载还在，既不拆也不挂；清障只在确实要挂的时候发生。
+///
+/// 判据只在代价层面站得住：探针只测服务器可达，一个已经死了但条目还没被摘掉的
+/// 挂载它认不出来。两条路都会错，能选的只是错哪一边——界面多绿一会儿（条目自消后
+/// 由 `S_VANISH` 送回 `Adrift`，可自我纠正），还是强行拆掉一个其实正常的挂载、
+/// 让打开的文件句柄失效（不可逆）。
+#[test]
+fn recovery_leaves_a_mount_that_is_still_there_alone() {
+    let mut m = machine(State::Adrift);
+    let outcome = m.apply(probe_with(ProbeOutcome::Ok, true));
+
+    assert_eq!(outcome.to, State::Moored);
+    assert!(
+        !has_any(&outcome.actions, &["haul", "unmount", "mount"]),
+        "挂载还在就不该拆也不该挂，实际动作：{:?}",
+        outcome.actions
+    );
+    assert!(has(&outcome.actions, &Action::Record(Timeline::Recovered)));
+
+    // 人工重试是另一回事：那是有意重新来过，允许进恢复作业。
+    let mut m = machine(State::Adrift);
+    let retry = m.apply(user(UserAction::Retry));
+    assert!(
+        has(&retry.actions, &Action::BeginHaul),
+        "人工重试才进恢复作业"
+    );
+    assert!(
+        !has_any(&retry.actions, &["mount", "unmount"]),
+        "清障与否由调度器查表决定，状态机不预判"
+    );
+}
+
 #[test]
 fn from_hauling() {
     let cases: Vec<(Event, State)> = vec![
