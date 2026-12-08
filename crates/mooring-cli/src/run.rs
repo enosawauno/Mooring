@@ -161,12 +161,13 @@ fn line(ids: &[String], entries: &[Entry], index: usize, elapsed: Duration) -> S
     let entry = &entries[index];
     let name = ids.get(index).map(String::as_str).unwrap_or("?");
     format!(
-        "[{:>8}] {:<10} {:<8} fails={} auths={} mounted={} busy={}",
+        "[{:>8}] {:<10} {:<8} fails={} auths={} probes={} mounted={} busy={}",
         clock(elapsed),
         name,
         state_name(entry.state),
         entry.fails,
         entry.auths,
+        entry.probes,
         entry.mounted,
         entry.busy
     )

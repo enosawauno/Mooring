@@ -307,15 +307,21 @@ impl Machine {
             // ── 脱缆 ────────────────────────────────────────────────
             (State::Adrift, Event::Probe(obs)) => match obs.outcome {
                 ProbeOutcome::Ok => {
+                    // 先记下「丢过没有」，再清计数——清完这个标记就没了。
+                    //
+                    // `Recovered` 只能跟在 `Dropout` 后面。否则每次启动，一个从来没掉过的
+                    // 健康目标都会往时间线里写一条「已恢复」，那是它第一次被看见而已。
+                    let lost = self.dropout_recorded;
                     self.reset_counts();
+                    if lost {
+                        actions.push(Action::Record(Timeline::Recovered));
+                    }
                     if obs.mount_present {
                         // 服务器回来了、卷也还在：按迁移表直接回到已挂载。
-                        actions.push(Action::Record(Timeline::Recovered));
                         actions.push(Action::ProbeAfter(self.policy.base()));
                         State::Moored
                     } else {
-                        // 服务器回来了但卷不见了，去挂。
-                        actions.push(Action::Record(Timeline::Recovered));
+                        // 服务器回来了但卷不见了，去挂。挂完还要再探一次才算恢复。
                         actions.push(Action::BeginHaul);
                         State::Hauling
                     }
@@ -392,8 +398,13 @@ impl Machine {
             (State::Hauling, Event::Probe(obs)) => match obs.outcome {
                 // 挂载后的验证探针成功，此时才算恢复完成。
                 ProbeOutcome::Ok => {
+                    // 同上：只有真的丢过才记恢复。上一步 `BeginHaul` 那条已经记过了，
+                    // 这里再记一遍就是同一次恢复写两条。
+                    let lost = self.dropout_recorded;
                     self.reset_counts();
-                    actions.push(Action::Record(Timeline::Recovered));
+                    if lost {
+                        actions.push(Action::Record(Timeline::Recovered));
+                    }
                     actions.push(Action::ProbeAfter(self.policy.base()));
                     State::Moored
                 }

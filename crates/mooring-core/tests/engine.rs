@@ -245,7 +245,12 @@ fn the_recorder_hears_about_intent_and_timeline() {
     thread::sleep(Duration::from_millis(50));
 
     let seen = log.0.lock().unwrap().clone();
-    assert!(seen.iter().any(|line| line.contains("Recovered")), "{seen:?}");
+    // 这个目标启动时就健康、一次也没掉过：记账器不该收到「恢复」。真掉过的情形由
+    // `one_recovery_is_written_once` 在判定层锁住。
+    assert!(
+        !seen.iter().any(|line| line.contains("Recovered")),
+        "没掉过就不该记恢复，实际：{seen:?}"
+    );
     assert!(seen.iter().any(|line| line.contains("Unmounted")), "{seen:?}");
 }
 

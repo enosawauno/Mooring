@@ -117,6 +117,11 @@ struct Slot {
     acting: bool,
     /// 上一次从挂载表看到的样子。挂载前要不要先清障，就按这个判。
     mounted: bool,
+    /// 从这个进程启动起，实际派出去的探针数。
+    ///
+    /// 光看状态分不出「一直在探、每次都成功」和「压根没探」——两小时长跑里这正是
+    /// 最需要证明的一件事。
+    probes: u32,
 }
 
 /// 调度器。一个进程一个。
@@ -165,6 +170,7 @@ impl Scheduler {
                         probing: false,
                         acting: false,
                         mounted: false,
+                        probes: 0,
                     },
                     Intent::Unmounted => Slot {
                         machine: Machine::new(State::Unmoored, policy),
@@ -172,6 +178,7 @@ impl Scheduler {
                         probing: false,
                         acting: false,
                         mounted: false,
+                        probes: 0,
                     },
                 }
             })
@@ -349,6 +356,7 @@ impl Scheduler {
                 mounted: slot.mounted,
                 next_probe: slot.next_probe,
                 busy: slot.probing || slot.acting,
+                probes: slot.probes,
             })
             .collect()
     }
@@ -380,6 +388,7 @@ impl Scheduler {
         // 在途期间也要有下一个时刻：探针线程万一回不来，到点才能靠「还没回来」告警。
         let base = self.slots[id.0].machine.policy().base();
         self.slots[id.0].next_probe = Some(now.plus(base));
+        self.slots[id.0].probes = self.slots[id.0].probes.saturating_add(1);
         out.push(Command::Probe(id));
     }
 
@@ -472,4 +481,6 @@ pub struct Entry {
     pub mounted: bool,
     pub next_probe: Option<Tick>,
     pub busy: bool,
+    /// 从进程启动起派出去过几次探针。用来分辨「一直探、每次都好」与「压根没探」。
+    pub probes: u32,
 }

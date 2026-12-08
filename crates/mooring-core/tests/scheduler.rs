@@ -308,14 +308,29 @@ fn the_whole_recovery_walk_reaches_moored() {
     let mut sched = two_goals();
     sched.on_table(Tick::ZERO, |_| false);
     sched.tick(Tick::ZERO);
-    sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok); // 去挂
-    sched.on_mount(secs(1), TargetId(0), MountOutcome::Ok); // 挂上了
+
+    // 先掉够三次，把「丢过」这个前提做出来：`Recovered` 只在 `Dropout` 之后才成立。
+    let mut commands = Vec::new();
+    for _ in 0..3 {
+        commands.extend(sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::HostDown));
+    }
+    commands.extend(sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok)); // 服务器回来了，卷不在
+    commands.extend(sched.on_mount(secs(1), TargetId(0), MountOutcome::Ok)); // 挂上了
     sched.on_table(secs(1), |_| true);
-    let commands = sched.on_probe(secs(2), TargetId(0), ProbeOutcome::Ok); // 验证
+    commands.extend(sched.on_probe(secs(2), TargetId(0), ProbeOutcome::Ok)); // 验证
     assert_eq!(sched.state(TargetId(0)), State::Moored);
-    assert!(
-        commands.contains(&Command::Record(TargetId(0), Timeline::Recovered)),
-        "恢复要落一条时间线"
+
+    let count = |wanted: Timeline| {
+        commands
+            .iter()
+            .filter(|c| **c == Command::Record(TargetId(0), wanted))
+            .count()
+    };
+    assert_eq!(count(Timeline::Dropout), 1, "掉线要落一条");
+    assert_eq!(
+        count(Timeline::Recovered),
+        1,
+        "一次恢复只写一条；验证探针成功不是第二次恢复"
     );
 }
 

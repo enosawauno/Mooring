@@ -30,6 +30,18 @@ fn sys(event: SystemEvent) -> Event {
     Event::System(event)
 }
 
+/// 推到「已经记过一次掉线」的位置：连续三次失败刚好到阈值。
+///
+/// `Recovered` 只在 `Dropout` 之后才有意义，所以「恢复」类用例都得先从这里起步，
+/// 否则测的其实是「第一次看见」。
+fn with_recorded_dropout(state: State) -> Machine {
+    let mut m = machine(state);
+    for _ in 0..3 {
+        m.apply(probe(ProbeOutcome::HostDown));
+    }
+    m
+}
+
 fn has(actions: &[Action], wanted: &Action) -> bool {
     actions.iter().any(|a| a == wanted)
 }
@@ -109,7 +121,7 @@ fn from_adrift() {
 /// 让打开的文件句柄失效（不可逆）。
 #[test]
 fn recovery_leaves_a_mount_that_is_still_there_alone() {
-    let mut m = machine(State::Adrift);
+    let mut m = with_recorded_dropout(State::Adrift);
     let outcome = m.apply(probe_with(ProbeOutcome::Ok, true));
 
     assert_eq!(outcome.to, State::Moored);
@@ -423,11 +435,44 @@ fn network_change_probes_immediately() {
 
 #[test]
 fn recovery_with_missing_mount_goes_hauling() {
-    let mut m = machine(State::Adrift);
+    let mut m = with_recorded_dropout(State::Adrift);
     let outcome = m.apply(probe_with(ProbeOutcome::Ok, false));
     assert_eq!(outcome.to, State::Hauling);
     assert!(has(&outcome.actions, &Action::BeginHaul));
     assert!(has(&outcome.actions, &Action::Record(Timeline::Recovered)));
+}
+
+/// 启动时健康的卷不算「恢复」。
+///
+/// 状态机从 `Adrift` 起步是为了不编造「已挂载」，代价是第一次探针成功看起来像一次恢复。
+/// 两小时长跑里每启动一次就往时间线写一条假的「已恢复」——而这份文件的用途正是回答
+/// 「昨晚三点断了几次」。没掉过，就没有恢复。
+#[test]
+fn a_healthy_start_is_not_a_recovery() {
+    let mut m = machine(State::Adrift);
+    let outcome = m.apply(probe_with(ProbeOutcome::Ok, true));
+    assert_eq!(outcome.to, State::Moored);
+    assert!(
+        !has(&outcome.actions, &Action::Record(Timeline::Recovered)),
+        "一次都没掉过，不该记恢复"
+    );
+}
+
+/// 一次恢复只写一条：挂载后的验证探针成功，不是第二次恢复。
+#[test]
+fn one_recovery_is_written_once() {
+    let mut m = with_recorded_dropout(State::Adrift);
+    let hauling = m.apply(probe_with(ProbeOutcome::Ok, false));
+    assert!(has(&hauling.actions, &Action::Record(Timeline::Recovered)));
+
+    let mounted = m.apply(Event::Mount(MountOutcome::Ok));
+    assert_eq!(mounted.to, State::Hauling, "挂上了还要再探一次才算数");
+    let verified = m.apply(probe_with(ProbeOutcome::Ok, true));
+    assert_eq!(verified.to, State::Moored);
+    assert!(
+        !has(&verified.actions, &Action::Record(Timeline::Recovered)),
+        "同一次恢复写两条，时间线上就成了「掉了两次、回来两次」"
+    );
 }
 
 #[test]
