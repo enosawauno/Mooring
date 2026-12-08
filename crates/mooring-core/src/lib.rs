@@ -5,13 +5,17 @@
 //!
 //! 平台能力经 trait 注入，实现在 `mooring-platform-*`。本 crate 只负责判定与调度。
 
+pub mod engine;
 pub mod platform;
+pub mod scheduler;
 pub mod state;
 
+pub use engine::{Engine, Recorder, Silent};
 pub use platform::{
     EventPoll, EventSource, MountEntry, MountOutcome, Platform, ProbeOutcome, Target,
     UnmountOutcome, WatchEvent,
 };
+pub use scheduler::{Command, Entry, Goal, Scheduler, TargetId, Tick};
 pub use state::{
     Action, Event, Intent, Interval, Machine, Observation, Outcome, Policy, State, SystemEvent,
     TeardownOutcome, Timeline, UserAction,

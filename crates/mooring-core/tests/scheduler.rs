@@ -1,0 +1,407 @@
+//! 调度：谁该在什么时候探、探的时候能不能动手、动作和探针会不会互相堵住。
+//!
+//! 时间由测试给，一次调用把时钟拨到任意位置，不必等十五秒。这里锁的是四条约束：
+//! 同一目标同时只有一个探针在途、探针与动作不并发、停手的目标不再建会话、
+//! 缓存窗按「结论有多旧」算而不是按「离下次到点还有多久」。
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use mooring_core::{
+    Command, Goal, Interval, Intent, MountOutcome, Policy, ProbeOutcome, Scheduler, State,
+    SystemEvent, TargetId, Tick, Timeline, UnmountOutcome, UserAction,
+};
+
+fn goal(host: &str, mountpoint: &str) -> Goal {
+    Goal {
+        host: host.to_string(),
+        share: "media".to_string(),
+        username: "someone".to_string(),
+        mountpoint: PathBuf::from(mountpoint),
+    }
+}
+
+fn secs(n: u64) -> Tick {
+    Tick::from_millis(n * 1000)
+}
+
+fn two_goals() -> Scheduler {
+    Scheduler::new(
+        vec![goal("nas", "/mnt/a"), goal("nas", "/mnt/b")],
+        Policy::new(Interval::Secs15),
+    )
+}
+
+/// 两个目标，且挂载表说它们都还挂着。从这里探针成功才是「回到已挂载」。
+fn two_mounted() -> Scheduler {
+    let mut sched = two_goals();
+    sched.on_table(Tick::ZERO, |_| true);
+    sched
+}
+
+/// 找出这一批指令里的探针，按目标序号给出。
+fn probed(commands: &[Command]) -> Vec<usize> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Probe(id) => Some(id.0),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 走到「卡住」：三次认证被拒。返回时目标已在 `Snagged`。
+fn snag(sched: &mut Scheduler, id: TargetId) {
+    let mut at = Tick::ZERO;
+    sched.tick(at);
+    for attempt in 0..3 {
+        sched.on_probe(at, id, ProbeOutcome::AuthRejected);
+        if attempt < 2 {
+            at = sched.next_probe(id).expect("还会再试");
+            sched.tick(at);
+        }
+    }
+    assert_eq!(sched.state(id), State::Snagged);
+}
+
+// ── 起步与到点 ────────────────────────────────────────────────────────
+
+#[test]
+fn every_target_is_probed_once_at_start() {
+    let mut sched = two_goals();
+    let commands = sched.tick(Tick::ZERO);
+    assert_eq!(probed(&commands), vec![0, 1], "按配置顺序发，界面才不会跳");
+    assert!(sched.is_busy(TargetId(0)));
+}
+
+#[test]
+fn a_target_already_being_probed_gets_no_second_probe() {
+    let mut sched = two_goals();
+    sched.tick(Tick::ZERO);
+    // 同一个时刻再走一轮：两条都还在途，不许再发。
+    assert!(probed(&sched.tick(Tick::ZERO)).is_empty());
+}
+
+#[test]
+fn nothing_is_due_before_the_next_slot() {
+    let mut sched = two_mounted();
+    sched.tick(Tick::ZERO);
+    sched.on_probe(secs(1), TargetId(0), ProbeOutcome::Ok);
+    assert_eq!(sched.next_probe(TargetId(0)), Some(secs(16)));
+    assert!(sched.tick(secs(15)).is_empty(), "差一秒也不许探");
+}
+
+#[test]
+fn next_wake_is_the_earliest_slot_among_polled_targets() {
+    let mut sched = two_mounted();
+    sched.tick(Tick::ZERO);
+    sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok); // 十五秒后
+    sched.on_probe(secs(2), TargetId(1), ProbeOutcome::Ok); // 十七秒后
+    assert_eq!(sched.next_wake(), Some(secs(15)));
+}
+
+// ── 在途与并发 ────────────────────────────────────────────────────────
+
+#[test]
+fn a_probe_that_never_returns_counts_as_a_failure_not_as_a_new_probe() {
+    let mut sched = two_goals();
+    sched.tick(Tick::ZERO);
+    // 到点了，但上一个还没回来。
+    let commands = sched.tick(secs(15));
+    assert!(probed(&commands).is_empty(), "在途时不许再起一个");
+    assert_eq!(sched.fails(TargetId(0)), 1, "没回来本身要算一次失败");
+    assert_eq!(sched.state(TargetId(0)), State::Adrift);
+    assert!(sched.is_busy(TargetId(0)), "那一个确实还压着");
+    assert_eq!(sched.next_probe(TargetId(0)), Some(secs(30)), "按退避往后排");
+}
+
+#[test]
+fn a_late_result_still_lands_and_releases_the_slot() {
+    let mut sched = two_mounted();
+    sched.tick(Tick::ZERO);
+    sched.tick(secs(15)); // 判一次「没回来」
+    sched.on_probe(secs(20), TargetId(0), ProbeOutcome::Ok);
+    assert!(!sched.is_busy(TargetId(0)), "迟到的结论也要把在途标记清掉");
+    assert!(
+        sched.next_probe(TargetId(0)).is_some(),
+        "清掉之后必须重新排期，否则这个目标再也不探"
+    );
+    assert_eq!(sched.fails(TargetId(0)), 0, "这一次是真成功，计数归零");
+}
+
+#[test]
+fn no_probe_is_dispatched_while_an_action_is_running() {
+    let mut sched = two_goals();
+    sched.tick(Tick::ZERO);
+    // 服务器答了、卷不在 → 进入恢复作业，发挂载。
+    let commands = sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok);
+    assert!(matches!(commands.last(), Some(Command::Mount(TargetId(0)))));
+    assert!(sched.is_busy(TargetId(0)));
+    // 挂载在途时到点：不许探，也不许把动作再发一遍。
+    let commands = sched.tick(secs(30));
+    assert!(!commands.iter().any(|c| matches!(c, Command::Probe(TargetId(0)))));
+    assert_eq!(sched.next_probe(TargetId(0)), None, "动作结束前没有探期");
+}
+
+#[test]
+fn an_action_in_flight_never_issues_a_second_one() {
+    let mut sched = two_goals();
+    sched.tick(Tick::ZERO);
+    sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok);
+    // 挂载还没回来，用户又点了一次重试：不许再发一条挂载。
+    let commands = sched.on_user(Tick::ZERO, TargetId(0), UserAction::Retry);
+    assert!(!commands
+        .iter()
+        .any(|command| matches!(command, Command::Mount(_) | Command::Teardown(_))));
+}
+
+#[test]
+fn a_network_change_never_starts_a_second_probe_while_one_is_in_flight() {
+    let mut sched = two_goals();
+    let first = sched.tick(Tick::ZERO); // 两条探针都在途
+    assert_eq!(probed(&first), vec![0, 1]);
+    assert!(sched.is_busy(TargetId(0)), "第一条应当在途");
+    let commands = sched.on_system_all(Tick::ZERO, SystemEvent::NetworkChanged);
+    assert!(
+        probed(&commands).is_empty(),
+        "探针还在途，网络变化只该把下一次提前，不该再开一个：同时两个会话问同一件事 {commands:?}"
+    );
+    // 状态不变：一次抖动不该把「掉线次数」灌成噪音。
+    assert_eq!(sched.state(TargetId(0)), State::Adrift);
+}
+
+// ── 缓存窗 ────────────────────────────────────────────────────────────
+
+#[test]
+fn a_recent_result_from_the_same_host_is_reused() {
+    let mut sched = two_mounted();
+    sched.tick(Tick::ZERO);
+    sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok); // 十五秒后
+    sched.on_probe(secs(2), TargetId(1), ProbeOutcome::Ok); // 十七秒后
+    assert_eq!(probed(&sched.tick(secs(16))), vec![0], "两个都该探");
+    sched.on_probe(secs(16), TargetId(0), ProbeOutcome::Ok);
+    // 十七秒：第二个到点，但一秒前刚问过同一台主机。
+    let commands = sched.tick(secs(17));
+    assert!(
+        probed(&commands).is_empty(),
+        "同一台主机一秒内不该再建一次会话"
+    );
+    assert_eq!(sched.next_probe(TargetId(1)), Some(secs(32)), "复用也要接着排");
+}
+
+#[test]
+fn a_stale_result_is_not_reused() {
+    let mut sched = Scheduler::new(vec![goal("nas", "/mnt/a")], Policy::new(Interval::Secs15));
+    sched.on_table(Tick::ZERO, |_| true);
+    sched.tick(Tick::ZERO);
+    sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok);
+    // 十六秒后再探，而缓存是十六秒前的，超出十秒的窗。
+    assert_eq!(probed(&sched.tick(secs(16))), vec![0]);
+}
+
+#[test]
+fn another_host_is_never_reused() {
+    let mut sched = Scheduler::new(
+        vec![goal("nas-a", "/mnt/a"), goal("nas-b", "/mnt/b")],
+        Policy::new(Interval::Secs15),
+    );
+    sched.on_table(Tick::ZERO, |_| true);
+    sched.tick(Tick::ZERO);
+    sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok);
+    sched.on_probe(secs(2), TargetId(1), ProbeOutcome::Ok);
+    sched.tick(secs(15));
+    sched.on_probe(secs(15), TargetId(0), ProbeOutcome::Ok);
+    // 十七秒第二个到点，主机不同，必须自己探。
+    assert_eq!(probed(&sched.tick(secs(17))), vec![1]);
+}
+
+// ── 挂载表 ────────────────────────────────────────────────────────────
+
+#[test]
+fn a_volume_that_disappears_by_itself_sends_the_target_adrift() {
+    let mut sched = two_mounted();
+    sched.tick(Tick::ZERO);
+    sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok);
+    assert_eq!(sched.state(TargetId(0)), State::Moored);
+
+    let commands = sched.on_table(secs(2), |id| id.0 != 0);
+    assert_eq!(sched.state(TargetId(0)), State::Adrift);
+    assert!(!sched.mounted(TargetId(0)));
+    assert!(
+        probed(&commands).is_empty(),
+        "消失只改状态与下次时刻，探针由下一轮按到点发"
+    );
+    assert_eq!(sched.next_probe(TargetId(0)), Some(secs(17)));
+}
+
+#[test]
+fn a_volume_we_are_unmounting_ourselves_is_not_a_vanishing() {
+    let mut sched = two_mounted();
+    sched.tick(Tick::ZERO);
+    sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok);
+    // 用户点了停用：先卸再停，卸载在途时表里先空了。
+    sched.on_user(secs(2), TargetId(0), UserAction::Disable);
+    sched.on_table(secs(2), |id| id.0 != 0);
+    assert_eq!(sched.state(TargetId(0)), State::Unmoored);
+}
+
+// ── 恢复作业 ──────────────────────────────────────────────────────────
+
+#[test]
+fn hauling_mounts_directly_when_the_path_is_empty() {
+    let mut sched = two_goals();
+    sched.on_table(Tick::ZERO, |_| false);
+    sched.tick(Tick::ZERO);
+    let commands = sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok);
+    assert_eq!(sched.state(TargetId(0)), State::Hauling);
+    assert_eq!(commands.last(), Some(&Command::Mount(TargetId(0))));
+}
+
+#[test]
+fn a_manual_retry_on_a_still_mounted_path_clears_it_first() {
+    // 卷还在，但那一条其实已经不通了。人工重试是唯一会先去清障的入口。
+    let mut sched = two_mounted();
+    snag(&mut sched, TargetId(0));
+    let commands = sched.on_user(secs(400), TargetId(0), UserAction::Resolve);
+    assert_eq!(sched.state(TargetId(0)), State::Hauling);
+    assert_eq!(commands.last(), Some(&Command::Teardown(TargetId(0))));
+}
+
+#[test]
+fn mounting_is_followed_by_a_verifying_probe() {
+    let mut sched = two_goals();
+    sched.on_table(Tick::ZERO, |_| false);
+    sched.tick(Tick::ZERO);
+    sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok);
+    let commands = sched.on_mount(secs(1), TargetId(0), MountOutcome::Ok);
+    assert_eq!(
+        probed(&commands),
+        vec![0],
+        "挂上了不等于能用，必须再探一次才认"
+    );
+    assert_eq!(sched.state(TargetId(0)), State::Hauling);
+}
+
+#[test]
+fn a_failed_teardown_warns_and_waits_instead_of_retrying() {
+    let mut sched = two_mounted();
+    snag(&mut sched, TargetId(0));
+    sched.on_user(secs(400), TargetId(0), UserAction::Resolve);
+    let commands = sched.on_teardown(secs(403), TargetId(0), UnmountOutcome::Timeout);
+    assert!(
+        commands
+            .iter()
+            .any(|command| matches!(command, Command::Warn(..))),
+        "清障失败要告警"
+    );
+    assert!(
+        !commands
+            .iter()
+            .any(|command| matches!(command, Command::Teardown(_))),
+        "绝不重试删除"
+    );
+    assert_eq!(sched.state(TargetId(0)), State::Adrift);
+}
+
+#[test]
+fn the_whole_recovery_walk_reaches_moored() {
+    let mut sched = two_goals();
+    sched.on_table(Tick::ZERO, |_| false);
+    sched.tick(Tick::ZERO);
+    sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok); // 去挂
+    sched.on_mount(secs(1), TargetId(0), MountOutcome::Ok); // 挂上了
+    sched.on_table(secs(1), |_| true);
+    let commands = sched.on_probe(secs(2), TargetId(0), ProbeOutcome::Ok); // 验证
+    assert_eq!(sched.state(TargetId(0)), State::Moored);
+    assert!(
+        commands.contains(&Command::Record(TargetId(0), Timeline::Recovered)),
+        "恢复要落一条时间线"
+    );
+}
+
+// ── 停手与解缆 ────────────────────────────────────────────────────────
+
+#[test]
+fn an_unmoored_target_is_never_probed_again() {
+    let mut sched = two_mounted();
+    sched.tick(Tick::ZERO);
+    sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok);
+    let commands = sched.on_user(secs(1), TargetId(0), UserAction::Unmount);
+    assert_eq!(sched.state(TargetId(0)), State::Unmoored);
+    assert!(
+        commands.contains(&Command::Persist(TargetId(0), Intent::Unmounted)),
+        "用户意图必须落盘，否则重启后会被挂回去"
+    );
+    assert_eq!(sched.next_probe(TargetId(0)), None);
+    // 另一个目标的探针还在途，它的下一个时刻早就排好了，与这里无关。
+    assert_eq!(sched.next_wake(), Some(secs(15)), "只剩另一个目标的时刻");
+    assert!(probed(&sched.tick(secs(60))).is_empty());
+}
+
+#[test]
+fn three_rejected_credentials_walk_up_the_delays_then_stop() {
+    let mut sched = Scheduler::new(vec![goal("nas", "/mnt/a")], Policy::new(Interval::Secs15));
+    sched.tick(Tick::ZERO);
+    // 记的是「这次失败之后等了多久」，不是绝对时刻——绝对时刻里混着上一轮的位置，
+    // 看不出间隔到底是 60 还是 120。
+    let mut gaps: Vec<Option<Duration>> = Vec::new();
+    let mut at = Tick::ZERO;
+    for attempt in 0..3 {
+        sched.on_probe(at, TargetId(0), ProbeOutcome::AuthRejected);
+        gaps.push(sched.next_probe(TargetId(0)).map(|next| at.until(next)));
+        if attempt < 2 {
+            at = sched.next_probe(TargetId(0)).expect("还要再试");
+            sched.tick(at);
+        }
+    }
+    assert_eq!(
+        gaps,
+        vec![
+            Some(Duration::from_secs(60)),
+            Some(Duration::from_secs(120)),
+            None
+        ],
+        "认证失败不跟随 15/30 秒档，它撞的是账号锁定阈值；到上限就停手"
+    );
+    assert_eq!(sched.state(TargetId(0)), State::Snagged);
+    assert_eq!(sched.next_wake(), None, "停手之后不再建会话");
+}
+
+#[test]
+fn a_user_retry_takes_a_snagged_target_back_to_hauling() {
+    let mut sched = Scheduler::new(vec![goal("nas", "/mnt/a")], Policy::new(Interval::Secs15));
+    snag(&mut sched, TargetId(0));
+    let commands = sched.on_user(Tick::ZERO, TargetId(0), UserAction::Resolve);
+    assert_eq!(sched.state(TargetId(0)), State::Hauling);
+    assert!(matches!(
+        commands.last(),
+        Some(Command::Mount(_)) | Some(Command::Teardown(_))
+    ));
+}
+
+// ── 快照 ──────────────────────────────────────────────────────────────
+
+#[test]
+fn the_snapshot_does_not_disturb_anything() {
+    let mut sched = two_goals();
+    sched.tick(Tick::ZERO);
+    let before = sched.snapshot();
+    assert_eq!(before.len(), 2);
+    assert!(before.iter().all(|entry| entry.busy));
+    assert_eq!(before[0].state, State::Adrift);
+    assert!(before[0].next_probe.is_some());
+    // 再取一次，什么都不该变——界面打开面板不该产生任何探测。
+    assert_eq!(before, sched.snapshot());
+    assert!(probed(&sched.tick(Tick::ZERO)).is_empty());
+}
+
+// ── 时间 ──────────────────────────────────────────────────────────────
+
+#[test]
+fn a_tick_only_moves_forward_when_asked() {
+    assert_eq!(Tick::ZERO.plus(Duration::from_secs(15)), secs(15));
+    assert_eq!(secs(15).until(secs(30)), Duration::from_secs(15));
+    // 已经过去的时间算零，不算负数：否则缓存窗判断会得到「永远新鲜」。
+    assert_eq!(secs(30).until(secs(15)), Duration::ZERO);
+    assert_eq!(secs(15).millis(), 15_000);
+}

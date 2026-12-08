@@ -1,0 +1,334 @@
+//! 执行层：把调度器的指令变成线程。
+//!
+//! 这一层只做四件事：读表、发指令、收结果、等下一次到点。判断全在 [`Scheduler`] 里，
+//! 这里没有一条 `if` 是在决定「该不该挂」。
+//!
+//! 三条并发约束落在这里：
+//!
+//! 探针有全局额度，同一台主机同时只放一个。额度不够的排到队里，不新开线程——一台 NAS 上
+//! 挂五个共享时，同时开五个会话只会让五个一起变慢，而它们问的是同一件事。
+//!
+//! 动作与探针各自开线程。动作可能被一次强卸拖住两分钟以上（实测服务器不可达时更久），
+//! 与探针共用线程时巡检会停摆，界面上看着像网络断了，实际只是动作在等。
+//!
+//! 界面只读快照。`snapshot` 拿锁取一份副本，不触发任何探测。
+
+use std::collections::{HashSet, VecDeque};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use crate::platform::{
+    self, MountEntry, MountOutcome, Platform, ProbeOutcome, UnmountOutcome,
+    PROBE_CONCURRENCY_GLOBAL,
+};
+use crate::scheduler::{Command, Entry, Goal, Scheduler, TargetId, Tick};
+use crate::state::{Intent, Policy, SystemEvent, Timeline, UserAction};
+
+/// 记账：时间线、告警、用户意图。
+///
+/// 单写者，且放在执行层外面：写日志慢了不该拖住巡检。
+pub trait Recorder: Send + Sync {
+    fn timeline(&self, id: TargetId, what: Timeline);
+    fn warn(&self, id: TargetId, reason: &str);
+    fn intent(&self, id: TargetId, intent: Intent);
+}
+
+/// 什么都不记。给还没接日志的调用方与测试用。
+pub struct Silent;
+
+impl Recorder for Silent {
+    fn timeline(&self, _id: TargetId, _what: Timeline) {}
+    fn warn(&self, _id: TargetId, _reason: &str) {}
+    fn intent(&self, _id: TargetId, _intent: Intent) {}
+}
+
+/// 工作线程回到主循环的消息。
+enum Msg {
+    Probe(TargetId, ProbeOutcome),
+    Mount(TargetId, MountOutcome),
+    Teardown(TargetId, UnmountOutcome),
+    User(TargetId, UserAction),
+    System(SystemEvent),
+    Stop,
+}
+
+struct Ctx<P> {
+    platform: Arc<P>,
+    sched: Mutex<Scheduler>,
+    recorder: Arc<dyn Recorder>,
+}
+
+/// 引擎。持有主循环线程，`Drop` 时停掉。
+pub struct Engine<P: Platform> {
+    ctx: Arc<Ctx<P>>,
+    tx: Sender<Msg>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl<P: Platform + 'static> Engine<P> {
+    /// 起一个引擎，立刻开始第一轮巡检。
+    pub fn start(
+        platform: P,
+        goals: Vec<Goal>,
+        policy: Policy,
+        recorder: Arc<dyn Recorder>,
+    ) -> Self {
+        let ctx = Arc::new(Ctx {
+            platform: Arc::new(platform),
+            sched: Mutex::new(Scheduler::new(goals, policy)),
+            recorder,
+        });
+        let (tx, rx) = channel();
+        let work = Arc::clone(&ctx);
+        let sender = tx.clone();
+        let handle = thread::spawn(move || run(work, rx, sender));
+        Engine {
+            ctx,
+            tx,
+            handle: Some(handle),
+        }
+    }
+
+    /// 界面用：一份快照，不触发探测。
+    pub fn snapshot(&self) -> Vec<Entry> {
+        lock(&self.ctx.sched).snapshot()
+    }
+
+    /// 用户动作：解缆、重试、停用、处理完阻塞。
+    pub fn user(&self, id: TargetId, action: UserAction) {
+        let _ = self.tx.send(Msg::User(id, action));
+    }
+
+    /// 网络变化或系统唤醒。只当提示，判断仍然是重新探一遍。
+    pub fn system(&self, event: SystemEvent) {
+        let _ = self.tx.send(Msg::System(event));
+    }
+}
+
+impl<P: Platform> Drop for Engine<P> {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Msg::Stop);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// 主循环。
+fn run<P: Platform + 'static>(ctx: Arc<Ctx<P>>, rx: Receiver<Msg>, tx: Sender<Msg>) {
+    let start = Instant::now();
+    let mut budget = Budget::default();
+    let mut queued: VecDeque<TargetId> = VecDeque::new();
+    let mut table: Option<Vec<MountEntry>> = None;
+    let mut table_at: Option<Tick> = None;
+
+    loop {
+        let now = tick_since(start);
+        // 表最多每秒读一次。Windows 上读一次要起一个 PowerShell（约 300 毫秒），一轮里
+        // 每条探针结果都读一遍，五个共享就是十次进程启动；而这张表只用来回答「还在不在」，
+        // 比探针间隔短得多的陈旧无所谓。
+        if table_at.map_or(true, |at| at.until(now) >= TABLE_MIN_INTERVAL) {
+            table = ctx.platform.list_mounts();
+            table_at = Some(now);
+        }
+        let mut work: VecDeque<Command> = round(&ctx, now, table.as_deref()).into();
+        dispatch(&ctx, &tx, &mut work, &mut budget, &mut queued);
+
+        let message = match wait(&ctx, &rx, tick_since(start)) {
+            Woke::Stop => return,
+            // 到点了，没有消息：回循环顶部再走一轮。
+            Woke::Due => continue,
+            Woke::Message(message) => message,
+        };
+
+        let now = tick_since(start);
+        let commands = match message {
+            Msg::Stop => return,
+            Msg::Probe(id, outcome) => {
+                budget.release(&host_of(&ctx, id));
+                lock(&ctx.sched).on_probe(now, id, outcome)
+            }
+            // 本方动作改的就是这张表，缓存必须当场作废：拿动作之前读到的那份去比，
+            // 会得出「刚挂上的卷又不见了」，把目标一次一次送回脱缆。
+            Msg::Mount(id, outcome) => {
+                table = None;
+                table_at = None;
+                lock(&ctx.sched).on_mount(now, id, outcome)
+            }
+            Msg::Teardown(id, outcome) => {
+                table = None;
+                table_at = None;
+                lock(&ctx.sched).on_teardown(now, id, outcome)
+            }
+            Msg::User(id, action) => lock(&ctx.sched).on_user(now, id, action),
+            Msg::System(event) => lock(&ctx.sched).on_system_all(now, event),
+        };
+        work = commands.into();
+        dispatch(&ctx, &tx, &mut work, &mut budget, &mut queued);
+    }
+}
+
+/// 这一轮为什么醒了。
+enum Woke {
+    Message(Msg),
+    /// 睡到了下一个到点时刻，没有消息。
+    Due,
+    Stop,
+}
+
+/// 睡到最近一个到点时刻，或者等到一条消息。
+fn wait<P: Platform>(ctx: &Arc<Ctx<P>>, rx: &Receiver<Msg>, now: Tick) -> Woke {
+    let span = match lock(&ctx.sched).next_wake() {
+        // 还有得等：睡到那一刻，中间来消息也会醒。
+        Some(at) if at > now => Some(now.until(at)),
+        // 已经到点了：不睡，立刻再来一轮。
+        Some(_) => Some(Duration::ZERO),
+        // 没有谁在等探针：等消息，不再空转。
+        None => None,
+    };
+    let received = match span {
+        Some(span) => rx.recv_timeout(span),
+        None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+    };
+    match received {
+        Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => Woke::Stop,
+        Err(RecvTimeoutError::Timeout) => Woke::Due,
+        Ok(message) => Woke::Message(message),
+    }
+}
+
+/// 一轮：看表、推进调度。
+///
+/// 表由调用方带进来而不是在这里读，因为读表是 I/O；带进来的那一份可能是几秒前的，
+/// 用来判「还在不在」足够。一次读全表：分目标问会把同一次读取摊成 N 次。
+fn round<P: Platform>(ctx: &Arc<Ctx<P>>, now: Tick, table: Option<&[MountEntry]>) -> Vec<Command> {
+    let mut sched = lock(&ctx.sched);
+    // 先取出来，再可变借用：闭包里不能再借 `sched`。
+    let previous = sched.snapshot();
+    let mounts: Vec<_> = sched.goals().iter().map(|g| g.mountpoint.clone()).collect();
+    let mut out = sched.on_table(now, |id| match table {
+        Some(entries) => entries
+            .iter()
+            .any(|entry| entry.mountpoint == mounts[id.0]),
+        // 表读不到就不敢断言「不在」：那会把全绿判断成全掉，触发一轮重挂。
+        None => previous[id.0].mounted,
+    });
+    out.extend(sched.tick(now));
+    out
+}
+
+/// 把一趟指令跑掉。跑的过程中会产生新指令（挂完立刻要验证），所以是个队列而不是递归。
+fn dispatch<P: Platform + 'static>(
+    ctx: &Arc<Ctx<P>>,
+    tx: &Sender<Msg>,
+    work: &mut VecDeque<Command>,
+    budget: &mut Budget,
+    queued: &mut VecDeque<TargetId>,
+) {
+    while let Some(command) = work.pop_front() {
+        match command {
+            Command::Probe(id) => {
+                let host = host_of(ctx, id);
+                if budget.allow(&host) {
+                    budget.take(&host);
+                    spawn_probe(ctx, tx, id);
+                } else {
+                    queued.push_back(id);
+                }
+            }
+            Command::Mount(id) => spawn_mount(ctx, tx, id),
+            Command::Teardown(id) => spawn_teardown(ctx, tx, id),
+            Command::Record(id, what) => ctx.recorder.timeline(id, what),
+            Command::Warn(id, reason) => ctx.recorder.warn(id, reason),
+            Command::Persist(id, intent) => ctx.recorder.intent(id, intent),
+        }
+    }
+
+    // 队列里的趁有额度放出去，保持原顺序：界面上的结果才按配置顺序回来。
+    let mut still = VecDeque::new();
+    while let Some(id) = queued.pop_front() {
+        let host = host_of(ctx, id);
+        if budget.allow(&host) {
+            budget.take(&host);
+            spawn_probe(ctx, tx, id);
+        } else {
+            still.push_back(id);
+        }
+    }
+    *queued = still;
+}
+
+fn spawn_probe<P: Platform + 'static>(ctx: &Arc<Ctx<P>>, tx: &Sender<Msg>, id: TargetId) {
+    let ctx = Arc::clone(ctx);
+    let tx = tx.clone();
+    thread::spawn(move || {
+        let goal = lock(&ctx.sched).goal(id).clone();
+        let outcome = ctx.platform.probe(&goal.target(), platform::timeout::PROBE);
+        let _ = tx.send(Msg::Probe(id, outcome));
+    });
+}
+
+fn spawn_mount<P: Platform + 'static>(ctx: &Arc<Ctx<P>>, tx: &Sender<Msg>, id: TargetId) {
+    let ctx = Arc::clone(ctx);
+    let tx = tx.clone();
+    thread::spawn(move || {
+        let goal = lock(&ctx.sched).goal(id).clone();
+        let outcome = ctx.platform.mount(&goal.target(), platform::timeout::MOUNT);
+        let _ = tx.send(Msg::Mount(id, outcome));
+    });
+}
+
+fn spawn_teardown<P: Platform + 'static>(ctx: &Arc<Ctx<P>>, tx: &Sender<Msg>, id: TargetId) {
+    let ctx = Arc::clone(ctx);
+    let tx = tx.clone();
+    thread::spawn(move || {
+        let mountpoint = lock(&ctx.sched).goal(id).mountpoint.clone();
+        let outcome = ctx.platform.unmount(&mountpoint, platform::timeout::UNMOUNT);
+        let _ = tx.send(Msg::Teardown(id, outcome));
+    });
+}
+
+fn host_of<P: Platform>(ctx: &Arc<Ctx<P>>, id: TargetId) -> String {
+    lock(&ctx.sched).goal(id).host.clone()
+}
+
+/// 锁糖。毒化只可能来自某个线程 panic，那已经说明有更严重的问题；
+/// 但在这里 panic 会让整个巡检停摆，所以恢复继续用。
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// 挂载表最多这么久读一次。比最短的巡检间隔短一个数量级，够用。
+const TABLE_MIN_INTERVAL: Duration = Duration::from_secs(1);
+
+/// 探针额度：全局上限，同一台主机同时只放一个。
+///
+/// 每主机一个不是保守，是实测：同一台主机上两个并发会话会让两边都变慢，
+/// 而它们拿到的结论必然相同。
+#[derive(Default)]
+struct Budget {
+    running: usize,
+    hosts: HashSet<String>,
+}
+
+impl Budget {
+    fn allow(&self, host: &str) -> bool {
+        self.running < PROBE_CONCURRENCY_GLOBAL && !self.hosts.contains(host)
+    }
+
+    fn take(&mut self, host: &str) {
+        self.running += 1;
+        self.hosts.insert(host.to_string());
+    }
+
+    fn release(&mut self, host: &str) {
+        self.running = self.running.saturating_sub(1);
+        self.hosts.remove(host);
+    }
+}
+
+fn tick_since(start: Instant) -> Tick {
+    Tick::from_millis(start.elapsed().as_millis() as u64)
+}

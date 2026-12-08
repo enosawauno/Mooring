@@ -1,0 +1,439 @@
+//! 调度：唯一的时间源，以及把动作变成指令的地方。
+//!
+//! 这一层不做 I/O、不开线程、也不看真实时钟：时间由调用方以 `Tick` 传进来，出去的是一串
+//! [`Command`]。所有「什么时候探下一次」的判断因此可以逐格测，不必等十五秒。
+//!
+//! 状态机只说要做什么，不说什么时候、能不能现在做。三件事在这里补齐：
+//!
+//! 每个目标同一时刻最多一个探针在途。在途时又到点了，不另起一个，而是把「上一个还没回来」
+//! 本身当成一次失败投进去——否则一个卡在不可中断睡眠里的探针会让这个目标从此不再巡检。
+//!
+//! 动作进行中的目标不派探针，探针在途的目标不派动作。两者共用一条线程时，一次两分钟的
+//! 强卸会把巡检拖停，界面上看起来像是网络断了，实际只是动作在等。
+//!
+//! 同一台主机上刚探过的结果在缓存窗内复用。一台 NAS 上挂五个共享时，错峰到点会让程序对
+//! 同一台机器建五次会话，而它们的结果必然是同一个。
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::platform::{MountOutcome, ProbeOutcome, Target, UnmountOutcome};
+use crate::state::{
+    Action, Event, Intent, Machine, Observation, Policy, State, SystemEvent, TeardownOutcome,
+    Timeline, UserAction,
+};
+
+/// 单调时间读数，单位毫秒。
+///
+/// 不用 `Instant`：它造不出来，测试就没法把时间拨到「三小时后」。不用 `SystemTime`：
+/// 它对时、改时区、用户手动改表都会倒退，而退避依赖「只增不减」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Tick(u64);
+
+impl Tick {
+    pub const ZERO: Tick = Tick(0);
+
+    pub fn from_millis(ms: u64) -> Self {
+        Tick(ms)
+    }
+
+    pub fn millis(self) -> u64 {
+        self.0
+    }
+
+    /// 往后推。溢出时饱和——退避不会推到几万年之后，但也不该因此 panic。
+    pub fn plus(self, span: Duration) -> Tick {
+        Tick(self.0.saturating_add(span.as_millis().min(u64::MAX as u128) as u64))
+    }
+
+    /// 走到 `later` 还差多久。`later` 已经过去时返回零，不返回负数。
+    pub fn until(self, later: Tick) -> Duration {
+        Duration::from_millis(later.0.saturating_sub(self.0))
+    }
+}
+
+/// 目标的序号。配置里第几个，就是几号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TargetId(pub usize);
+
+/// 一个目标的配置，自己持有一份。
+///
+/// 平台的接口要借用视图（`Target<'_>`），配置得活得更久，所以两者分开：这里存，
+/// 用的时候借出去。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Goal {
+    pub host: String,
+    pub share: String,
+    pub username: String,
+    pub mountpoint: PathBuf,
+}
+
+impl Goal {
+    pub fn target(&self) -> Target<'_> {
+        Target {
+            host: &self.host,
+            share: &self.share,
+            username: &self.username,
+            mountpoint: &self.mountpoint,
+        }
+    }
+}
+
+/// 调度器发出的指令。它只说做什么，做与不做由执行层决定。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// 去探一次。同一个目标不会同时收到两条。
+    Probe(TargetId),
+    /// 去挂。
+    Mount(TargetId),
+    /// 去清障。
+    Teardown(TargetId),
+    /// 写时间线。
+    Record(TargetId, Timeline),
+    /// 告警。
+    Warn(TargetId, &'static str),
+    /// 落盘用户意图。
+    Persist(TargetId, Intent),
+}
+
+/// 缓存窗内复用的探针结论。默认 10 秒：比最短的基础间隔还短，所以最多省掉一轮。
+const DEFAULT_CACHE_WINDOW: Duration = Duration::from_secs(10);
+
+/// 一个目标的全部调度状态。
+#[derive(Debug, Clone)]
+struct Slot {
+    machine: Machine,
+    /// 下一次该探的时刻。`None` 表示不打算再探（停手或解缆）。
+    next_probe: Option<Tick>,
+    /// 探针在途。
+    probing: bool,
+    /// 挂载或清障在途。
+    acting: bool,
+    /// 上一次从挂载表看到的样子。挂载前要不要先清障，就按这个判。
+    mounted: bool,
+}
+
+/// 调度器。一个进程一个。
+#[derive(Debug)]
+pub struct Scheduler {
+    goals: Vec<Goal>,
+    slots: Vec<Slot>,
+    policy: Policy,
+    cache: HashMap<String, (Tick, ProbeOutcome)>,
+    cache_window: Duration,
+}
+
+impl Scheduler {
+    /// 新调度器：每个目标都从「已被判定不可用」起步，并立刻探一次。
+    ///
+    /// 不从「已挂载」起步是有意的：启动时还没探过，说自己已挂载就是编。多花一轮探针换
+    /// 「界面上不会先显示正常再打脸」，值得。
+    pub fn new(goals: Vec<Goal>, policy: Policy) -> Self {
+        let slots = goals
+            .iter()
+            .map(|_| Slot {
+                machine: Machine::new(State::Adrift, policy),
+                next_probe: Some(Tick::ZERO),
+                probing: false,
+                acting: false,
+                mounted: false,
+            })
+            .collect();
+        Scheduler {
+            goals,
+            slots,
+            policy,
+            cache: HashMap::new(),
+            cache_window: DEFAULT_CACHE_WINDOW,
+        }
+    }
+
+    /// 改缓存窗。只给测试用：默认值是按基础间隔定的，不开放成配置项。
+    pub fn with_cache_window(mut self, window: Duration) -> Self {
+        self.cache_window = window;
+        self
+    }
+
+    pub fn goals(&self) -> &[Goal] {
+        &self.goals
+    }
+
+    pub fn goal(&self, id: TargetId) -> &Goal {
+        &self.goals[id.0]
+    }
+
+    pub fn state(&self, id: TargetId) -> State {
+        self.slots[id.0].machine.state()
+    }
+
+    pub fn fails(&self, id: TargetId) -> u32 {
+        self.slots[id.0].machine.fails()
+    }
+
+    pub fn mounted(&self, id: TargetId) -> bool {
+        self.slots[id.0].mounted
+    }
+
+    pub fn next_probe(&self, id: TargetId) -> Option<Tick> {
+        self.slots[id.0].next_probe
+    }
+
+    /// 这个目标手上有活在跑。执行层据此决定要不要排队。
+    pub fn is_busy(&self, id: TargetId) -> bool {
+        self.slots[id.0].probing || self.slots[id.0].acting
+    }
+
+    /// 最早的下一次探针时刻。执行层用它决定睡多久。
+    ///
+    /// 只算参与巡检的目标：停手与解缆的目标不排探针，否则会在等用户处理时不停建会话。
+    pub fn next_wake(&self) -> Option<Tick> {
+        self.slots
+            .iter()
+            .filter(|slot| slot.machine.state().is_polled())
+            .filter_map(|slot| slot.next_probe)
+            .min()
+    }
+
+    /// 到点的目标。按配置顺序给，界面上的顺序才不会跳。
+    pub fn due(&self, now: Tick) -> Vec<TargetId> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.machine.state().is_polled())
+            .filter(|(_, slot)| !slot.acting)
+            .filter(|(_, slot)| match slot.next_probe {
+                Some(at) => at <= now,
+                None => false,
+            })
+            .map(|(index, _)| TargetId(index))
+            .collect()
+    }
+
+    /// 挂载表的这一轮观测。
+    ///
+    /// 一次给全表，不是一个目标一个目标问：读表本来就只有一次，分目标问会把同一次读取
+    /// 摊成 N 次。顺带在这里认「条目自己消失了」——本方的挂载动作在途时不算，那是我们
+    /// 自己拆的。
+    pub fn on_table(&mut self, now: Tick, present: impl Fn(TargetId) -> bool) -> Vec<Command> {
+        let mut out = Vec::new();
+        for index in 0..self.slots.len() {
+            let id = TargetId(index);
+            let seen = present(id);
+            let was = self.slots[index].mounted;
+            self.slots[index].mounted = seen;
+            if was && !seen && !self.slots[index].acting {
+                out.extend(self.apply(id, Event::System(SystemEvent::Vanished), now));
+            }
+        }
+        out
+    }
+
+    /// 走一轮：把到点的目标推进到「探针已发出」或「本轮不必探」。
+    pub fn tick(&mut self, now: Tick) -> Vec<Command> {
+        let mut out = Vec::new();
+        for id in self.due(now) {
+            let index = id.0;
+            if self.slots[index].probing {
+                // 上一个还没回来。不另起一个，把「没回来」当成一次失败投进去：
+                // 一个卡在不可中断睡眠里的探针否则会让这个目标从此不再被巡检。
+                // `probing` 保持为真——那一个确实还压在那儿，再起一个只会越积越多。
+                let mounted = self.slots[index].mounted;
+                out.extend(self.observe(id, ProbeOutcome::Hung, mounted, now));
+                continue;
+            }
+            match self.cached(id, now) {
+                Some(outcome) => {
+                    let mounted = self.slots[index].mounted;
+                    out.extend(self.observe(id, outcome, mounted, now));
+                }
+                None => self.dispatch_probe(id, now, &mut out),
+            }
+        }
+        out
+    }
+
+    /// 探针回来了。
+    pub fn on_probe(&mut self, now: Tick, id: TargetId, outcome: ProbeOutcome) -> Vec<Command> {
+        if let Some(slot) = self.slots.get_mut(id.0) {
+            slot.probing = false;
+        }
+        self.cache
+            .insert(self.goals[id.0].host.clone(), (now, outcome));
+        let mounted = self.slots[id.0].mounted;
+        self.observe(id, outcome, mounted, now)
+    }
+
+    /// 挂载回来了。`Ok` 只是「命令报成功」，验证探针由状态机随后发出。
+    pub fn on_mount(&mut self, now: Tick, id: TargetId, outcome: MountOutcome) -> Vec<Command> {
+        self.slots[id.0].acting = false;
+        if outcome == MountOutcome::Ok {
+            self.slots[id.0].mounted = true;
+        }
+        self.apply(id, Event::Mount(outcome), now)
+    }
+
+    /// 清障回来了。超时与失败一律算没清掉：目标没达成，不能报成功。
+    pub fn on_teardown(&mut self, now: Tick, id: TargetId, outcome: UnmountOutcome) -> Vec<Command> {
+        self.slots[id.0].acting = false;
+        if outcome.is_success() {
+            self.slots[id.0].mounted = false;
+        }
+        self.apply(id, Event::Teardown(teardown_of(outcome)), now)
+    }
+
+    /// 用户动作。
+    pub fn on_user(&mut self, now: Tick, id: TargetId, action: UserAction) -> Vec<Command> {
+        self.apply(id, Event::User(action), now)
+    }
+
+    /// 系统事件，只投给一个目标。
+    pub fn on_system(&mut self, now: Tick, id: TargetId, event: SystemEvent) -> Vec<Command> {
+        self.apply(id, Event::System(event), now)
+    }
+
+    /// 系统事件，投给所有目标。网络变化与唤醒属于这类。
+    pub fn on_system_all(&mut self, now: Tick, event: SystemEvent) -> Vec<Command> {
+        let mut out = Vec::new();
+        for index in 0..self.slots.len() {
+            out.extend(self.apply(TargetId(index), Event::System(event), now));
+        }
+        out
+    }
+
+    /// 给界面看的一份快照。只读，不触发任何探测。
+    pub fn snapshot(&self) -> Vec<Entry> {
+        self.slots
+            .iter()
+            .enumerate()
+            .map(|(index, slot)| Entry {
+                id: TargetId(index),
+                state: slot.machine.state(),
+                fails: slot.machine.fails(),
+                auths: slot.machine.auths(),
+                mounted: slot.mounted,
+                next_probe: slot.next_probe,
+                busy: slot.probing || slot.acting,
+            })
+            .collect()
+    }
+
+    /// 缓存窗内同一台主机的结论。
+    ///
+    /// 判的是「这条结论有多旧」，不是「离下次到点还有多久」。写反了会把一小时前的成功
+    /// 一直当成刚发生的，界面永远显示正常。
+    fn cached(&self, id: TargetId, now: Tick) -> Option<ProbeOutcome> {
+        let (at, outcome) = *self.cache.get(&self.goals[id.0].host)?;
+        if at.until(now) <= self.cache_window {
+            Some(outcome)
+        } else {
+            None
+        }
+    }
+
+    fn dispatch_probe(&mut self, id: TargetId, now: Tick, out: &mut Vec<Command>) {
+        if self.slots[id.0].probing {
+            return;
+        }
+        // 动作在途时先记下来，等动作回来再探：两者共用一条线程时，一次两分钟的强卸
+        // 会把巡检拖停，看上去像网络断了，实际只是动作在等。
+        if self.slots[id.0].acting {
+            self.slots[id.0].next_probe = Some(now);
+            return;
+        }
+        self.slots[id.0].probing = true;
+        // 在途期间也要有下一个时刻：探针线程万一回不来，到点才能靠「还没回来」告警。
+        self.slots[id.0].next_probe = Some(now.plus(self.policy.base()));
+        out.push(Command::Probe(id));
+    }
+
+    /// 把一次探针结论投进状态机，再把动作翻成指令。
+    fn observe(
+        &mut self,
+        id: TargetId,
+        outcome: ProbeOutcome,
+        mounted: bool,
+        now: Tick,
+    ) -> Vec<Command> {
+        self.apply(
+            id,
+            Event::Probe(Observation {
+                outcome,
+                mount_present: mounted,
+            }),
+            now,
+        )
+    }
+
+    /// 投事件、翻指令、更新下一次探针时刻。三条路径共用，免得有一处漏掉时间。
+    fn apply(&mut self, id: TargetId, event: Event, now: Tick) -> Vec<Command> {
+        let outcome = self.slots[id.0].machine.apply(event);
+        let mut out = Vec::new();
+
+        for action in outcome.actions {
+            match action {
+                Action::ProbeNow => self.dispatch_probe(id, now, &mut out),
+                Action::ProbeAfter(span) => {
+                    self.slots[id.0].next_probe = Some(now.plus(span));
+                }
+                Action::BeginHaul => {
+                    out.push(self.begin_action(id));
+                }
+                Action::ClearObstruction => {
+                    self.slots[id.0].acting = true;
+                    out.push(Command::Teardown(id));
+                }
+                Action::Mount => {
+                    self.slots[id.0].acting = true;
+                    out.push(Command::Mount(id));
+                }
+                Action::PersistIntent(intent) => out.push(Command::Persist(id, intent)),
+                Action::Record(what) => out.push(Command::Record(id, what)),
+                Action::Warn(reason) => out.push(Command::Warn(id, reason)),
+            }
+        }
+
+        // 停手与解缆的目标不再排探针。不清掉的话 `next_wake` 会一直指着过去，
+        // 执行层就会空转到下一次用户动作。
+        if !self.slots[id.0].machine.state().is_polled() {
+            self.slots[id.0].next_probe = None;
+        }
+        out
+    }
+
+    /// 恢复作业的第一步：路径还在就先清障，不在就直接挂。
+    ///
+    /// 用上一次看到的样子判，可能已经过时。过时的代价是可控的：多挂一次会撞上「挂载点
+    /// 非空」自动停手，多拆一次会得到「本来就不在」。反过来先问一遍再决定，就是把一次
+    /// 读取摊成两次，换不来更准的答案——两次之间一样会变。
+    fn begin_action(&mut self, id: TargetId) -> Command {
+        self.slots[id.0].acting = true;
+        self.slots[id.0].next_probe = None;
+        if self.slots[id.0].mounted {
+            Command::Teardown(id)
+        } else {
+            Command::Mount(id)
+        }
+    }
+}
+
+/// 清障结果归一：只要不是「已经不在」或「成功了」，都算没清掉。
+fn teardown_of(outcome: UnmountOutcome) -> TeardownOutcome {
+    if outcome.is_success() {
+        TeardownOutcome::Cleared
+    } else {
+        TeardownOutcome::Failed
+    }
+}
+
+/// 界面用的一行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub id: TargetId,
+    pub state: State,
+    pub fails: u32,
+    pub auths: u32,
+    pub mounted: bool,
+    pub next_probe: Option<Tick>,
+    pub busy: bool,
+}
