@@ -8,6 +8,8 @@ secret = "xxxx"
 noreply@github.com
 user@example.com
 /Volumes/<vol> 是占位写法
+/Volumes/media 是示例卷名
+/Volumes/share 也是示例
 C:\Users\<user>\AppData
 C:\Users\%USERNAME%\AppData
 version = "1.2.3"

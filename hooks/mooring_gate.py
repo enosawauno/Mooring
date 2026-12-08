@@ -476,8 +476,13 @@ def gate_privacy(root: Path, mode: str, paths: list[str], message_file: str | No
             print(f"[gate] 找不到提交信息文件: {message_file}", file=sys.stderr)
             return 2
         report = Report("privacy/msg")
-        scan_lines(deny, path.read_bytes().decode("utf-8", "replace"), "<commit-msg>",
-                   True, report)
+        text = path.read_bytes().decode("utf-8", "replace")
+        # 白名单必须和文件模式一致：提交信息里同样允许写 /Volumes/media
+        # 这类示例、占位符和保留段地址，否则会出现「代码能过、提交信息过不了」。
+        probe = text
+        for rx in allow:
+            probe = rx.sub(" ", probe)
+        scan_lines(deny, probe, "<commit-msg>", True, report)
         return report.finish()
 
     report = Report("privacy")

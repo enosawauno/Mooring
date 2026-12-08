@@ -26,4 +26,5 @@ A	term-angle	<[^>\s]{1,40}>
 A	term-dummy	(?:x{4,}|\*{3,}|changeme|CHANGEME|secret1234|Secret1234|not-a-secret|example\.com|example\.org|@example\.[a-z]{2,}|noreply@[A-Za-z0-9.-]+)
 A	term-reserved-ip	\b(?:127\.0\.0\.1|0\.0\.0\.0|255\.255\.255\.255|192\.0\.2\.\d{1,3}|198\.51\.100\.\d{1,3}|203\.0\.113\.\d{1,3})\b
 A	term-volume-ph	/Volumes/(?:<|%|\$|\u2026|\.\.\.)
+A	term-volume-sample	/Volumes/(?:media|share|data|nas|backup|public|files|test|demo|example)\b
 A	term-userpath-ph	(?i)\b[A-Z]:\\(?:Users|Documents and Settings)\\(?:<|%|\$|\u2026|\.\.\.)

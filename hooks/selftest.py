@@ -199,6 +199,10 @@ def run_privacy(work: Path) -> None:
     msg.write_text("\n".join(gen_secrets()) + "\n", encoding="utf-8")
     expect_code("提交信息同样被扫", 1, mg.gate_privacy, ROOT, "paths", [], str(msg))
 
+    msg_ok = work / "msg-ok.txt"
+    msg_ok.write_text("docs: 挂载点示例改成 /Volumes/media\n", encoding="utf-8")
+    expect_code("提交信息里的示例卷名不误报", 0, mg.gate_privacy, ROOT, "paths", [], str(msg_ok))
+
 
 # ── repo ─────────────────────────────────────────────────────────────
 
