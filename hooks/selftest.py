@@ -557,13 +557,70 @@ def run_push(work: Path) -> None:
     expect_hit("推送：报告要求先推分支", "先推分支", out)
 
 
+def run_cross(work: Path) -> None:
+    """双端全量：调度、目标数、执行器缺失、凭据复用。
+
+    用 `MOORING_CROSS_CHECK=ok|fail` 把检查换成极短进程，否则每验一次就要真跑两遍全量。
+    生产路径不受影响：不设这个变量时跑的就是完整套件。
+    """
+    import os as _os
+
+    repo = fresh_repo(work, "cross")
+    sha = mg._git_text(repo, ["rev-parse", "HEAD"]).strip()
+
+    def targets(name: str, rows: list[str]) -> Path:
+        p = work / name
+        p.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        return p
+
+    both = [
+        "mac\tlocal\t-\t" + sys.executable,
+        "pc\tlocal\t-\t" + sys.executable,
+    ]
+    previous = _os.environ.get("MOORING_CROSS_CHECK")
+    try:
+        _os.environ["MOORING_CROSS_CHECK"] = "ok"
+        out = expect_code("双端：两端都过放行", 0, mg.gate_cross, repo, sha,
+                          targets("t-both.tsv", both))
+        expect_hit("双端：两个目标都真的执行了", "pc", out)
+
+        expect_code("双端：只有一个目标就拒绝", 1, mg.gate_cross, repo, sha,
+                    targets("t-one.tsv", both[:1]))
+        expect_code("双端：目标文件不存在就拒绝", 1, mg.gate_cross, repo, sha,
+                    work / "t-missing.tsv")
+        # 必须 --force：同一个 sha 已经有绿凭据，不吃掉它会直接复用，测不到执行失败。
+        expect_code("双端：解释器不存在算该端失败", 1, mg.gate_cross, repo, sha,
+                    targets("t-broken.tsv",
+                            [both[0], "pc\tlocal\t-\t/no/such/interpreter"]), True)
+
+        # 上一步失败不该写凭据，所以这里还能靠 ok 那次留下的凭据直接放行。
+        _os.environ["MOORING_CROSS_CHECK"] = "fail"
+        expect_code("双端：同一提交复用绿凭据", 0, mg.gate_cross, repo, sha,
+                    targets("t-both.tsv", both))
+        expect_code("双端：--force 不吃凭据", 1, mg.gate_cross, repo, sha,
+                    targets("t-both.tsv", both), True)
+    finally:
+        if previous is None:
+            _os.environ.pop("MOORING_CROSS_CHECK", None)
+        else:
+            _os.environ["MOORING_CROSS_CHECK"] = previous
+
+
 # ── 汇总 ─────────────────────────────────────────────────────────────
 
 
 def main(argv: list[str]) -> int:
     only = argv[0] if argv else ""
 
+    no_cross = "--no-cross" in argv
+    argv = [a for a in argv if a != "--no-cross"]
+    only = argv[0] if argv else ""
+    if not argv:
+        only = ""
+
     def want(name: str) -> bool:
+        if no_cross and name == "cross":
+            return False
         return not only or only == name
 
     work = Path(tempfile.mkdtemp(prefix="mooring-selftest-"))
@@ -584,10 +641,17 @@ def main(argv: list[str]) -> int:
             run_commitmsg(work)
         if want("push"):
             run_push(work)
+        if want("cross"):
+            run_cross(work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
     print(f"\n总计：{PASS} 通过，{FAIL} 失败")
+    if PASS == 0:
+        # 一个用例都没跑绝不等于通过。把过滤器拼错、参数名改了没同步，
+        # 都会得到「0 通过 0 失败」——看起来和全绿一模一样，这是最贵的假绿。
+        print("[selftest] 一个用例都没跑：检查筛选参数拼写，或 --no-cross 之类的新参数是否已支持")
+        return 1
     return 0 if FAIL == 0 else 1
 
 

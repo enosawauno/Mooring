@@ -1,12 +1,13 @@
 #!/bin/sh
-# Mooring pre-push —— 三道，按「越便宜越先」排。
+# Mooring pre-push —— 四道，按「越便宜越先」排。
 #
-#   1. push     按真正要发出去的范围判定：非快进 / 缺尾注 / 私有面。
-#               这一步最便宜，也最该先跑——它拦的是「推上去就抹不掉」的事。
+#   1. push   按真正要发出去的范围判定：非快进 / 缺尾注 / 私有面。
+#             最便宜，也最该先跑——它拦的是「推上去就抹不掉」的事。
 #   2. pre-push 全仓巡检。暂存区通过只说明这一次干净，推送前要保证整个仓库干净：
-#               历史文件可能是在门禁存在之前就写坏的。
-#   3. selftest 门禁自身的 60 多个反向用例。钩子失效时不会报错、只会安静地什么都不做，
-#               所以推送前用「门禁自己的测试」证明门禁还活着。
+#             历史文件可能是在门禁存在之前就写坏的。
+#   3. cross  双端全量：把要推的那棵树取了，本机与远端各跑一遍。
+#             只在 Mac 上绿说明不了 Windows 上 shell 缺失、路径分隔符、
+#             代码页这几个坑不存在——而本项目全部踩过。
 #
 # 逃生舱：MOORING_SKIP_GATES=1，用了必须在汇报里说明跳过了什么、为什么、怎么补。
 set -e
@@ -32,6 +33,6 @@ UPDATES=$(mktemp "${TMPDIR:-/tmp}/mooring-push.XXXXXX")
 trap 'rm -f "$UPDATES"' EXIT
 cat > "$UPDATES"
 
-"$PY" "$ROOT/hooks/mooring_gate.py" push --updates "$UPDATES"
+"$PY" "$ROOT/hooks/mooring_gate.py" push  --updates "$UPDATES"
 "$PY" "$ROOT/hooks/mooring_gate.py" pre-push
-"$PY" "$ROOT/hooks/selftest.py"
+"$PY" "$ROOT/hooks/mooring_gate.py" cross --updates "$UPDATES"

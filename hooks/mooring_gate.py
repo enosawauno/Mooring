@@ -19,6 +19,7 @@ xtask 到位后逐个子命令换成 Rust，规则表（hooks/lib/*.tsv）不变
     oracleack [--staged]                          改测试断言必须先登记
     commitmsg --message-file F                    提交信息格式与 fix 证据
     push      [--updates F|-]                     推送范围守卫（非快进/尾注/私有面）
+    cross     [--sha S|--updates F] [--targets F] 双端全量：本机与远端跑同一棵树
     pre-commit                                    repo→privacy→naming→comment→oracleack
     pre-push                                      同上（全仓）+ testlock 覆盖巡检
     rules                                         打印规则条数（自检用）
@@ -29,10 +30,16 @@ xtask 到位后逐个子命令换成 Rust，规则表（hooks/lib/*.tsv）不变
 from __future__ import annotations
 
 import fnmatch
+import io
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
+import time
 from pathlib import Path
 
 # ── 输出 ─────────────────────────────────────────────────────────────
@@ -1119,6 +1126,243 @@ def gate_push(root: Path, updates_text: str, allow_force: bool = False) -> int:
     return report.finish()
 
 
+# ── 双端全量（cross） ─────────────────────────────────────────────────
+
+CROSS_STAMP_NAME = "mooring-cross-stamp.json"
+CROSS_STAMP_MAX_AGE = 24 * 3600
+CROSS_CONFIG_HINT = "~/.mooring/cross-targets.tsv"
+
+# 全量：门禁自测 + 四道全仓巡检。用 `--no-cross` 阻断递归——自测里也有 cross 用例，
+# 而 cross 会再跑一遍自测，不阻断就是无限套娃。
+CROSS_SUITE: list[list[str]] = [
+    ["{py}", "hooks/selftest.py", "--no-cross"],
+    ["{py}", "hooks/mooring_gate.py", "repo", "--all"],
+    ["{py}", "hooks/mooring_gate.py", "privacy", "--all"],
+    ["{py}", "hooks/mooring_gate.py", "naming", "--all"],
+    ["{py}", "hooks/mooring_gate.py", "comment", "--all"],
+]
+
+
+def load_cross_targets(path: Path) -> list[dict[str, str]]:
+    """目标清单（本地机器上的配置，不入库）。
+
+    `名称 \t 类型 \t 地址 \t 解释器`，类型为 `local` 或 `ssh`。
+    放家目录而不是仓库：里面是主机名或内网地址，进了仓库就是泄露。
+    """
+    out: list[dict[str, str]] = []
+    if not path.is_file():
+        return out
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = [p.strip() for p in line.split("\t")]
+        if len(parts) < 2:
+            continue
+        name, kind = parts[0], parts[1]
+        detail = parts[2] if len(parts) > 2 else ""
+        py = parts[3] if len(parts) > 3 and parts[3] else (
+            sys.executable if kind == "local" else "python"
+        )
+        if kind not in ("local", "ssh"):
+            continue
+        if kind == "ssh" and not detail:
+            continue
+        out.append({"name": name, "kind": kind, "detail": detail, "python": py})
+    return out
+
+
+def cross_plan() -> list[list[str]]:
+    """测试用短路开关：只测调度逻辑时不必真跑 80 多例。
+
+    `MOORING_CROSS_CHECK=ok|fail` 把检查换成一个必然成功/失败的极短进程，
+    这样「任一端失败即拒绝」能用几百毫秒验证。生产路径永远是 full。
+    """
+    mode = os.environ.get("MOORING_CROSS_CHECK", "full")
+    if mode == "ok":
+        return [["{py}", "-c", "pass"]]
+    if mode == "fail":
+        return [["{py}", "-c", "raise SystemExit(3)"]]
+    return CROSS_SUITE
+
+
+def _run_local(archive: bytes, plan: list[list[str]], python: str,
+               runner: Path) -> tuple[bool, str]:
+    """本机与远端走同一个执行器、同一份计划，避免两端判定漂移。
+
+    执行器取自工作区而不是提交树：树里可能是旧提交，还不含这个脚本。
+    """
+    tmp = Path(tempfile.mkdtemp(prefix="mooring-cross-"))
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tf:
+            tf.extractall(tmp)
+        plan_path = tmp / "cross-plan.json"
+        plan_path.write_text(json.dumps(plan), encoding="utf-8")
+        if not runner.is_file():
+            return False, f"缺少执行器：{runner}"
+        try:
+            r = subprocess.run([python, str(runner), str(tmp), str(plan_path)],
+                               capture_output=True, timeout=1800)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return False, f"无法执行 {python}：{exc}"
+        if r.returncode != 0:
+            tail = (r.stdout + r.stderr).decode("utf-8", "replace").strip().splitlines()[-10:]
+            return False, "退出码 %d\n%s" % (r.returncode, "\n".join(tail))
+        return True, ""
+    except (OSError, tarfile.TarError) as exc:
+        return False, f"解包失败：{exc}"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _ssh(host: str, remote_cmd: str, timeout: int = 900) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, remote_cmd],
+        capture_output=True, timeout=timeout,
+    )
+
+
+def _run_ssh(target: dict[str, str], archive: bytes) -> tuple[bool, str]:
+    """远端只执行一条 python 调用，所有编排在 cross_run.py 里。
+
+    这台 PC 的默认 shell 是 PowerShell：`&&`、`%TEMP%`、内层引号语义都和 cmd 不同。
+    拼命令必然踩到其中一个，所以远端只允许出现「python 脚本 参数 参数」这种形状。
+    """
+    host = target["detail"]
+    py = target["python"]
+    if not shutil.which("ssh"):
+        return False, "本机没有 ssh，无法验证远端"
+
+    mk = (
+        f'{py} -c "import os,tempfile;'
+        f"d=os.path.join(tempfile.gettempdir(),'mooring-cross-{int(time.time())}');"
+        f'os.makedirs(d,exist_ok=True);print(d)"'
+    )
+    try:
+        probe = _ssh(host, mk, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"连不上 {host}：{exc}"
+    if probe.returncode != 0:
+        return False, f"连不上 {host}：{probe.stderr.decode('utf-8', 'replace').strip()[:200]}"
+    workdir = probe.stdout.decode("utf-8", "replace").strip().replace("\r", "").splitlines()[-1]
+
+    try:
+        with tempfile.TemporaryDirectory() as staging:
+            src = Path(staging) / "src.tar"
+            src.write_bytes(archive)
+            plan = Path(staging) / "cross-plan.json"
+            plan.write_text(json.dumps(cross_plan()), encoding="utf-8")
+            runner = Path(__file__).resolve().parent / "cross_run.py"
+            scp = subprocess.run(
+                ["scp", "-q", "-o", "ConnectTimeout=10",
+                 str(src), str(plan), str(runner), f"{host}:{workdir}"],
+                capture_output=True, timeout=300,
+            )
+            if scp.returncode != 0:
+                return False, f"传到 {host} 失败：{scp.stderr.decode('utf-8', 'replace')[:200]}"
+
+            run = _ssh(
+                host,
+                f'{py} "{workdir}/cross_run.py" "{workdir}" "{workdir}/cross-plan.json"',
+            )
+        ok = run.returncode == 0
+        out = (run.stdout + run.stderr).decode("utf-8", "replace").strip()
+        if os.environ.get("MOORING_CROSS_VERBOSE") == "1" and out:
+            print(out, flush=True)
+        tail = out.splitlines()[-10:]
+        return ok, "" if ok else f"退出码 {run.returncode}\n" + "\n".join(tail)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"{host} 执行异常：{exc}"
+    finally:
+        try:
+            cleanup = (
+                py + ' -c "import shutil;'
+                "shutil.rmtree(r'" + workdir + "',ignore_errors=True)\""
+            )
+            _ssh(host, cleanup, timeout=60)
+        except Exception:
+            pass
+
+
+def gate_cross(root: Path, sha: str, targets_path: Path, force: bool = False) -> int:
+    """双端全量：同一个提交树，在本机与远端各跑一遍，两端都绿才放行。
+
+    为什么按提交树而不是工作区：推上去的是提交，工作区干净与否与推送内容无关。
+    用 `git archive <sha>` 取树，两端解出来的东西逐字节相同，测的才是同一份东西。
+
+    为什么必须两端：这是双端产品。只在 Mac 上绿，说明不了 Windows 上那套
+    shell 缺失、路径分隔符、代码页的坑不存在——而这几个坑本项目全部踩过。
+    """
+    report = Report("cross")
+    if not sha:
+        report.add("<cross>", 0, "no-sha", "拿不到要推送的提交")
+        return report.finish()
+    full = _git_text(root, ["rev-parse", "--verify", f"{sha}^{{commit}}"]).strip()
+    if not full:
+        report.add("<cross>", 0, "bad-sha", f"解析不出提交：{sha}")
+        return report.finish()
+    sha = full  # 用完整对象名做凭据键，否则 `HEAD` 会被当成一个固定槽位
+
+    targets = load_cross_targets(targets_path)
+    if len(targets) < 2:
+        report.add(
+            "<cross>", 0, "targets",
+            f"双端门禁需要至少两个目标，当前 {len(targets)} 个；配置写在 {CROSS_CONFIG_HINT}",
+        )
+        return report.finish()
+
+    stamp_path = root / ".git" / CROSS_STAMP_NAME
+    try:
+        stamp = json.loads(stamp_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        stamp = {}
+    record = stamp.get(sha) if isinstance(stamp, dict) else None
+    if not force and isinstance(record, dict):
+        age = time.time() - float(record.get("at", 0))
+        passed = record.get("targets", {})
+        if age < CROSS_STAMP_MAX_AGE and all(passed.get(t["name"]) for t in targets):
+            print(f"[cross] 复用 {sha[:9]} 的双端绿凭据（{int(age)} 秒前）")
+            return 0
+
+    try:
+        arc = subprocess.run(
+            ["git", "-C", str(root), "archive", "--format=tar", sha],
+            capture_output=True, check=False,
+        )
+    except FileNotFoundError:
+        print("[gate] 找不到 git", file=sys.stderr)
+        return 2
+    if arc.returncode != 0 or not arc.stdout:
+        report.add("<cross>", 0, "archive", f"取不到 {sha[:9]} 的树："
+                   + arc.stderr.decode("utf-8", "replace").strip()[:200])
+        return report.finish()
+
+    results: dict[str, bool] = {}
+    failures: list[str] = []
+    for target in targets:
+        if target["kind"] == "local":
+            ok, detail = _run_local(
+                arc.stdout, cross_plan(), target["python"],
+                Path(__file__).resolve().parent / "cross_run.py",
+            )
+        else:
+            ok, detail = _run_ssh(target, arc.stdout)
+        results[target["name"]] = ok
+        print(f"[cross] {target['name']:<10} {'通过' if ok else '失败'}")
+        if not ok:
+            failures.append(f"{target['name']}：{detail}")
+
+    for line in failures:
+        report.add("<cross>", 0, "failed", line)
+    if not failures:
+        try:
+            stamp[sha] = {"at": time.time(), "targets": results}
+            stamp_path.parent.mkdir(parents=True, exist_ok=True)
+            stamp_path.write_text(json.dumps(stamp, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+    return report.finish()
+
+
 def run_chain(root: Path, mode: str) -> int:
     code = gate_repo(root, mode, [])
     if code:
@@ -1147,6 +1391,9 @@ def main(argv: list[str]) -> int:
     paths: list[str] = []
     message_file: str | None = None
     updates_file: str | None = None
+    sha = ""
+    targets_file: str | None = None
+    force = False
     root = repo_root()
 
     i = 0
@@ -1168,6 +1415,20 @@ def main(argv: list[str]) -> int:
                 print("[gate] --updates 需要一个路径（或用 - 读 stdin）", file=sys.stderr)
                 return 2
             updates_file = rest[i]
+        elif arg == "--sha":
+            i += 1
+            if i >= len(rest):
+                print("[gate] --sha 需要一个提交", file=sys.stderr)
+                return 2
+            sha = rest[i]
+        elif arg == "--targets":
+            i += 1
+            if i >= len(rest):
+                print("[gate] --targets 需要一个路径", file=sys.stderr)
+                return 2
+            targets_file = rest[i]
+        elif arg == "--force":
+            force = True
         elif arg == "--root":
             i += 1
             root = Path(rest[i])
@@ -1206,6 +1467,19 @@ def main(argv: list[str]) -> int:
             print("[gate] push 需要 --updates（钩子会把 stdin 转成临时文件）", file=sys.stderr)
             return 2
         return gate_push(root, updates_text, allow_force=os.environ.get("MOORING_ALLOW_FORCE") == "1")
+    if cmd == "cross":
+        if not sha and updates_file:
+            text = (sys.stdin.read() if updates_file == "-"
+                    else Path(updates_file).read_bytes().decode("utf-8", "replace")
+                    if Path(updates_file).is_file() else "")
+            heads = [u["local_sha"] for u in parse_push_updates(text)
+                     if not u["deletion"] and u["local_ref"].startswith("refs/heads/")]
+            sha = heads[0] if heads else ""
+        if not sha:
+            sha = _git_text(root, ["rev-parse", "HEAD"]).strip()
+        targets = (Path(targets_file) if targets_file
+                   else Path.home() / ".mooring" / "cross-targets.tsv")
+        return gate_cross(root, sha, targets, force=force)
     if cmd in ("pre-commit", "pre-push"):
         code = run_chain(root, mode)
         if code:
