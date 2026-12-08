@@ -7,4 +7,3 @@
 
 files/internal/quality-gates.md	760	门禁细则单册，拆开会打断跨条引用，暂留一册
 hooks/mooring_gate.py	1900	retired 与 handoff 的实现已拆到 gate_extras.py，本次净减 29 行（兑现上次的收紧承诺）
-hooks/selftest.py	900	本次为 handoff 增 8 例净增 39 行。**已到 900 行，再涨一行之前必须先按门禁拆到 tests/ 目录**，不许再抬
