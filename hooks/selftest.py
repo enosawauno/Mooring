@@ -1069,6 +1069,54 @@ def run_retired(work: Path) -> None:
     expect_hit("目标缺失被点名", r"rt-target-missing", out)
 
 
+def mg_handoff_dir() -> str:
+    return "files/handoff"
+
+
+def run_handoff(work: Path) -> None:
+    print("\n== handoff")
+
+    no_dir = work / "ho-none"
+    no_dir.mkdir(parents=True, exist_ok=True)
+    expect_code("没有交接目录时跳过而不是失败", 0, mg.gate_handoff, no_dir, "all", [])
+
+    empty = work / "ho-empty"
+    (empty / mg_handoff_dir()).mkdir(parents=True, exist_ok=True)
+    expect_code("目录为空时跳过", 0, mg.gate_handoff, empty, "all", [])
+
+    full = work / "ho-full"
+    _put(full, f"{mg_handoff_dir()}/20261208-handoff-示范.md",
+         "## 一、必须先读\n\n见 AGENTS.md\n\n"
+         "## 二、当前实时情况\n\nHEAD abc\n\n"
+         "## 三、已经做了什么\n\n1. 无\n\n"
+         "## 四、下一步按顺序\n\n1. 无\n\n"
+         "## 五、验证边界\n\n未测\n\n"
+         "## 六、禁止事项\n\n不得 push\n")
+    expect_code("六节齐全时通过", 0, mg.gate_handoff, full, "all", [])
+
+    missing = work / "ho-missing"
+    _put(missing, f"{mg_handoff_dir()}/20261208-handoff-缺节.md",
+         "## 一、必须先读\n\n见 AGENTS.md\n\n"
+         "## 二、当前实时情况\n\nHEAD abc\n\n"
+         "## 三、已经做了什么\n\n1. 无\n\n"
+         "## 四、下一步按顺序\n\n1. 无\n\n"
+         "## 六、禁止事项\n\n不得 push\n")
+    out = expect_code("缺一节即失败", 1, mg.gate_handoff, missing, "all", [])
+    expect_hit("失败点名缺的是验证边界", r"验证边界", out)
+
+    # 模板本身不能被当成交接检查，否则它自己会"通过"检查而掩盖真实文档的问题
+    only_template = work / "ho-template"
+    _put(only_template, f"{mg_handoff_dir()}/HANDOFF-TEMPLATE.md", "## 一、必须先读\n")
+    expect_code("只有模板时视为没有交接", 0, mg.gate_handoff, only_template, "all", [])
+
+    bad_name = work / "ho-name"
+    _put(bad_name, f"{mg_handoff_dir()}/交接-坏名字.md",
+         "## 一、必须先读\n\n## 二、当前实时情况\n\n## 三、已经做了什么\n\n"
+         "## 四、下一步按顺序\n\n## 五、验证边界\n\n## 六、禁止事项\n")
+    out = expect_code("文件名不含日期前缀即失败", 1, mg.gate_handoff, bad_name, "all", [])
+    expect_hit("失败原因指向命名", r"ho-name", out)
+
+
 # ── 汇总 ─────────────────────────────────────────────────────────────
 
 
@@ -1106,6 +1154,8 @@ def main(argv: list[str]) -> int:
             run_ui_tokens(work)
         if want("retired"):
             run_retired(work)
+        if want("handoff"):
+            run_handoff(work)
         if want("startup-keychain"):
             run_startup_keychain(work)
         if want("testlock"):

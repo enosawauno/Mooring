@@ -18,3 +18,4 @@ files/internal/quality-gates.md
 files/internal/architecture.md
 files/internal/decisions.md
 files/internal/design-tokens.md
+files/handoff/HANDOFF-TEMPLATE.md

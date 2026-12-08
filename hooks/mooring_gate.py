@@ -1679,49 +1679,18 @@ def gate_ui_tokens(root: Path, mode: str, paths: list[str]) -> int:
 # ── 功能下线残留（retired） ──────────────────────────────────────────
 
 
-def load_retired(root: Path):
-    keywords: list[tuple[str, str]] = []
-    targets: list[tuple[str, str]] = []
-    path = root / "hooks/lib/retired-features.tsv"
-    if path.is_file():
-        for line in path.read_text(encoding="utf-8-sig").splitlines():
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-            cols = line.split("\t")
-            if len(cols) < 2:
-                continue
-            if cols[0] == "K":
-                keywords.append((cols[1].strip(), cols[2].strip() if len(cols) > 2 else ""))
-            elif cols[0] == "T":
-                targets.append((cols[1].strip(), cols[2].strip() if len(cols) > 2 else ""))
-    return keywords, targets
-
-
 def gate_retired(root: Path, mode: str, paths: list[str]) -> int:
-    """下线或推迟的功能，不得残留在登记表与打包清单里。
+    """薄封装：实现已拆到 gate_extras.py（主文件规模受限，见 size-allow.tsv）。"""
+    from gate_extras import run_retired
 
-    删代码时没人回头清清单，等到打包才炸——那种故障发生在最不该出错的时刻。
-    """
-    keywords, targets = load_retired(root)
-    if not keywords:
-        print("[retired] 跳过：下线登记表为空（有功能下线时再登记）")
-        return 0
-    if not targets:
-        print("[retired] 规则表缺少 T 行，无法判定（不要当成通过）", file=sys.stderr)
-        return 2
+    return run_retired(root, mode, paths)
 
-    report = Report("retired")
-    for rel, note in targets:
-        path = root / rel
-        if not path.is_file():
-            report.add(rel, 0, "rt-target-missing",
-                       f"扫描目标不存在（改名后检查会静默失效）：{note}", "")
-            continue
-        text = read_work(root, rel).lower().replace("-", "_")
-        for keyword, reason in keywords:
-            if keyword.lower().replace("-", "_") in text:
-                report.add(rel, 0, "rt-remnant", f"仍残留已下线功能「{keyword}」（{reason}）", "")
-    return report.finish()
+
+def gate_handoff(root: Path, mode: str, paths: list[str]) -> int:
+    """薄封装：实现已拆到 gate_extras.py。"""
+    from gate_extras import run_handoff
+
+    return run_handoff(root, mode, paths)
 
 
 # ── 启动路径凭据（startup-keychain） ─────────────────────────────────
@@ -2246,6 +2215,8 @@ def main(argv: list[str]) -> int:
         return gate_ui_tokens(root, mode, paths)
     if cmd == "retired":
         return gate_retired(root, mode, paths)
+    if cmd == "handoff":
+        return gate_handoff(root, mode, paths)
     if cmd == "startup-keychain":
         return gate_startup_keychain(root, mode, paths)
     if cmd == "testlock":

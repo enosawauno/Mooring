@@ -6,5 +6,5 @@
 # 上限比当前行数松 10% 以上时会给 warn，提醒收紧。
 
 files/internal/quality-gates.md	760	门禁细则单册，拆开会打断跨条引用，暂留一册
-hooks/mooring_gate.py	1929	各道门禁实现集中一处；本次为 rule-index 增顺序检查净增 7 行。**这是第三次顶穿上限**，下次再涨必须先按门禁切模块，不许再抬
-hooks/selftest.py	861	用例随门禁增加，按门禁拆成目录后再收紧；本次为顺序检查增 2 例净增 11 行
+hooks/mooring_gate.py	1900	retired 与 handoff 的实现已拆到 gate_extras.py，本次净减 29 行（兑现上次的收紧承诺）
+hooks/selftest.py	900	本次为 handoff 增 8 例净增 39 行。**已到 900 行，再涨一行之前必须先按门禁拆到 tests/ 目录**，不许再抬
