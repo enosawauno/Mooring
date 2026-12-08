@@ -1,0 +1,27 @@
+#!/bin/sh
+# Mooring pre-push —— 全仓巡检。
+#
+# 暂存区通过只说明「这一次是干净的」，推送前要保证「整个仓库是干净的」：
+# 历史文件可能是在门禁存在之前就写坏的。
+#
+# 不在钩子里跑 selftest：40 多个用例放在每次推送太慢。
+# 改过规则表或门禁代码之后手工跑一次，这是门禁卫生的要求。
+set -e
+
+ROOT=$(git rev-parse --show-toplevel)
+
+if [ "$MOORING_SKIP_GATES" = "1" ]; then
+    echo "[pre-push] MOORING_SKIP_GATES=1：已跳过全部门禁" >&2
+    exit 0
+fi
+
+if command -v python3 >/dev/null 2>&1; then
+    PY=python3
+elif command -v python >/dev/null 2>&1; then
+    PY=python
+else
+    echo "[pre-push] 未找到 python3/python，拒绝推送" >&2
+    exit 127
+fi
+
+exec "$PY" "$ROOT/hooks/mooring_gate.py" pre-push

@@ -1,0 +1,183 @@
+/*
+ * Mooring 主题变量
+ * 取自 Mooring 自己的设计规范（docs/design-tokens.md），值与那份文档同源。
+ * 两端共用：Tauri 前端直接引入；将来换 SwiftUI 壳时按同一组名字映射。
+ */
+
+:root {
+  /* 表面 */
+  --bg-base: #1a1a1a;
+  --bg-elevated: #1a1a1a;
+  --surface-card: #303030;
+  --surface-hover: #3a3a3a;
+  --surface-raised: #3e3e3e;
+  --border-subtle: #444444;
+  --border-strong: #4a4a4a;
+  --border-glow: #519aff;
+
+  /* 文字 */
+  --text-primary: #ffffff;
+  --text-secondary: #b0b0b0;
+  --text-tertiary: #9a9a9a;
+  --text-faint: #6e6e6e;
+
+  /* 强调 */
+  --accent-green: #1db954;
+  --accent-green-fill: #1e9e53;
+  --accent-green-edge: #17803f;
+  --accent-green-soft: #41d484;
+  --accent-blue: #519aff;
+  --accent-orange: #f6a748;
+  --accent-red: #d24747;
+  --accent-red-deep: #a82f2f;
+  --accent-cyan: #4cc9c9;
+  --track-grey: #4e5159;
+  --button-grey: #474747;
+  --on-accent: #0b0b0b;
+
+  /* 挂载状态 */
+  --state-moored: var(--accent-green);
+  --state-adrift: var(--accent-red);
+  --state-hauling: var(--accent-blue);
+  --state-snagged: var(--accent-orange);
+
+  /* 形状 */
+  --radius-window: 30px;
+  --radius-card: 25px;
+  --radius-control: 10px;
+  --hairline: 0.5px;
+
+  /* 间距 */
+  --padding-page: 24px;
+  --padding-card: 20px;
+  --gap-card: 20px;
+
+  /* 排版 */
+  --font-ui: system-ui, -apple-system, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --font-numeric: "Arial Black", "Helvetica Neue", "PingFang SC", system-ui,
+    sans-serif;
+  --numeric-size: 40px;
+  --numeric-unit: 17px;
+  --numeric-line: 44px;
+
+  /* 动效 */
+  --motion-fade: 140ms;
+  --motion-pop: 190ms;
+  --ease: cubic-bezier(0.2, 0, 0.2, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+.card {
+  background: var(--surface-card);
+  border-radius: var(--radius-card);
+  padding: var(--padding-card);
+}
+
+.raised {
+  background: var(--surface-raised);
+  border: var(--hairline) solid var(--border-strong);
+  border-radius: var(--radius-control);
+  animation: pop var(--motion-pop) var(--ease);
+}
+
+.hairline {
+  border: var(--hairline) solid var(--border-subtle);
+}
+
+.numeric {
+  font-family: var(--font-numeric);
+  font-size: var(--numeric-size);
+  line-height: var(--numeric-line);
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.numeric-unit {
+  font-family: var(--font-numeric);
+  font-size: var(--numeric-unit);
+  font-weight: 900;
+}
+
+.hint {
+  color: var(--text-tertiary);
+}
+
+.muted {
+  color: var(--text-faint);
+}
+
+/* 主按钮：品牌绿底 + 近黑字，白字在这里对比度不足 */
+.btn-primary {
+  background: var(--accent-green-fill);
+  color: var(--on-accent);
+  border: var(--hairline) solid var(--accent-green-edge);
+  border-radius: var(--radius-control);
+  padding: 8px 16px;
+  font-weight: 500;
+}
+
+.btn-secondary {
+  background: var(--button-grey);
+  color: var(--text-primary);
+  border: var(--hairline) solid var(--border-strong);
+  border-radius: var(--radius-control);
+  padding: 8px 16px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.pill-moored {
+  color: var(--state-moored);
+  box-shadow: inset 0 0 0 var(--hairline) var(--state-moored);
+}
+
+.pill-adrift {
+  color: var(--state-adrift);
+  box-shadow: inset 0 0 0 var(--hairline) var(--state-adrift);
+}
+
+.pill-hauling {
+  color: var(--state-hauling);
+  box-shadow: inset 0 0 0 var(--hairline) var(--state-hauling);
+}
+
+.pill-snagged {
+  color: var(--state-snagged);
+  box-shadow: inset 0 0 0 var(--hairline) var(--state-snagged);
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .raised {
+    animation: none;
+  }
+}

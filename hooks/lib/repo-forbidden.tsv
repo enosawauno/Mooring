@@ -1,0 +1,15 @@
+# Mooring 仓库卫生规则表（路径与扩展名级别）
+# 列：类型 <TAB> 规则ID <TAB> Perl正则（对仓库相对路径或绝对路径匹配，用 / 分隔）<TAB> 说明
+# 路径段用 (?:^|/) 锚定，这样自测传绝对路径也能命中，真实提交传相对路径同样命中。
+# 内容级检查（BOM / 冲突标记 / 控制字符 / 换行 / 尾随空白）在 mooring-gate.pl 里。
+# 修改后必须跑：hooks/selftest.sh
+
+D	repo-build	(?:^|/)(?:target|build|dist|out|release)/	构建产物由工具生成，不入库
+D	repo-modules	(?:^|/)node_modules/	依赖目录不入库
+D	repo-ide	(?:^|/)\.(?:vs|idea|vscode)/	IDE 状态不入库
+D	repo-private	(?:^|/)(?:files|spikes)/	私人面永不入库（见 AGENTS.md 2.3）
+D	repo-binary	\.(?:dll|exe|sys|pdb|lib|exp|obj|o|rlib|dylib|so|zip|7z|rar|nupkg|dmp|pyc)$	二进制与包不入库
+D	repo-log	\.log$	日志不入库
+D	repo-env	(?:^|/)\.env(?:\.|$)	环境文件可能含密钥
+D	repo-local	\.local\.(?:json|toml|ya?ml|conf)$	本机配置不入库
+D	repo-swap	(?:\.swp|~|\.bak|\.orig|\.rej)$	编辑器与合并残留不入库

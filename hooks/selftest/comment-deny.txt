@@ -1,0 +1,16 @@
+用户要求加这个重试分支
+用户决定用 SMB 而不是 WebDAV
+用户说这里太慢
+用户反馈说有 bug
+用户的需求是先不做诊断
+按用户要求默认 15 秒
+用户的决定是先不做
+修复 MOOR-1234
+见 ADR-004
+task #42 的遗留
+2026-12-08 改的
+12月8日 上线
+2026年重构
+参考 QuadVitals 的做法
+the user asked for this
+per user request

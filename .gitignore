@@ -1,0 +1,22 @@
+# 本机私有：永不推送
+# docs/ 是对外文档，可以推；files/ 是私人面，永不推。
+files/
+spikes/
+.workbuddy/
+*.local.*
+.public-surface-deny.txt
+
+# 本机行为规则，写给 AI 协作者看的，不对外
+AGENTS.md
+
+# 构建产物
+target/
+node_modules/
+build/
+dist/
+__pycache__/
+*.pyc
+
+# 系统
+.DS_Store
+Thumbs.db

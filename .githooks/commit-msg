@@ -1,0 +1,24 @@
+#!/bin/sh
+# Mooring commit-msg —— 提交信息也是公开文档，同样不能夹带地址与凭据。
+#
+# 最容易泄密的地方不是源码，是提交信息里顺手贴的 `ssh user@<ip>` 或一整段报错日志。
+# 格式校验（Conventional Commits / Evidence 五字段）等 xtask 到位后并入本钩子。
+set -e
+
+ROOT=$(git rev-parse --show-toplevel)
+
+if [ "$MOORING_SKIP_GATES" = "1" ]; then
+    echo "[commit-msg] MOORING_SKIP_GATES=1：已跳过门禁" >&2
+    exit 0
+fi
+
+if command -v python3 >/dev/null 2>&1; then
+    PY=python3
+elif command -v python >/dev/null 2>&1; then
+    PY=python
+else
+    echo "[commit-msg] 未找到 python3/python，拒绝提交" >&2
+    exit 127
+fi
+
+exec "$PY" "$ROOT/hooks/mooring_gate.py" privacy --message-file "$1"

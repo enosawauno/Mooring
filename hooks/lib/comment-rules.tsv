@@ -1,0 +1,45 @@
+# Mooring 注释门禁规则表（唯一来源，xtask 迁移后继续读这张表）
+# 列：类型 <TAB> 规则ID <TAB> Perl正则 <TAB> 说明
+#
+# 类型 D = 命中即失败；A = 白名单片段（先从待检注释里剥离，避免误报）
+# 判定顺序：先剥离全部 A，再用 D 匹配。
+# 正则不带分隔符、不含 TAB。中文直接写，文件需 UTF-8 无 BOM。
+# 修改后必须跑：hooks/selftest.sh comment
+#
+# 判据只有一条：注释解释「这段代码在防什么、改掉会坏什么」，
+# 不记录「谁让写的、什么时候写的、对应哪张单子」。
+
+# ── 用户决策转述（中文）────────────────────────────────────────────
+D	user-decision	用户(?:决定|要求|指定|坚持|提出|批准|同意|反馈|让我|叫我|希望我|强调|明确要求|需求)	不记录需求来源
+D	user-per	(?:根据|按照|依据|遵循|遵照|应)用户	不记录需求来源
+D	user-say	用户(?:说|表示|觉得|认为|想要|需要一个|的原话)	不转述用户原话
+D	user-noun	用户的(?:要求|反馈|意见|决定|需求|原话|指示)	不建用户台账
+D	user-req-only	按用户要	不记录需求来源
+
+# ── 用户决策转述（英文）────────────────────────────────────────────
+D	user-en-say	(?i)\busers?\s+(?:asked|wants?|wanted|requested|decided|said|reported|confirmed|insisted)\b	不记录需求来源
+D	user-en-per	(?i)\b(?:per|by|according\s+to)\s+users?\s+(?:request|decision|instruction|feedback|demand)\b	不记录需求来源
+D	user-en-as	(?i)\bas\s+(?:the\s+)?user\s+(?:requested|asked|wanted|decided)\b	不记录需求来源
+
+# ── 内部编号 ───────────────────────────────────────────────────────
+D	ticket-prefix	(?:ADR|FR|NFR|MOOR|TASK|ISSUE|BUG|PR|GH|QV)-\d{1,5}	不引用内部编号
+D	ticket-word	(?:task|issue|ticket|milestone|sprint)(?:#|-)+\d{1,5}	不引用内部编号
+D	ticket-hash	(?:task|issue|ticket)\s+#\s*\d{1,5}	不引用内部编号
+D	section-ref	§\s*\d+(?:\.\d+)*	代码里不引规则章节号，改用文字描述
+
+# ── 日期 ───────────────────────────────────────────────────────────
+D	date-iso	20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}	注释不写日期
+D	date-cn	\d{1,2}\s*月\s*\d{1,2}\s*日	注释不写日期
+D	date-year	20\d{2}\s*年	注释不写日期
+
+# ── 其他项目的私有名 ───────────────────────────────────────────────
+D	other-project	QuadVitals|FileOops|MountMate|SMBMounter|LazyMount|Mountain\s?Duck	竞品与私有项目名只进文档
+
+# ── 白名单：技术术语，先剥离再判定 ─────────────────────────────────
+A	term-user-state	用户态|用户态|用户空间|用户层|用户级|用户侧|用户组	技术术语
+A	term-user-noun	用户(?:目录|会话|权限|身份|账户|账号|数据|配置|设置|输入|偏好|界面|体验|证书|令牌)	技术术语
+A	term-user-kind	(?:普通|当前|真实|模拟|测试|非特权|特权|管理员|标准|同一|每个|另一个|该|此|其他|本地|远端)用户	技术术语
+A	term-user-behav	用户(?:可用|可见|可见性|看不到|不可见|无法|不能|不会|已经|尚未|可|能|手动|主动|触发|操作|选择|误判|感知|预期)	技术描述
+A	term-user-set	(?:按|根据|依据|按照|遵循|遵照)用户(?:配置|设置|偏好|选择|输入)	技术描述
+A	term-user-meet	满足用户(?:要求|需求|预期)	技术描述
+A	term-http-issue	issue\s+[1-5]\d\d	HTTP 状态码语境

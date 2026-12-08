@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Mooring 面板预览</title>
+<link rel="stylesheet" href="../theme.css">
+<style>
+  html, body { margin: 0; padding: 0; background: #141414; }
+  body {
+    font-family: var(--font-ui);
+    color: var(--text-primary);
+    padding: 40px 32px 56px;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+    align-items: flex-start;
+  }
+  .stage-label {
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #6e6e6e;
+    margin-bottom: -14px;
+  }
+
+  .strip {
+    width: 620px;
+    height: 26px;
+    border-radius: 13px;
+    background: #202020;
+    box-shadow: inset 0 0 0 0.5px #3a3a3a;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 14px;
+    font-size: 11.5px;
+    color: #9a9a9a;
+  }
+  .strip-dot { width: 6px; height: 6px; border-radius: 3px; background: var(--state-moored); }
+  .strip-sep { width: 0.5px; height: 12px; background: #3a3a3a; }
+  .strip b { color: #fff; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+  .panel {
+    width: 360px;
+    background: var(--bg-base);
+    border-radius: var(--radius-card);
+    box-shadow: 0 0 0 0.5px #3a3a3a, 0 24px 48px -12px rgba(0,0,0,.6);
+    overflow: hidden;
+  }
+
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 16px 12px;
+  }
+  .mark {
+    width: 18px; height: 18px; border-radius: 5px;
+    background: var(--accent-green-fill);
+    display: grid; place-items: center;
+  }
+  .mark svg { display: block; }
+  .brand { font-size: 13px; font-weight: 500; letter-spacing: .02em; }
+  .summary {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--text-tertiary);
+    font-variant-numeric: tabular-nums;
+  }
+  .icon-btn {
+    width: 26px; height: 26px; border-radius: 8px;
+    display: grid; place-items: center;
+    color: var(--text-tertiary);
+    cursor: pointer;
+  }
+  .icon-btn:hover { background: var(--surface-hover); color: var(--text-primary); }
+
+  .group { padding: 6px 8px 10px; }
+  .group + .group { border-top: 0.5px solid #2c2c2c; }
+  .group-label {
+    display: flex; align-items: center; gap: 6px;
+    padding: 8px 8px 6px;
+    font-size: 10.5px;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+  }
+  .group-label span.count { color: #7d7d7d; }
+
+  .row {
+    display: grid;
+    grid-template-columns: 3px 1fr auto;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 8px 9px 0;
+    border-radius: 10px;
+    cursor: default;
+  }
+  .row:hover { background: var(--surface-hover); }
+  .bar { width: 3px; height: 30px; border-radius: 2px; }
+  .row-main { min-width: 0; }
+  .row-title {
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.3;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .row-sub {
+    font-size: 11.5px;
+    color: var(--text-tertiary);
+    font-variant-numeric: tabular-nums;
+    margin-top: 2px;
+  }
+  .row-sub .num { color: var(--text-secondary); }
+  .row-action {
+    font-size: 11.5px;
+    padding: 3px 9px;
+    border-radius: 8px;
+    color: var(--text-secondary);
+    box-shadow: inset 0 0 0 0.5px #4a4a4a;
+    opacity: 0;
+    transition: opacity var(--motion-fade) var(--ease);
+    white-space: nowrap;
+  }
+  .row:hover .row-action { opacity: 1; }
+  .row-action.danger { color: var(--accent-red); box-shadow: inset 0 0 0 0.5px #5a3030; }
+
+  .usage { margin-top: 6px; height: 3px; border-radius: 2px; background: var(--track-grey); width: 100%; }
+  .usage > i { display: block; height: 3px; border-radius: 2px; }
+
+  .foot {
+    display: flex; gap: 8px;
+    padding: 10px 12px 12px;
+    border-top: 0.5px solid #2c2c2c;
+  }
+  .foot button {
+    flex: 1;
+    font: inherit;
+    font-size: 12px;
+    padding: 8px 0;
+    border-radius: 10px;
+    border: 0;
+    cursor: pointer;
+  }
+  .foot .primary {
+    background: var(--accent-green-fill);
+    color: var(--on-accent);
+    box-shadow: inset 0 0 0 0.5px var(--accent-green-edge);
+    font-weight: 500;
+  }
+  .foot .ghost {
+    background: var(--button-grey);
+    color: var(--text-primary);
+    box-shadow: inset 0 0 0 0.5px #4a4a4a;
+  }
+</style>
+</head>
+<body>
+
+<div class="stage-label">Windows 顶部条 / 托盘悬停态</div>
+<div class="strip">
+  <span class="strip-dot"></span>
+  <span><b>4</b> / 5 已系泊</span>
+  <span class="strip-sep"></span>
+  <span><b>1</b> 掉线</span>
+  <span class="strip-sep"></span>
+  <span>上次巡检 <b>4</b> 秒前</span>
+</div>
+
+<div class="stage-label">下拉面板</div>
+<div class="panel">
+
+  <div class="head">
+    <div class="mark">
+      <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+        <path d="M2 8.5V4.2c0-.6.7-.9 1.1-.5L6 6.6l2.9-2.9c.4-.4 1.1-.1 1.1.5v4.3"
+              stroke="#0B0B0B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <div class="brand">Mooring</div>
+    <div class="summary">4 已连接 · 1 掉线</div>
+    <div class="icon-btn" title="立即巡检">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+        <path d="M13.5 8a5.5 5.5 0 1 1-1.7-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+        <path d="M13.6 2.4v2.8H10.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <div class="icon-btn" title="设置">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+        <circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.3"/>
+        <path d="M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5M3.5 3.5l1 1M11.5 11.5l1 1M12.5 3.5l-1 1M4.5 11.5l-1 1"
+              stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+      </svg>
+    </div>
+  </div>
+
+  <div class="group">
+    <div class="group-label">网络共享 <span class="count">4</span></div>
+
+    <div class="row">
+      <div class="bar" style="background: var(--state-moored)"></div>
+      <div class="row-main">
+        <div class="row-title">固态存储池</div>
+        <div class="row-sub"><span class="num">12.63</span> / 16.19 TB · 延迟 3 ms</div>
+        <div class="usage"><i style="width:78%; background: var(--accent-green)"></i></div>
+      </div>
+      <div class="row-action">打开</div>
+    </div>
+
+    <div class="row">
+      <div class="bar" style="background: var(--state-moored)"></div>
+      <div class="row-main">
+        <div class="row-title">机械存储池</div>
+        <div class="row-sub"><span class="num">21.2</span> / 27.87 TB · 延迟 6 ms</div>
+        <div class="usage"><i style="width:76%; background: var(--accent-green)"></i></div>
+      </div>
+      <div class="row-action">打开</div>
+    </div>
+
+    <div class="row">
+      <div class="bar" style="background: var(--state-hauling)"></div>
+      <div class="row-main">
+        <div class="row-title">备份文件夹</div>
+        <div class="row-sub">正在重新系泊 · 第 2 次尝试 · 4 秒后</div>
+        <div class="usage"><i style="width:76%; background: #4a4a4a"></i></div>
+      </div>
+      <div class="row-action">停止</div>
+    </div>
+
+    <div class="row">
+      <div class="bar" style="background: var(--state-adrift)"></div>
+      <div class="row-main">
+        <div class="row-title">WindowsShare</div>
+        <div class="row-sub">已断开 · 主机 <span class="num">192.0.2.12</span> 不可达 · 12 秒后重试</div>
+        <div class="usage"><i style="width:20%; background: #4a4a4a"></i></div>
+      </div>
+      <div class="row-action">重试</div>
+    </div>
+
+    <div class="row">
+      <div class="bar" style="background: var(--state-snagged)"></div>
+      <div class="row-main">
+        <div class="row-title">归档卷</div>
+        <div class="row-sub">凭据被拒，已暂停自动重试 · 需重新登录</div>
+        <div class="usage"><i style="width:5%; background: #4a4a4a"></i></div>
+      </div>
+      <div class="row-action danger">修复</div>
+    </div>
+  </div>
+
+  <div class="group">
+    <div class="group-label">本机磁盘 <span class="count">1</span></div>
+    <div class="row">
+      <div class="bar" style="background: #5a5a5a"></div>
+      <div class="row-main">
+        <div class="row-title">macOS External</div>
+        <div class="row-sub"><span class="num">835.78</span> GB / 1 TB · APFS</div>
+        <div class="usage"><i style="width:82%; background: #8a8a8a"></i></div>
+      </div>
+      <div class="row-action">推出</div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <button class="primary">全部系泊</button>
+    <button class="ghost">全部收缆</button>
+  </div>
+
+</div>
+
+</body>
+</html>

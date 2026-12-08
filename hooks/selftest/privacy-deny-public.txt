@@ -1,0 +1,2 @@
+192.168.1.10 是那台 NAS
+/Volumes/RealVolumeName/share

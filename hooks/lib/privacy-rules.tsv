@@ -1,0 +1,29 @@
+# Mooring 隐私与密钥规则表
+# 列：类型 <TAB> 规则ID <TAB> Perl正则 <TAB> 说明 <TAB> 可选作用域
+# 作用域 any（默认）/ public（只在公开面，即 docs/ 与提交信息里生效）
+# 合并来源：QuadVitals check-sensitive-data（内容）+ FileOops check-secret-scan（密钥）
+# 修改后必须跑：hooks/selftest.sh privacy
+
+# ── 密钥 ───────────────────────────────────────────────────────────
+D	priv-private-key	-----BEGIN [A-Z ]*PRIVATE KEY-----	私钥块不入库
+D	priv-aws	\bAKIA[0-9A-Z]{16}\b	AWS 访问键
+D	priv-github	\bgh[pousr]_[A-Za-z0-9]{20,}\b	GitHub token
+D	priv-github-pat	\bgithub_pat_[A-Za-z0-9_]{20,}\b	GitHub PAT
+D	priv-openai	\bsk-[A-Za-z0-9_-]{20,}\b	OpenAI key
+D	priv-slack	\bxox[baprs]-[A-Za-z0-9-]{10,}\b	Slack token
+D	priv-bearer	(?i)\bBearer\s+[A-Za-z0-9._-]{20,}\b	Bearer token
+D	priv-assign	(?i)\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key)\b\s*[:=]\s*["'][^"']{6,}["']	硬编码凭据
+
+# ── 隐私：地址与身份 ───────────────────────────────────────────────
+D	priv-email	[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}	真实邮箱
+D	priv-userpath	(?i)\b[A-Z]:\\(?:Users|Documents and Settings)\\[^\\\s"'\u3000-\u303f]+	真实本机用户目录
+D	priv-lan-ip	\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b	真实内网地址	public
+D	priv-volume	/Volumes/(?=[A-Za-z0-9_\u4e00-\u9fa5])[^\s/]+	真实卷名	public
+
+# ── 白名单：占位符与示例值（先剥离，避免把文档写成违规）──────────
+A	term-env-ref	(?:process\.env\.[A-Z0-9_]+|env::var|std::env::var|\$ENV\{[A-Z0-9_]+\}|%[A-Z0-9_]+%|\$\{[A-Z0-9_]+\})
+A	term-angle	<[^>\s]{1,40}>
+A	term-dummy	(?:x{4,}|\*{3,}|changeme|CHANGEME|secret1234|Secret1234|not-a-secret|example\.com|example\.org|@example\.[a-z]{2,}|noreply@[A-Za-z0-9.-]+)
+A	term-reserved-ip	\b(?:127\.0\.0\.1|0\.0\.0\.0|255\.255\.255\.255|192\.0\.2\.\d{1,3}|198\.51\.100\.\d{1,3}|203\.0\.113\.\d{1,3})\b
+A	term-volume-ph	/Volumes/(?:<|%|\$|\u2026|\.\.\.)
+A	term-userpath-ph	(?i)\b[A-Z]:\\(?:Users|Documents and Settings)\\(?:<|%|\$|\u2026|\.\.\.)

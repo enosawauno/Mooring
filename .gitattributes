@@ -1,0 +1,16 @@
+# 换行与编码：文本一律 LF，二进制不做转换。
+# 双端协作靠这个文件落地，不靠各自的 git config——本地配置不会跟着仓库走。
+* text=auto eol=lf
+
+*.png  binary
+*.jpg  binary
+*.icns binary
+*.ico  binary
+*.zip  binary
+*.dmg  binary
+*.exe  binary
+*.dll  binary
+
+# 门禁规则表必须是 UTF-8 无 BOM 且用 TAB 分隔，别让编辑器"帮忙"改格式。
+hooks/lib/*.tsv  text eol=lf
+hooks/selftest/*.txt  text eol=lf

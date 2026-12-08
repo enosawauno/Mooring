@@ -1,0 +1,28 @@
+#!/bin/sh
+# Mooring pre-commit —— 只查暂存区。
+#
+# 只对「这次真要提交的东西」负责：查工作区里没暂存的改动没有意义，
+# 而且会让 `git commit path/` 这种部分提交莫名失败。
+# 门禁本身按 便宜→昂贵 的顺序排（repo → privacy → naming → comment）。
+#
+# 逃生舱：MOORING_SKIP_GATES=1，用了必须在汇报里说明跳过了什么、为什么、怎么补。
+set -e
+
+ROOT=$(git rev-parse --show-toplevel)
+
+if [ "$MOORING_SKIP_GATES" = "1" ]; then
+    echo "[pre-commit] MOORING_SKIP_GATES=1：已跳过全部门禁" >&2
+    exit 0
+fi
+
+# 两端唯一的共同运行时。macOS 用 python3，Windows 用 python。
+if command -v python3 >/dev/null 2>&1; then
+    PY=python3
+elif command -v python >/dev/null 2>&1; then
+    PY=python
+else
+    echo "[pre-commit] 未找到 python3/python，拒绝提交（门禁无法执行）" >&2
+    exit 127
+fi
+
+exec "$PY" "$ROOT/hooks/mooring_gate.py" pre-commit

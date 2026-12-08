@@ -1,0 +1,13 @@
+password = "<token>"
+api_key = "process.env.API_KEY"
+password: "${DB_PASSWORD}"
+secret = "xxxx"
+192.0.2.10 是文档保留段
+198.51.100.7 也是文档保留段
+127.0.0.1 只在本机
+noreply@github.com
+user@example.com
+/Volumes/<vol> 是占位写法
+C:\Users\<user>\AppData
+C:\Users\%USERNAME%\AppData
+version = "1.2.3"

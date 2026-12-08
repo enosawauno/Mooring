@@ -1,0 +1,19 @@
+# 文件命名豁免清单（锚点文件）
+#
+# 列出的文件不要求 yyyymmdd-主体.md 格式，因为它们是被其他文件引用、
+# 或被 hooks / xtask 写死路径的锚点，改名会连带断引用。
+#
+# 新增一行必须：在提交正文写理由，并在 files/internal/quality-gates.md
+# 的命名章节补一行说明。这里只豁免「文件名格式」，不放松任何内容规则。
+#
+# 匹配方式：仓库相对路径，或纯文件名（任意目录下的同名文件都豁免）。
+# files/ 不推送，但它的文档同样要守命名规则，所以豁免按路径写全。
+
+README.md
+AGENTS.md
+CHANGELOG.md
+LICENSE
+files/internal/quality-gates.md
+files/internal/architecture.md
+files/internal/decisions.md
+files/internal/design-tokens.md
