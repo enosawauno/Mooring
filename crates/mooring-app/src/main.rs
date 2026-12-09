@@ -178,6 +178,8 @@ fn main() {
             commands::login_state,
             commands::set_login,
             commands::add_target,
+            commands::connect_share,
+            commands::update_share,
             commands::set_target_enabled,
             commands::reload,
             commands::set_notify,

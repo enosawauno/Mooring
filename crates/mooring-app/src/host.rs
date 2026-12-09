@@ -446,6 +446,11 @@ impl Host {
         crate::config_write::add(&self.config_path, &draft)
     }
 
+    /// 改一条已有的共享。id 不变，其余字段按表单覆盖。
+    pub fn update_target(&self, draft: crate::config_write::Draft) -> Result<(), String> {
+        crate::config_write::update(&self.config_path, &draft)
+    }
+
     pub fn set_target_enabled(&self, id: &str, on: bool) -> Result<(), String> {
         crate::config_write::set_enabled(&self.config_path, id, on)
     }

@@ -103,6 +103,180 @@ pub fn add_target(host: State<'_, Arc<Host>>, draft: DraftInput) -> Result<(), S
     })
 }
 
+#[derive(serde::Serialize)]
+pub struct ConnectResult {
+    /// 实际写进配置的挂载点。留空时这里是后端分配的那个。
+    pub mountpoint: String,
+    /// 配置已写入但热重载失败时的告警；成功为 None。
+    pub warning: Option<String>,
+}
+
+/// 挂载点留空时由后端分配：用户不该为了「挂到哪」去学两端的路径写法。
+///
+/// macOS 是 `/Volumes/<共享名>`，重名时加 `-1`、`-2`；Windows 从 Z 往下找
+/// 第一个空盘符。已占用的位置一律不碰——那是状态机的「挂载点非空」判据。
+#[cfg(target_os = "macos")]
+fn automatic_mountpoint(share: &str, id: &str) -> String {
+    use std::path::PathBuf;
+
+    let raw = if share.trim().is_empty() {
+        id.trim()
+    } else {
+        share.trim()
+    };
+    let cleaned: String = raw
+        .chars()
+        .map(|ch| if matches!(ch, '/' | '\\' | ':') { '-' } else { ch })
+        .collect();
+    let name = cleaned.trim();
+    let name = if name.is_empty() || name == "." || name == ".." {
+        "share"
+    } else {
+        name
+    };
+
+    // 不往 /Volumes 放：那里归 root，普通进程建不了目录，挂载会卡在第一步。
+    // ~/mountmate 是与现有挂载点同一处，用户能写、也找得到。
+    let base = std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join("mountmate").join(name))
+        .unwrap_or_else(|| PathBuf::from("/Users/Shared/mountmate").join(name));
+
+    if !base.exists() {
+        return base.display().to_string();
+    }
+    for n in 1..100 {
+        let candidate = base.with_file_name(format!("{name}-{n}"));
+        if !candidate.exists() {
+            return candidate.display().to_string();
+        }
+    }
+    base.with_file_name(format!("{name}-{}", std::process::id()))
+        .display()
+        .to_string()
+}
+
+/// 挂载点必须能建出来。这一步在写配置之前做：建不出来就报清楚，别让目标进了配置
+/// 之后才以「脱缆」的形式表现出来——那会把权限问题伪装成网络问题。
+#[cfg(target_os = "macos")]
+fn ensure_mountpoint(path: &str) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|err| {
+        format!(
+            "挂载点建不出来：{path}（{err}）。/Volumes 归系统所有，普通进程写不进去；\
+             留空会用 ~/mountmate/ 下的目录。"
+        )
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn ensure_mountpoint(_path: &str) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(windows)]
+fn automatic_mountpoint(_share: &str, _id: &str) -> String {
+    // 跳过 A/B（软驱位）与 C/D（系统盘常见位置），从 Z 往下找。
+    for code in (b'E'..=b'Z').rev() {
+        let letter = code as char;
+        if !mooring_platform_win::connect::is_taken(letter) {
+            return format!("{letter}:");
+        }
+    }
+    "Z:".to_string()
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn automatic_mountpoint(share: &str, _id: &str) -> String {
+    format!("/mnt/{share}")
+}
+
+/// 添加共享的完整动作：先存密码，再写配置，最后热重载。
+///
+/// 放在阻塞线程里跑：热重载要等旧引擎的在途探针收尾，最长几秒；同步命令会把这
+/// 几秒连同界面上的加载环一起冻住。返回 warning 表示配置已写入但重载失败，界面
+/// 据此关掉弹窗并告警，而不是让用户再点一次、写进重复的 id。
+#[tauri::command]
+pub async fn connect_share(
+    host: State<'_, Arc<Host>>,
+    draft: DraftInput,
+    password: String,
+) -> Result<ConnectResult, String> {
+    let host = Arc::clone(host.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mountpoint = if draft.mountpoint.trim().is_empty() {
+            automatic_mountpoint(&draft.share, &draft.id)
+        } else {
+            draft.mountpoint.trim().to_string()
+        };
+        ensure_mountpoint(&mountpoint)?;
+
+        if !password.is_empty() {
+            host.save_password(&draft.host, &draft.username, &password)?;
+        }
+        host.add_target(crate::config_write::Draft {
+            id: draft.id,
+            host: draft.host,
+            share: draft.share,
+            mountpoint: mountpoint.clone(),
+            username: draft.username,
+            interval_secs: draft.interval,
+            auto_mount: draft.auto_mount,
+        })?;
+
+        let mut result = ConnectResult {
+            mountpoint,
+            warning: None,
+        };
+        if let Err(err) = host.reload() {
+            result.warning = Some(format!("配置已写入，但热重载失败：{err}"));
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|err| format!("连接任务失败：{err}"))?
+}
+
+/// 编辑一条已有的连接。密码留空表示不改，不能顺手清掉。
+#[tauri::command]
+pub async fn update_share(
+    host: State<'_, Arc<Host>>,
+    draft: DraftInput,
+    password: String,
+) -> Result<ConnectResult, String> {
+    let host = Arc::clone(host.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mountpoint = if draft.mountpoint.trim().is_empty() {
+            automatic_mountpoint(&draft.share, &draft.id)
+        } else {
+            draft.mountpoint.trim().to_string()
+        };
+        ensure_mountpoint(&mountpoint)?;
+
+        if !password.is_empty() {
+            host.save_password(&draft.host, &draft.username, &password)?;
+        }
+        host.update_target(crate::config_write::Draft {
+            id: draft.id,
+            host: draft.host,
+            share: draft.share,
+            mountpoint: mountpoint.clone(),
+            username: draft.username,
+            interval_secs: draft.interval,
+            auto_mount: draft.auto_mount,
+        })?;
+
+        let mut result = ConnectResult {
+            mountpoint,
+            warning: None,
+        };
+        if let Err(err) = host.reload() {
+            result.warning = Some(format!("配置已保存，但热重载失败：{err}"));
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|err| format!("保存连接失败：{err}"))?
+}
+
 #[tauri::command]
 pub fn set_target_enabled(host: State<'_, Arc<Host>>, id: String, on: bool) -> Result<(), String> {
     host.set_target_enabled(&id, on)

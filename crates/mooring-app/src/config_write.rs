@@ -55,6 +55,35 @@ pub fn add(path: &Path, draft: &Draft) -> Result<(), String> {
     save(path, &config)
 }
 
+/// 改一条已经存在的共享：id 不动，其余字段按表单覆盖。
+///
+/// 只改配置里允许用户编辑的项；`enabled`、`intent`、`auto_mount` 保持原样，
+/// 免得「编辑连接」把用户手动解缆的意图顺手改回自动挂载。
+pub fn update(path: &Path, draft: &Draft) -> Result<(), String> {
+    let mut config = load(path)?;
+
+    let id = draft.id.trim();
+    let target = config
+        .targets
+        .iter_mut()
+        .find(|target| target.id == id)
+        .ok_or_else(|| format!("配置里没有 {id}"))?;
+
+    if draft.host.trim().is_empty() || draft.share.trim().is_empty() {
+        return Err("主机与共享名都要填".into());
+    }
+    if draft.mountpoint.trim().is_empty() {
+        return Err("挂载点不能为空".into());
+    }
+
+    target.host = draft.host.trim().to_string();
+    target.share = draft.share.trim().to_string();
+    target.mountpoint = draft.mountpoint.trim().into();
+    target.username = draft.username.trim().to_string();
+    target.interval = interval_of(draft.interval_secs)?;
+    save(path, &config)
+}
+
 /// 停用/启用。停用一个正挂着的共享不会去卸它——那是状态机在下次启动时的事。
 pub fn set_enabled(path: &Path, id: &str, on: bool) -> Result<(), String> {
     let mut config = load(path)?;
@@ -288,5 +317,46 @@ mod tests {
 
         let config = load(&path).unwrap();
         assert_eq!(config.targets[1].share, "SN \"640\"");
+    }
+
+    #[test]
+    fn editing_changes_the_form_fields_but_keeps_intent_and_enabled() {
+        let dir = workspace("edit");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SAMPLE).unwrap();
+
+        let mut before = load(&path).unwrap();
+        before.targets[0].intent = Intent::Unmounted;
+        before.targets[0].enabled = false;
+        save(&path, &before).unwrap();
+
+        let mut next = draft("a");
+        next.host = "nas.new".into();
+        next.share = "other".into();
+        next.mountpoint = "/private/tmp/other".into();
+        next.username = "new-user".into();
+        next.interval_secs = 15;
+        update(&path, &next).expect("应当改成功");
+
+        let config = load(&path).unwrap();
+        let target = &config.targets[0];
+        assert_eq!(target.host, "nas.new");
+        assert_eq!(target.share, "other");
+        assert_eq!(target.mountpoint, Path::new("/private/tmp/other"));
+        assert_eq!(target.username, "new-user");
+        assert_eq!(target.interval, Interval::Secs15);
+        // 编辑连接不改「要不要挂」：用户之前的解缆意图与停用状态都保留。
+        assert_eq!(target.intent, Intent::Unmounted);
+        assert!(!target.enabled);
+    }
+
+    #[test]
+    fn editing_an_unknown_id_is_refused_without_touching_the_file() {
+        let dir = workspace("edit-missing");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SAMPLE).unwrap();
+
+        assert!(update(&path, &draft("missing")).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SAMPLE);
     }
 }
