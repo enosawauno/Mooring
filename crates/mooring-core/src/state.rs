@@ -395,6 +395,14 @@ impl Machine {
                 actions.push(Action::ProbeAfter(self.policy.backoff(self.fails)));
                 State::Adrift
             }
+            (State::Hauling, Event::Mount(MountOutcome::Timeout)) => {
+                // 与上面同一条边：超时也是失败，退避照算。多一条告警是因为这一类的现场
+                // 最容易误读——连接可能在本程序报失败之后才建起来，日志里得留下这个线索。
+                self.fails += 1;
+                actions.push(Action::Warn("挂载超时：服务器没有在时限内回应"));
+                actions.push(Action::ProbeAfter(self.policy.backoff(self.fails)));
+                State::Adrift
+            }
             (State::Hauling, Event::Probe(obs)) => match obs.outcome {
                 // 挂载后的验证探针成功，此时才算恢复完成。
                 ProbeOutcome::Ok => {

@@ -475,6 +475,41 @@ fn one_recovery_is_written_once() {
     );
 }
 
+/// 挂载超时与其余失败走同一条边，但要多留一条告警。
+///
+/// 走同一条边是因为后果一样：这次没挂上，退避重试。多一条告警是因为这一类现场最容易误读——
+/// 挂载没有取消接口，上层报失败之后那条线程可能才把连接建起来。
+#[test]
+fn a_mount_timeout_fails_like_the_others_but_says_why() {
+    let mut m = machine(State::Hauling);
+    let outcome = m.apply(Event::Mount(MountOutcome::Timeout));
+
+    assert_eq!(outcome.to, State::Adrift);
+    assert!(
+        delay_of(&outcome.actions).is_some(),
+        "超时也是失败，退避照算"
+    );
+    assert!(
+        has_any(&outcome.actions, &["warn"]),
+        "日志里要能分清「服务器不回」与其余失败，实际动作：{:?}",
+        outcome.actions
+    );
+}
+
+/// 普通失败不留告警：每次都报一条会把时间线冲成噪声。
+#[test]
+fn a_plain_mount_failure_stays_quiet() {
+    let mut m = machine(State::Hauling);
+    let outcome = m.apply(Event::Mount(MountOutcome::Other));
+
+    assert_eq!(outcome.to, State::Adrift);
+    assert!(
+        !has_any(&outcome.actions, &["warn"]),
+        "只有超时才需要解释，其余失败各自有明确返回值，实际动作：{:?}",
+        outcome.actions
+    );
+}
+
 #[test]
 fn disabling_while_mounted_still_unmounts() {
     let mut m = machine(State::Moored);

@@ -253,8 +253,9 @@ pub fn mount_at(letter: char, host: &str, share: &str, timeout: Duration) -> Mou
 
     let target = want.clone();
     match within(timeout, move || sys::add_connection(letter, &target)) {
-        // 到点没回来：连接建没建成不知道，当成失败让上层去读表。
-        None => MountOutcome::Other,
+        // 到点没回来：连接建没建成不知道，当成失败让上层去读表。单独记成超时，
+        // 日志里才分得清是服务器不回还是别的错。
+        None => MountOutcome::Timeout,
         Some(code) => {
             // 预检与建连接之间可能被别人抢走，85 就是那一刻的样子。
             if code == ALREADY_ASSIGNED && same_remote(&sys::get_connection(letter).1, &want) {

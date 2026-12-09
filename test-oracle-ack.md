@@ -40,3 +40,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-core/tests/engine.rs` | 7 例；`the_recorder_hears_about_intent_and_timeline` 断言启动后记账器收到 `Recovered` | 7 例，同一用例改为断言**没**收到 `Recovered`（该目标一次也没掉过），`Unmounted` 意图断言不变 | 同上。这条用例原本把错误行为写成了验收标准，改名与断言一起改
 `crates/mooring-core/tests/engine.rs` | 7 例，没有任何用例覆盖平台事件源（引擎从未调用 `watch`） | 8 例，新增 `a_network_change_from_the_event_source_probes_right_away` 与配套的 `Watched` / `OneEvent` 假实现 | 引擎开始消费平台事件源，这是新行为，必须有用例锁住「事件到了要立刻重探」；把投递那一行去掉后该用例立刻红。既有七例的断言与期望值未变
 `crates/mooring-platform-win/tests/watch.rs` | 无此文件 | 新增 1 例（`#[cfg(windows)]`）：注册成功且 `poll` 在等待上限内返回 | 注册失败时实现固定报 `Closed`，所以「不是 `Closed`」等价于「系统接受了注册」；真机改网络会打断在用连接，不适合放进测试
+`crates/mooring-core/tests/state_machine.rs` | 25 例，挂载失败只有一条分支可走（`Busy` 与 `Other` 同处理） | 27 例，新增 `a_mount_timeout_fails_like_the_others_but_says_why` 与 `a_plain_mount_failure_stays_quiet` | `MountOutcome` 新增 `Timeout` 分支后，状态机对它的处理必须与其余失败一致但多留一条告警，两条用例分别锁住「超时要解释」与「其余失败不许吵」；去掉那条告警，前一条立刻红。既有二十五例的断言未变

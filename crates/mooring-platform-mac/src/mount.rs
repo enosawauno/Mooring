@@ -67,8 +67,8 @@ pub fn mount(target: &Target<'_>, timeout: Duration) -> MountOutcome {
 
     match run_with_deadline(&mut cmd, timeout) {
         // 到点未返回：命令已被回收，但挂载成没成不知道。当成失败让上层去查表，
-        // 比在这里猜一个结论安全。
-        RunResult::Hung => MountOutcome::Other,
+        // 比在这里猜一个结论安全。单独记成超时，日志里才分得清是服务器不回还是别的错。
+        RunResult::Hung => MountOutcome::Timeout,
         RunResult::Done { code, stderr, .. } => classify_mount(code, &stderr),
     }
 }
