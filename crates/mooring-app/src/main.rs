@@ -322,6 +322,9 @@ fn build_windows(app: &mut tauri::App) -> tauri::Result<()> {
         main = main
             .decorations(false)
             .transparent(true)
+            // 无边框窗口默认带 shadow；Windows 会给它画一条 1 px 白边，
+            // 透明圆角外面于是露出一圈直角亮线。关掉 shadow 才能只留 CSS 圆角。
+            .shadow(false)
             // 建窗口时就把 webview 的底色定成透明：页面第一帧不会先铺一层白。
             .background_color(Color(0, 0, 0, 0));
     }

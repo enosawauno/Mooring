@@ -42,8 +42,8 @@
   --state-snagged: var(--accent-orange);
 
   /* 形状 */
-  /* 两端都用自绘窗壳：macOS 已去掉系统边框，30 才会真正露出来。 */
-  --radius-window: 30px;
+  /* 两端都用自绘窗壳：macOS 已去掉系统边框，半径才会真正露出来。 */
+  --radius-window: 25px;
   --radius-card: 25px;
   --radius-control: 10px;
   --hairline: 0.5px;

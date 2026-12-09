@@ -47,10 +47,14 @@ mod platform {
     extern "system" {
         fn CreateMutexW(attributes: *mut core::ffi::c_void, owner: i32, name: *const u16) -> HANDLE;
         fn GetLastError() -> u32;
+        fn SetLastError(code: u32);
         fn CloseHandle(handle: HANDLE) -> i32;
     }
 
     const ERROR_ALREADY_EXISTS: u32 = 183;
+    const MUTEX_NAME: &str = "Local\\MooringInstance";
+    const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(1000);
+    const LOCK_STEP: std::time::Duration = std::time::Duration::from_millis(50);
 
     pub struct Guard {
         handle: HANDLE,
@@ -67,10 +71,32 @@ mod platform {
     }
 
     pub fn acquire(_path: &Path) -> Option<Guard> {
-        let name: Vec<u16> = OsStr::new("Local\\MooringInstance")
+        acquire_wait(MUTEX_NAME, LOCK_WAIT)
+    }
+
+    /// 旧实例退出时，内核释放锁与它真正结束之间有一小段窗口。
+    /// 正在重启时立刻判「已存在」会把一次正常重启误报成「已经在运行」。
+    pub fn acquire_wait(name: &str, timeout: std::time::Duration) -> Option<Guard> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            if let Some(guard) = acquire_named(name) {
+                return Some(guard);
+            }
+            if std::time::Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(LOCK_STEP);
+        }
+    }
+
+    pub fn acquire_named(name: &str) -> Option<Guard> {
+        let name: Vec<u16> = OsStr::new(name)
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
+        // 只把「这一次 CreateMutexW 报的名字已存在」当成另一实例。
+        // 上一次 Win32 调用留下的错误码不能混进来。
+        unsafe { SetLastError(0) };
         let handle = unsafe { CreateMutexW(ptr::null_mut(), 0, name.as_ptr()) };
         if handle.is_null() {
             return None;
@@ -113,5 +139,24 @@ mod tests {
             assert!(acquire(&path).is_none(), "第 {round} 轮：仍然只许一个");
             drop(again);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_lock_released_during_startup_is_picked_up() {
+        let name = format!("Local\\MooringInstanceTestRetry-{}", std::process::id());
+        let (ready, acquired) = std::sync::mpsc::channel();
+        let held = name.clone();
+        let holder = std::thread::spawn(move || {
+            let guard = platform::acquire_named(&held).expect("持有者应拿到锁");
+            ready.send(()).expect("通知不到主线程");
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            drop(guard);
+        });
+
+        acquired.recv().expect("持有者没拿到锁");
+        let second = platform::acquire_wait(&name, std::time::Duration::from_millis(1200));
+        assert!(second.is_some(), "旧实例释放锁后，重启应当能接上");
+        holder.join().expect("持有者线程没结束");
     }
 }

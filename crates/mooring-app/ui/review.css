@@ -121,7 +121,7 @@ body.in-app {
 body.in-app.platform-windows,
 body.in-app.platform-macos {
   background: transparent;
-  /* 面板比视口大 1 px，页面本身不能因此长出滚动条。 */
+  /* 窗口是透明的，页面本身不能滚动，否则会在圆角外露出滚动条。 */
   overflow: hidden;
 }
 
@@ -152,28 +152,24 @@ body.in-app .win {
   width: 100vw;
   height: 100vh;
   border-radius: var(--radius-window);
+  /* WebView2 里标题栏/拖拽区可能自成一个合成层，父级的 overflow: hidden
+     不一定能裁到它。clip-path 在合成层上把整棵子树裁成同一个圆角矩形，
+     四个角因此用同一组参数。 */
+  clip-path: inset(0 round var(--radius-window));
   box-shadow: none;
   grid-template-columns: 1fr;
   grid-template-rows: 48px 1fr;
 }
 
-/* 无边框窗口的顶边有一条 1 px 的亮线（窗口自身的边），只在圆角缺口处露出来。
-   面板比视口四周各大 1 px，就把它压在下面；多出来的那 1 px 被窗口裁掉，看不见。 */
-body.in-app.platform-windows .win {
-  width: calc(100vw + 2px);
-  height: calc(100vh + 2px);
-  margin: -1px;
+/* 标题栏是 .win 的第一个子元素，自己带底色；给它同样的顶角半径，
+   避免父级裁剪与子级底色在顶角对不齐。 */
+body.in-app .titlebar {
+  border-top-left-radius: var(--radius-window);
+  border-top-right-radius: var(--radius-window);
+  /* 标题栏自己也裁一次：即使父级 clip-path 在合成层上没兜住，
+     它的底色也会在顶角被裁成同一弧度。 */
+  clip-path: inset(0 round var(--radius-window) var(--radius-window) 0 0);
 }
 
-/* 圆角切掉的那一小段顶边没有面板可压，露的还是那条亮线：用 1 px 的面板色把它盖掉，
-   换上的是与圆角同色的细线，看着像面板自己的边。 */
-body.in-app.platform-windows::before {
-  content: "";
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: var(--bg-base);
-  pointer-events: none;
-}
+/* 无边框窗口的 shadow 已在窗口层关掉，白边不再存在。
+   不要再用面板外扩或顶线去压边：那会在顶部画出直角，并把圆角的抗锯齿边缘裁掉。 */

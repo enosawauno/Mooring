@@ -224,7 +224,7 @@ function detailHTML(t, model) {
 
 function sharesView(model) {
   if (!model.targets.length) {
-    return `<div class="page"><div class="page-head"><h1>共享</h1><p>还没有共享。配置写在 mooring.json 里，界面只读它。</p></div>${emptyBlock(model)}</div>`;
+    return `<div class="page"><div class="page-head"><h1>共享</h1><p>管理 SMB 共享的挂载、探测与连接状态。</p></div>${emptyBlock(model)}</div>`;
   }
   const t = model.targets.find((x) => x.id === model.selected) || model.targets[0];
   return `
@@ -233,7 +233,7 @@ function sharesView(model) {
         <div class="page-head compact list-head">
           <div>
             <h1>共享</h1>
-            <p>每 ${t.interval} 秒碰一次，读不动才动手。</p>
+            <p>管理 SMB 共享的挂载、探测与连接状态。</p>
           </div>
           <button class="btn small primary" data-act="add-shared">添加共享</button>
         </div>

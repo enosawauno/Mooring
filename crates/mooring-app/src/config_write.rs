@@ -306,6 +306,24 @@ mod tests {
     }
 
     #[test]
+    fn a_chinese_id_round_trips_as_utf8() {
+        let dir = workspace("chinese-id");
+        let path = dir.join("mooring.json");
+        let mut target = draft("测试目录");
+        target.mountpoint = "/private/tmp/range".into();
+
+        add(&path, &target).expect("应当写成功");
+
+        let bytes = std::fs::read(&path).unwrap();
+        let needle = "测试目录".as_bytes();
+        assert!(
+            bytes.windows(needle.len()).any(|window| window == needle),
+            "中文 id 必须以 UTF-8 写入"
+        );
+        assert_eq!(load(&path).unwrap().targets[0].id, "测试目录");
+    }
+
+    #[test]
     fn quotes_in_a_share_name_survive_the_round_trip() {
         let dir = workspace("quote");
         let path = dir.join("mooring.json");
