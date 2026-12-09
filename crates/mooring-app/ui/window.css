@@ -139,9 +139,9 @@
   color: var(--text-primary);
 }
 
-/* 停在设置页、或反馈浮层已打开。标题栏这块底色很深，只提亮前景不够分辨。 */
+/* 停在设置页、或反馈浮层已打开。提亮前景 + 一层极淡的底，不引入第二种颜色。 */
 .tb-tool.on {
-  background: color-mix(in srgb, var(--accent-green) 18%, var(--ui-inset));
+  background: var(--surface-hover);
   color: var(--text-primary);
 }
 
@@ -169,213 +169,31 @@
   color: var(--text-primary);
 }
 
-/* ── 日/夜开关：24×14，摆在齿轮左边 ───────────────────────────────
-   高度对齐齿轮墨水的直径（约 13.5），不跟 33 的按钮盒子齐——那样会压过整条标题栏。
-   图形是装饰性的，自带配色，不跟主题变量走；状态只由 .is-dark 表达。 */
+/* 日/夜开关：一枚 16px 单色图标，与旁边两枚同一套线宽。
+   之前那个带太阳、云、星星的 iOS 药丸在桌面标题栏里像个玩具，而且自带
+   #2196f3 / #ffe14d 两个不跟主题走的硬编码色。 */
 .theme-switch {
   position: relative;
-  width: 24px;
-  height: 14px;
-  margin-right: 8px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  flex: none;
-  border-radius: 14px;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  margin-right: 4px;
 }
 
-.ts-slider {
-  position: absolute;
-  inset: 0;
-  border-radius: 14px;
-  background: #2196f3;
-  overflow: hidden;
-  transition: background 0.4s;
-  /* 深色主题下夜里那半是近黑，不描一道发丝线就融进标题栏了。 */
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.18);
+.ts-icon {
+  grid-area: 1 / 1;
+  width: 16px;
+  height: 16px;
+  display: block;
 }
 
-.theme-switch.is-dark .ts-slider {
-  background: #0b0b0b;
+:root[data-theme="dark"] .ts-sun {
+  display: none;
 }
 
-.ts-sun-moon {
-  position: absolute;
-  left: 2px;
-  bottom: 2px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #ffe14d;
-  transition: transform 0.4s, background 0.4s;
-  z-index: 1;
-}
-
-.theme-switch.is-dark .ts-sun-moon {
-  transform: translateX(10px);
-  background: #ffffff;
-}
-
-.ts-moon-dot {
-  position: absolute;
-  fill: #8a8a8a;
-  opacity: 0;
-  transition: 0.4s;
-  z-index: 4;
-}
-
-.theme-switch.is-dark .ts-moon-dot {
-  opacity: 1;
-}
-
-.ts-moon-dot-1 {
-  left: 4px;
-  top: 1px;
-  width: 2px;
-  height: 2px;
-}
-
-.ts-moon-dot-2 {
-  left: 0.6px;
-  top: 4px;
-  width: 4px;
-  height: 4px;
-}
-
-.ts-moon-dot-3 {
-  left: 6px;
-  top: 7px;
-  width: 1px;
-  height: 1px;
-}
-
-.ts-ray {
-  position: absolute;
-  fill: #ffffff;
-  opacity: 0.1;
-  z-index: -1;
-}
-
-.ts-ray-1 {
-  left: -3px;
-  top: -3px;
-  width: 17px;
-  height: 17px;
-}
-
-.ts-ray-2 {
-  left: -50%;
-  top: -50%;
-  width: 21px;
-  height: 21px;
-}
-
-.ts-ray-3 {
-  left: -7px;
-  top: -7px;
-  width: 23px;
-  height: 23px;
-}
-
-.ts-cloud {
-  position: absolute;
-  fill: #ffffff;
-  opacity: 0.72;
-  transition: opacity 0.4s;
-}
-
-/* 夜间滑块移到右边，云本来就会被裁掉；直接隐去，别在边缘留一条白边。 */
-.theme-switch.is-dark .ts-cloud {
-  opacity: 0;
-}
-
-.ts-cloud-dark {
-  fill: #d8d8d8;
-}
-
-.ts-cloud-light {
-  fill: #f2f2f2;
-}
-
-.ts-cloud-1 {
-  left: 11px;
-  top: 5px;
-  width: 7px;
-}
-
-.ts-cloud-2 {
-  left: 14px;
-  top: 3px;
-  width: 5px;
-}
-
-.ts-cloud-3 {
-  left: 9px;
-  top: 8px;
-  width: 6px;
-}
-
-.ts-cloud-4 {
-  left: 12px;
-  top: 6px;
-  width: 7px;
-}
-
-.ts-cloud-5 {
-  left: 17px;
-  top: 6px;
-  width: 4px;
-}
-
-.ts-cloud-6 {
-  left: 10px;
-  top: 9px;
-  width: 6px;
-}
-
-.ts-stars {
-  position: absolute;
-  inset: 0;
-  transform: translateY(-12px);
-  opacity: 0;
-  transition: 0.4s;
-  pointer-events: none;
-}
-
-.theme-switch.is-dark .ts-stars {
-  transform: translateY(0);
-  opacity: 1;
-}
-
-.ts-star {
-  position: absolute;
-  fill: #ffffff;
-  transition: 0.4s;
-}
-
-.ts-star-1 {
-  width: 8px;
-  top: 1px;
-  left: 1px;
-}
-
-.ts-star-2 {
-  width: 2px;
-  top: 6px;
-  left: 1px;
-}
-
-.ts-star-3 {
-  width: 4px;
-  top: 8px;
-  left: 4px;
-}
-
-.ts-star-4 {
-  width: 7px;
-  top: 0;
-  left: 7px;
+:root[data-theme="light"] .ts-moon {
+  display: none;
 }
 
 .tb-caption {
@@ -458,8 +276,9 @@
 .side {
   display: flex;
   flex-direction: column;
-  border-right: 0.5px solid var(--ui-line-soft);
-  padding: 64px 36px 12px;
+  /* 分区靠底色差，不画线：侧栏比内容区深一档，边界自己就出来了。 */
+  background: var(--ui-stage);
+  padding: 60px 16px 12px;
   min-height: 0;
 }
 
@@ -475,23 +294,24 @@
 .side-nav {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .nav {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 44px;
+  gap: 10px;
+  height: 38px;
   font: inherit;
-  font-size: 14.5px;
+  font-size: 14px;
   color: var(--text-secondary);
   background: transparent;
   border: 0;
-  padding: 0 12px;
-  border-radius: 12px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
   cursor: pointer;
   text-align: left;
+  transition: background var(--motion-fade) var(--ease), color var(--motion-fade) var(--ease);
 }
 
 .nav:hover {
@@ -499,18 +319,18 @@
   color: var(--text-primary);
 }
 
-/* 选中态是一块实心绿，和主按钮同一个值。
-   原来那条从亮绿扫到深绿再扫到卡片的渐变，让侧栏看起来像另一种绿；外圈 18px 的光晕
-   又把它衬成荧光。两样都去掉，只留底色。 */
+/* 选中态是一块浅灰，不是实心绿。左侧那条 2px 的竖条只负责「你在哪」，
+   不参与配色——旁边已经有一个绿色计数徽标，再加绿色就吵了。 */
 .nav.on {
-  background: var(--accent-green);
-  color: var(--on-accent);
-  font-weight: 600;
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  font-weight: 500;
+  box-shadow: inset 2px 0 0 var(--text-primary);
 }
 
 .nav-badge {
   margin-left: auto;
-  font-size: 10.5px;
+  font-size: 12px;
   font-style: normal;
   color: var(--accent-orange);
   background: var(--ui-inset);
@@ -524,7 +344,7 @@
   margin-top: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   padding: 16px 0 14px;
   border-top: 0.5px solid var(--ui-line-soft);
 }
@@ -539,7 +359,7 @@
 .side-id .mark {
   width: 21px;
   height: 21px;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 
 .side-name {
@@ -559,21 +379,37 @@
 }
 
 .page {
-  padding: 0 48px 24px;
+  padding: 16px 32px 24px;
+}
+
+/* 设置、关于这类表单页限宽：一行横跨 850px 时，标签在左、控件在右，
+   中间全是空的，读一行要横着扫。
+   flex 是给空状态用的：那块要在剩余高度里居中，不是贴在页头下面。 */
+.page.narrow {
+  max-width: 760px;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.page.narrow > .empty {
+  flex: 1;
+  justify-content: center;
+  padding-bottom: 72px;
 }
 
 .page.split {
   display: grid;
-  grid-template-columns: 380px 1fr;
-  gap: 20px;
-  padding: 12px 48px 32px;
+  grid-template-columns: 360px 1fr;
+  gap: 24px;
+  padding: 16px 32px 28px;
   height: 100%;
   box-sizing: border-box;
   min-height: 0;
 }
 
 .page-head {
-  margin: 2px 0 16px;
+  margin: 0 0 20px;
 }
 
 .page-head h1 {
@@ -584,10 +420,10 @@
 }
 
 .page-head p {
-  margin: 4px 0 0;
+  margin: 6px 0 0;
   font-size: 12px;
   line-height: 1.55;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   max-width: 640px;
 }
 
@@ -630,17 +466,19 @@
 }
 
 /* 列表末尾的添加入口：与一行共享同宽同高，虚线框 + 加号，一眼看出是“加一条”。 */
+/* 添加入口：静止时只有一个加号，悬停才浮出边界。之前默认就带一圈描边，
+   看起来像一个空输入框。 */
 .row-add {
   width: 100%;
-  height: 44px;
+  height: 40px;
   box-sizing: border-box;
-  margin-top: 6px;
+  margin-top: 8px;
   display: grid;
   place-items: center;
-  border: 1px dashed var(--border-strong);
+  border: var(--hairline) solid transparent;
   border-radius: var(--radius-control);
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--text-faint);
   cursor: pointer;
   transition:
     border-color var(--motion-fade) var(--ease),
@@ -649,20 +487,19 @@
 }
 
 .row-add:hover {
-  border-color: var(--text-faint);
-  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
   color: var(--text-secondary);
 }
 
 .row-wrap.on .row {
-  background: var(--surface-card);
+  background: var(--surface-hover);
 }
 
 .detail {
   background: var(--surface-card);
   border-radius: var(--radius-card);
   padding: 24px;
-  box-shadow: inset 0 0 0 0.5px var(--border-subtle);
   overflow-y: auto;
   min-height: 0;
 }
@@ -680,14 +517,14 @@
 
 .detail-sub {
   margin-top: 3px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
 
 .detail-note {
   margin-top: 12px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
   padding: 8px 10px;
   border-radius: var(--radius-control);
@@ -695,22 +532,24 @@
   box-shadow: inset 0 0 0 0.5px var(--ui-track);
 }
 
+/* 三列指标：不套小卡片，只画上下两条极淡的分隔线 + 列间竖线。
+   之前每格都有自己的底色，卡片里再长三个卡片，是「套娃感」的主要来源。 */
 .metrics {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 1px;
-  margin: 16px 0 14px;
-  background: var(--ui-line-soft);
-  border-top: 0.5px solid var(--ui-line-soft);
-  border-bottom: 0.5px solid var(--ui-line-soft);
+  margin: 20px 0;
+  border-top: var(--hairline) solid var(--border-subtle);
+  border-bottom: var(--hairline) solid var(--border-subtle);
 }
 
-/* 左右各留同样的内缩，三组往中间收：首尾两格贴的是内缩线，不是外框线。
-   内缩按格子宽度给到 32，两侧仍然相等，中列依旧落在整块中线上。 */
 .metric {
-  background: var(--bg-base);
-  padding: 10px 32px;
+  background: transparent;
+  padding: 14px 20px;
   min-width: 0;
+}
+
+.metric + .metric {
+  border-left: var(--hairline) solid var(--border-subtle);
 }
 
 /* ── 容量同心环 ──────────────────────────────────────────────────
@@ -732,12 +571,12 @@
 .ring-track {
   fill: none;
   stroke: var(--ui-track);
-  stroke-width: 9;
+  stroke-width: 7;
 }
 
 .ring-arc {
   fill: none;
-  stroke-width: 9;
+  stroke-width: 7;
   stroke-linecap: round;
 }
 
@@ -760,14 +599,15 @@
 .ring-v {
   fill: var(--text-primary);
   font-family: var(--font-numeric);
-  font-size: 25px;
-  font-weight: 900;
+  font-size: 22px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
 }
 
 .ring-u {
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 500;
   fill: var(--text-tertiary);
 }
 
@@ -786,7 +626,7 @@
   gap: 8px;
   /* 与上面键值行同一套行距：11 号字、1.5 行高、上下各 4 —— 两块的节奏才连得上。 */
   padding: 4px 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--text-secondary);
 }
@@ -818,54 +658,48 @@
 }
 
 /* 三列等宽，所以中列的中心就是整块的中线。 */
-.metric:nth-child(1) {
+/* 三列统一左对齐：标签与数值成组，读起来像一行行数据；
+   之前中间列居中、第三列右对齐，三列三种排法，眼睛要来回找基线。 */
+.metric {
   text-align: left;
 }
 
-.metric:nth-child(2) {
-  text-align: center;
-}
-
-.metric:nth-child(3) {
-  text-align: right;
-}
-
 .metric-k {
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-faint);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--text-tertiary);
 }
 
 .metric-v {
+  margin-top: 2px;
   font-family: var(--font-numeric);
-  font-weight: 900;
-  font-size: 26px;
-  line-height: 30px;
+  font-weight: 600;
+  font-size: 22px;
+  line-height: 26px;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
   white-space: nowrap;
   overflow: hidden;
 }
 
 .metric-v span {
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--text-tertiary);
   margin-left: 3px;
 }
 
+/* 迷你折线：不套卡片，只一条顶线把它和上面的指标分开。 */
 .spark-card {
-  background: var(--bg-base);
-  border-radius: 14px;
-  padding: 10px 12px 8px;
-  box-shadow: inset 0 0 0 0.5px var(--ui-track);
+  margin-top: 4px;
+  padding: 12px 0 4px;
+  border-top: var(--hairline) solid var(--border-subtle);
 }
 
 .spark-head {
   display: flex;
   align-items: center;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
   margin-bottom: 4px;
 }
@@ -916,7 +750,7 @@
 .spark-axis {
   display: flex;
   justify-content: space-between;
-  font-size: 9.5px;
+  font-size: 12px;
   color: var(--text-faint);
   margin-top: 2px;
   font-variant-numeric: tabular-nums;
@@ -928,7 +762,7 @@
   justify-content: flex-end;
   align-items: center;
   gap: 8px;
-  margin: 16px 0 4px;
+  margin: 20px 0;
 }
 
 /* ── 工具栏胶囊 ────────────────────────────────────────────────
@@ -938,7 +772,7 @@
    起始 scale(0.82) 与 translateY(-2px)、时长 0.3s（缓动用默认 ease，
    他们只写 duration，没有自定义曲线）。 */
 .act-pill {
-  --pill-d: 34px;
+  --pill-d: 32px;
   /* 不许被压：一排按钮总宽超过容器时，flex 默认会把它们均匀压窄，
      压窄又改回 hover 判定，就成了来回抽动的抖动。 */
   flex: none;
@@ -951,18 +785,14 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background-color: color-mix(in srgb, var(--surface-raised) 72%, transparent);
-  backdrop-filter: blur(20px) saturate(150%);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 12%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--text-primary) 16%, transparent),
-    2px 3px 4px color-mix(in srgb, var(--ui-track) 30%, transparent),
-    0 0 2px color-mix(in srgb, var(--ui-track) 25%, transparent);
-  color: color-mix(in srgb, var(--text-secondary) 68%, transparent);
-  font-weight: 600;
+  /* 扁平：没有玻璃拟态、没有内描边、没有彩色投影。悬停才浮出底色，
+     这排按钮在静止时应该退成图标，而不是五个塑料圆片。 */
+  background: transparent;
+  color: var(--text-tertiary);
+  font-weight: 500;
   cursor: pointer;
   overflow: hidden;
-  transition-duration: 0.3s;
+  transition-duration: 0.24s;
 }
 
 .act-pill > span {
@@ -982,7 +812,9 @@
     calc(var(--label-w, 44px) + var(--pill-d) * 0.6)
   );
   border-radius: var(--pill-d);
-  transition-duration: 0.3s;
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  transition-duration: 0.24s;
 }
 
 /* 图标只下移、不改尺寸。原来跟着把宽也放大到直径，宽和 transform 两条动画
@@ -1053,7 +885,7 @@
   justify-content: space-between;
   gap: 16px;
   padding: 4px 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   border-bottom: 0.5px solid var(--ui-line-soft);
 }
@@ -1079,7 +911,7 @@
 }
 
 .events-head {
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--text-faint);
@@ -1089,8 +921,8 @@
 .event {
   display: grid;
   grid-template-columns: 62px 1fr auto;
-  gap: 10px;
-  font-size: 11px;
+  gap: 12px;
+  font-size: 12px;
   color: var(--text-tertiary);
   padding: 4px 0;
   font-variant-numeric: tabular-nums;
@@ -1118,10 +950,10 @@
 
 .stat-row {
   display: flex;
-  gap: 1px;
-  margin: 18px 0;
-  border-top: 0.5px solid var(--ui-line-soft);
-  border-bottom: 0.5px solid var(--ui-line-soft);
+  gap: 4px;
+  margin: 24px 0;
+  border-top: var(--hairline) solid var(--border-subtle);
+  border-bottom: var(--hairline) solid var(--border-subtle);
 }
 
 .stat {
@@ -1130,31 +962,32 @@
 }
 
 .stat-k {
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-faint);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--text-tertiary);
 }
 
 .stat-v {
+  margin-top: 2px;
   font-family: var(--font-numeric);
-  font-weight: 900;
-  font-size: 28px;
-  line-height: 32px;
+  font-weight: 600;
+  font-size: 22px;
+  line-height: 26px;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
 }
 
 .stat-v span {
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--text-tertiary);
   margin-left: 3px;
 }
 
 .stat-v.small {
-  font-family: var(--font-ui);
-  font-size: 13px;
-  line-height: 32px;
+  font-family: var(--font-numeric);
+  font-size: 15px;
+  line-height: 26px;
   font-weight: 500;
   color: var(--text-secondary);
   letter-spacing: 0;
@@ -1163,23 +996,22 @@
 .tl {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11.5px;
+  font-size: 13px;
 }
 
 .tl th {
   text-align: left;
   font-weight: 500;
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  padding: 0 10px 8px;
-  border-bottom: 0.5px solid var(--ui-line-soft);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--text-tertiary);
+  padding: 0 10px 10px;
+  border-bottom: var(--hairline) solid var(--border-subtle);
 }
 
 .tl td {
-  padding: 9px 10px;
-  border-bottom: 0.5px solid var(--ui-line-soft);
+  padding: 10px;
+  border-bottom: var(--hairline) solid var(--ui-line-soft);
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
@@ -1219,7 +1051,7 @@
 }
 
 .doctor-target {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 
@@ -1230,7 +1062,7 @@
 }
 
 .doctor-host {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
@@ -1260,7 +1092,7 @@
   border-radius: 999px;
   display: grid;
   place-items: center;
-  font-size: 11px;
+  font-size: 12px;
   box-shadow: inset 0 0 0 0.5px var(--ui-track);
   color: var(--text-faint);
 }
@@ -1276,18 +1108,18 @@
 }
 
 .step-t {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-primary);
 }
 
 .step-d {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
   margin-top: 2px;
 }
 
 .step-r {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-faint);
 }
 
@@ -1322,24 +1154,25 @@
 
 /* ── 设置 ─────────────────────────────────────────────────────── */
 
+/* 组之间 32，组内行距 12：组间距是组内距的两倍以上，归属靠留白而不是线。 */
 .set-group {
-  margin-top: 20px;
+  margin-top: 32px;
 }
 
 .set-label {
-  font-size: 10px;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  margin-bottom: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+  margin-bottom: 8px;
 }
 
 .set-row {
   display: flex;
   align-items: center;
-  gap: 20px;
-  padding: 12px 0;
-  border-bottom: 0.5px solid var(--ui-line-soft);
+  gap: 24px;
+  padding: 14px 0;
+  border-bottom: var(--hairline) solid var(--ui-line-soft);
 }
 
 .set-main {
@@ -1347,11 +1180,11 @@
 }
 
 .set-k {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .set-d {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--text-tertiary);
   margin-top: 3px;
@@ -1370,9 +1203,10 @@
   gap: 8px;
 }
 
+/* 「已启用」是常量状态，不是刚刚发生的成功事件：用中性色，不占绿色。 */
 .set-state {
-  font-size: 11.5px;
-  color: var(--accent-green);
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
 .set-state.off {
@@ -1412,7 +1246,7 @@
 
 .about-v {
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }
@@ -1461,14 +1295,14 @@
 }
 
 .field span {
-  font-size: 10.5px;
+  font-size: 12px;
   letter-spacing: 0.04em;
   color: var(--text-faint);
 }
 
 .field input {
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-primary);
   background: var(--ui-line-soft);
   border: 0.5px solid var(--ui-track);
@@ -1489,7 +1323,7 @@
 
 .form-note {
   margin: 12px 0 0;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--text-faint);
   max-width: 640px;
@@ -1505,7 +1339,7 @@
 .spark-axis,
 .nav-badge,
 .row-addr {
-  font-size: 11px;
+  font-size: 12px;
 }
 
 /* 说明、标签与元数据 */
@@ -1588,7 +1422,7 @@
 .about-card h2,
 .about-primary,
 .fb-text {
-  font-size: 14px;
+  font-size: 15px;
 }
 
 .nav,

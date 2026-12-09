@@ -525,7 +525,20 @@ function timelineView(model) {
 function doctorView(model) {
   const d = model.doctor;
   if (!d) {
-    return `<div class="page"><div class="page-head"><h1>诊断</h1><p>选中一个共享，看它停在哪一步。</p></div></div>`;
+    // 空状态：说清这一步该做什么，并给一个能立刻走的按钮。
+    return `
+      <div class="page narrow">
+        <div class="page-head">
+          <h1>诊断</h1>
+          <p>连不上时先分清停在哪一步：名字、端口、共享名、凭据。</p>
+        </div>
+        <div class="empty">
+          <div class="empty-mark">${ICONS.doctor}</div>
+          <div class="empty-title">还没选中共享</div>
+          <p class="empty-text">在「共享」列表里点一条，回来这里就会按四步查一遍。</p>
+          <button class="btn primary" data-view="shares">去共享列表</button>
+        </div>
+      </div>`;
   }
   const mark = { ok: "✓", fail: "✗", skip: "—", hang: "!" };
   return `
@@ -594,7 +607,7 @@ function lockControlHTML(lock) {
 
 function settingsView(model) {
   return `
-    <div class="page">
+    <div class="page narrow">
       <div class="page-head">
         <h1>设置</h1>
         <p>配置是唯一来源：改完保存立刻生效。探测不读界面里的任何东西。</p>
@@ -638,7 +651,7 @@ function settingsView(model) {
 function aboutView(model) {
   const mac = model.platform !== "windows";
   return `
-    <div class="page">
+    <div class="page narrow">
       <div class="page-head">
         <h1>关于</h1>
         <p>版本、文件位置与许可。</p>
@@ -927,30 +940,9 @@ function feedbackOverlayHTML() {
    云与星放在滑块内部，跟着滑块一起位移。装饰不跑循环动画——这一块会随巡检重绘，
    循环动画每次重建都会从头开始，看起来像在抖。 */
 function themeTrackHTML(dark) {
-  const circle = (cls) =>
-    `<svg class="${cls}" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="50"/></svg>`;
-  const star = (n) =>
-    `<svg class="ts-star ts-star-${n}" viewBox="0 0 20 20" aria-hidden="true"><path d="M 0 10 C 10 10,10 10 ,0 10 C 10 10 , 10 10 , 10 20 C 10 10 , 10 10 , 20 10 C 10 10 , 10 10 , 10 0 C 10 10,10 10 ,0 10 Z"/></svg>`;
-  return `
-    <span class="theme-switch ${dark ? "is-dark" : ""}">
-      <span class="ts-slider">
-        <span class="ts-sun-moon">
-          ${circle("ts-moon-dot ts-moon-dot-1")}
-          ${circle("ts-moon-dot ts-moon-dot-2")}
-          ${circle("ts-moon-dot ts-moon-dot-3")}
-          ${circle("ts-ray ts-ray-1")}
-          ${circle("ts-ray ts-ray-2")}
-          ${circle("ts-ray ts-ray-3")}
-          ${circle("ts-cloud ts-cloud-dark ts-cloud-1")}
-          ${circle("ts-cloud ts-cloud-dark ts-cloud-2")}
-          ${circle("ts-cloud ts-cloud-dark ts-cloud-3")}
-          ${circle("ts-cloud ts-cloud-light ts-cloud-4")}
-          ${circle("ts-cloud ts-cloud-light ts-cloud-5")}
-          ${circle("ts-cloud ts-cloud-light ts-cloud-6")}
-        </span>
-        <span class="ts-stars">${star(1)}${star(2)}${star(3)}${star(4)}</span>
-      </span>
-    </span>`;
+  const moon = `<svg class="ts-icon ts-moon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.4 9.9A5.9 5.9 0 0 1 6.1 2.6 5.9 5.9 0 1 0 13.4 9.9Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
+  const sun = `<svg class="ts-icon ts-sun" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.4v1.5M8 13.1v1.5M1.4 8h1.5M13.1 8h1.5M3.3 3.3l1.1 1.1M11.6 11.6l1.1 1.1M12.7 3.3l-1.1 1.1M4.4 11.6l-1.1 1.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`;
+  return `<span class="theme-switch ${dark ? "is-dark" : ""}">${moon}${sun}</span>`;
 }
 
 function windowHTML(model, view) {

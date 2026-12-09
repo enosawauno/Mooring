@@ -19,7 +19,7 @@
 .mark {
   width: 18px;
   height: 18px;
-  border-radius: 5px;
+  border-radius: 8px;
   background: var(--accent-green-fill);
   color: var(--on-accent);
   display: grid;
@@ -58,10 +58,10 @@
 
 .btn {
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   padding: 8px 14px;
   border-radius: var(--radius-control);
-  border: 0.5px solid var(--border-strong);
+  border: var(--hairline) solid var(--border-strong);
   background: var(--button-grey);
   color: var(--text-primary);
   cursor: pointer;
@@ -72,20 +72,21 @@
   background: var(--surface-hover);
 }
 
+/* 主按钮是中性高对比，不是品牌绿：绿色只留给状态。
+   一个页面里只该有一个这样的实心块。 */
 .btn.primary {
-  background: var(--accent-green-fill);
-  color: var(--on-accent);
-  border-color: var(--accent-green-edge);
+  background: var(--btn-solid-bg);
+  color: var(--btn-solid-fg);
+  border-color: var(--btn-solid-edge);
   font-weight: 500;
 }
 
-/* 悬停只压一档明度，不换色相：绿色只有一个值，换成第二个绿就成了两套品牌色。 */
 .btn.primary:hover {
-  background: color-mix(in srgb, var(--accent-green) 88%, var(--on-accent));
+  background: var(--btn-solid-hover);
 }
 
 .btn.small {
-  font-size: 11.5px;
+  font-size: 12px;
   padding: 5px 11px;
 }
 
@@ -148,15 +149,15 @@
 
 .seg {
   display: inline-flex;
-  gap: 2px;
+  gap: 4px;
   padding: 2px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--ui-line-soft);
 }
 
 .seg button {
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   padding: 5px 12px;
   border: 0;
   border-radius: 8px;
@@ -179,18 +180,19 @@
 
 .row {
   display: grid;
-  grid-template-columns: 3px 1fr auto;
-  gap: 11px;
+  grid-template-columns: 2px 1fr auto;
+  gap: 12px;
   align-items: center;
-  padding: 9px 10px;
+  padding: 12px 10px;
   border-radius: var(--radius-control);
   cursor: default;
   transition: background var(--motion-fade) var(--ease);
 }
 
+/* 悬停只提一档：选中态用的就是这个色，悬停再深一档两者就分不开了。 */
 .row:hover,
 .row:focus-visible {
-  background: var(--surface-hover);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
 }
 
 /* 行左缘的拖拽手柄：平时隐着，悬停整行才露出六个方块，只有按住它才能拖。
@@ -210,7 +212,7 @@
   display: grid;
   grid-template-columns: repeat(2, 3px);
   grid-template-rows: repeat(3, 3px);
-  gap: 3px;
+  gap: 4px;
   place-content: center;
   color: var(--text-faint);
   opacity: 0;
@@ -263,13 +265,15 @@ body.is-row-dragging {
   user-select: none;
 }
 
+/* 状态条：2px 圆角细条。细一点、暗一点，它只是状态提示，不是装饰。 */
 .row .bar {
-  width: 3px;
+  width: 2px;
   height: auto;
   align-self: stretch;
-  margin: 2px 0;
-  border-radius: 2px;
+  margin: 3px 0;
+  border-radius: 999px;
   background: currentColor;
+  opacity: 0.85;
 }
 
 .row.s-unmoored .bar {
@@ -283,21 +287,24 @@ body.is-row-dragging {
 .row-line {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
+/* 行标题固定主文本色：行的类名带状态色（s-moored 等），不显式指定的话
+   标题、地址会被整行继承成绿/蓝/红——一屏五个彩色名字，比什么都吵。 */
 .row-title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
+  color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .row-addr {
-  font-size: 10.5px;
-  color: var(--text-faint);
+  font-size: 12px;
+  color: var(--text-tertiary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -305,9 +312,9 @@ body.is-row-dragging {
 }
 
 .row-sub {
-  margin-top: 2px;
-  font-size: 11.5px;
-  line-height: 1.35;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -319,18 +326,52 @@ body.is-row-dragging {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 5px;
+  gap: 6px;
 }
 
+/* 状态用「颜色 + 圆点」两条通道：只有颜色的话，色弱用户读不出已挂载与断开；
+   只有文字的话，一列灰字又要逐行读。点 6px，面积仍然很小。 */
 .row-state {
-  font-size: 10.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  letter-spacing: 0.02em;
+}
+
+.row-state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.row.s-moored .row-state {
+  color: var(--state-moored);
+}
+
+.row.s-hauling .row-state {
+  color: var(--state-hauling);
+}
+
+.row.s-adrift .row-state {
+  color: var(--state-adrift);
+}
+
+.row.s-snagged .row-state {
+  color: var(--state-snagged);
+}
+
+.row.s-unmoored .row-state {
   color: var(--text-faint);
-  letter-spacing: 0.03em;
 }
 
 .row-act {
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   padding: 3px 9px;
   border-radius: var(--ui-chip);
   border: 0.5px solid var(--border-strong);
@@ -357,19 +398,22 @@ body.is-row-dragging {
   opacity: 1;
 }
 
+/* 容量条：2px 胶囊。它表达的是「用了多少」，不该看起来像一条分隔线，
+   所以轨道压到几乎看不见，只有填充段显色。 */
 .meter {
-  margin-top: 6px;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--meter-track);
+  margin-top: 8px;
+  height: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--meter-track) 60%, transparent);
   overflow: hidden;
 }
 
 .meter i {
   display: block;
-  height: 3px;
-  border-radius: 2px;
+  height: 2px;
+  border-radius: 999px;
   background: currentColor;
+  opacity: 0.5;
 }
 
 .row.s-moored .meter i {
@@ -397,13 +441,13 @@ body.is-row-dragging {
 .panel-head {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 12px;
   padding: 14px 14px 10px;
 }
 
 .head-summary {
   margin-left: auto;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
@@ -419,7 +463,7 @@ body.is-row-dragging {
 
 .state-meter {
   display: flex;
-  gap: 2px;
+  gap: 4px;
   height: 3px;
   margin: 0 14px;
   border-radius: 2px;
@@ -449,7 +493,7 @@ body.is-row-dragging {
   align-items: center;
   gap: 6px;
   padding: 8px 10px 4px;
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--text-faint);
@@ -478,34 +522,49 @@ body.is-row-dragging {
 
 .panel-foot-note {
   padding: 0 12px 12px;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--text-faint);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
+/* 空状态：图标放进一枚浅底方块里，整块在容器里居中留白。
+   之前图标是一枚裸字形，缩在标题上方像掉了个标点。 */
 .empty {
-  padding: 22px 26px 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 56px 24px 48px;
   text-align: center;
 }
 
 .empty-mark {
-  color: var(--text-faint);
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-control);
+  background: var(--ui-inset);
+  color: var(--text-tertiary);
   display: grid;
   place-items: center;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
+}
+
+.empty-mark svg {
+  width: 22px;
+  height: 22px;
 }
 
 .empty-title {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
 }
 
 .empty-text {
-  font-size: 11.5px;
-  line-height: 1.55;
+  max-width: 420px;
+  font-size: 12px;
+  line-height: 1.65;
   color: var(--text-tertiary);
-  margin: 8px 0 16px;
+  margin: 8px 0 20px;
 }
 
 .empty .btn + .btn {
@@ -517,19 +576,19 @@ body.is-row-dragging {
 .banner {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   margin: 8px 10px 2px;
   padding: 8px 10px;
   border-radius: var(--radius-control);
   background: var(--banner-warn-bg);
   box-shadow: inset 2px 0 0 var(--accent-orange);
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.45;
   color: var(--text-tertiary);
 }
 
 .banner b {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--accent-orange);
 }
@@ -538,7 +597,7 @@ body.is-row-dragging {
   height: 56px;
   display: grid;
   place-items: center;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-faint);
 }
 
@@ -672,7 +731,7 @@ body.is-row-dragging {
   height: 32px;
   box-sizing: border-box;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-primary);
   background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
@@ -705,7 +764,7 @@ body.is-row-dragging {
   right: 12px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
   pointer-events: none;
 }
@@ -732,7 +791,7 @@ body.is-row-dragging {
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-tertiary);
   cursor: pointer;
@@ -780,7 +839,7 @@ body.is-row-dragging {
 
 .add-scan-note {
   padding: 8px 10px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 
@@ -793,11 +852,11 @@ body.is-row-dragging {
   width: 100%;
   padding: 7px 9px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-primary);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
@@ -819,7 +878,7 @@ body.is-row-dragging {
 
 .add-error {
   min-height: 16px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--accent-orange);
 }
@@ -981,7 +1040,7 @@ body.is-row-dragging {
   border: 0;
   background: transparent;
   color: var(--text-secondary);
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
   padding: 0;
 }
@@ -1032,7 +1091,7 @@ body.is-row-dragging {
   margin-top: 8px;
   min-height: 0;
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .fb-atts {
@@ -1052,7 +1111,7 @@ body.is-row-dragging {
 .fb-att-name {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1062,13 +1121,13 @@ body.is-row-dragging {
 .fb-att-size {
   margin: 0 10px;
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
 .fb-att-remove {
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   padding: 3px 9px;
   border: 0;
   border-radius: var(--radius-control);
@@ -1086,7 +1145,7 @@ body.is-row-dragging {
   align-items: center;
   gap: 8px;
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -1100,7 +1159,7 @@ body.is-row-dragging {
   padding: 0;
   color: var(--accent-green);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -1119,7 +1178,7 @@ body.is-row-dragging {
 
 .fb-preview-h {
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 12px;
   margin: 6px 0 4px;
 }
 
@@ -1132,7 +1191,7 @@ body.is-row-dragging {
   white-space: pre-wrap;
   word-break: break-word;
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--text-secondary);
 }
@@ -1163,12 +1222,12 @@ body.is-row-dragging {
 .fb-logs-switch {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
 .fb-logs-hint {
   margin: 6px 0 0 28px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-faint);
   white-space: nowrap;
 }
@@ -1185,7 +1244,7 @@ body.is-row-dragging {
 
 /* 与 QV 的 FlatButton 同一组值：12.5 px、内边距 14×7、圆角 10、无描边。 */
 .fb-actions .btn {
-  font-size: 12.5px;
+  font-size: 13px;
   padding: 7px 14px;
   border: 0;
 }
@@ -1244,13 +1303,13 @@ body.is-row-dragging {
 
 .fb-result-id {
   margin-top: 14px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-secondary);
 }
 
 .fb-result-upload {
   margin-top: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 
@@ -1260,7 +1319,7 @@ body.is-row-dragging {
 
 .fb-result-reason {
   margin-top: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-secondary);
   max-width: 100%;
   word-break: break-word;
@@ -1269,7 +1328,7 @@ body.is-row-dragging {
 .fb-pending {
   margin-top: 8px;
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 /* ── 锁屏 ─────────────────────────────────────────────────────────
@@ -1294,7 +1353,7 @@ body.is-row-dragging {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 14px;
+  gap: 16px;
   min-width: 300px;
   padding: 24px 28px 20px;
   border-radius: var(--radius-card);
@@ -1328,7 +1387,7 @@ body.is-row-dragging {
   box-shadow: inset 0 0 0 1px var(--border-strong);
   color: var(--text-primary);
   font-family: var(--font-numeric);
-  font-size: 14px;
+  font-size: 15px;
   letter-spacing: 0.08em;
   text-align: center;
   outline: none;
@@ -1346,7 +1405,7 @@ body.is-row-dragging {
 /* 恢复码本体。选中要能复制，所以 user-select 明确开着。 */
 .lock-code {
   padding: 14px 10px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--ui-inset);
   color: var(--text-primary);
   font-family: var(--font-numeric);
@@ -1360,7 +1419,7 @@ body.is-row-dragging {
 .lock-note {
   margin: -6px 0 0;
   max-width: 340px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
   color: var(--text-tertiary);
 }
@@ -1369,7 +1428,7 @@ body.is-row-dragging {
 .lock-link {
   padding: 4px 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   font: inherit;
   font-size: 12px;
@@ -1385,7 +1444,7 @@ body.is-row-dragging {
 /* 恢复码保存成功的那一行提示，与左贴边的错误提示同位置。 */
 .lock-ok {
   margin-right: auto;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--accent-green);
 }
 
@@ -1434,7 +1493,7 @@ body.is-row-dragging {
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
   min-height: 30px;
 }

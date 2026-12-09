@@ -2,38 +2,49 @@
  * Mooring 主题变量
  * 取自 Mooring 自己的设计规范（docs/design-tokens.md），值与那份文档同源。
  * 两端共用：Tauri 前端直接引入；将来换 SwiftUI 壳时按同一组名字映射。
+ *
+ * 基调：近无彩的深色工具。95% 的面积由中性灰承担，颜色只用来标状态
+ * （已挂载 / 挂载中 / 需处理 / 断开），主按钮走中性高对比而不是品牌色。
+ * 圆角只有两种：窗口与卡片 12，控件 8；药丸只给计数徽标。
+ * 阴影两级，不发光。
  */
 
 :root {
-  /* 表面 */
-  --bg-base: #1a1a1a;
-  --bg-elevated: #1a1a1a;
-  --surface-card: #303030;
-  --surface-hover: #3a3a3a;
-  --surface-raised: #3e3e3e;
-  --border-subtle: #444444;
-  --border-strong: #4a4a4a;
-  --border-glow: #519aff;
+  /* 表面。深色不是纯黑：底色略低于卡片，卡片靠明度差而不是描边浮起。 */
+  --bg-base: #121214;
+  --bg-elevated: #16161a;
+  --surface-card: #1a1a1e;
+  --surface-hover: #232328;
+  --surface-raised: #202025;
+  --border-subtle: #2b2b31;
+  --border-strong: #38383f;
+  --border-glow: #6e90c0;
 
-  /* 文字 */
-  --text-primary: #ffffff;
-  --text-secondary: #b0b0b0;
-  --text-tertiary: #9a9a9a;
-  --text-faint: #6e6e6e;
+  /* 文字。三层足够：主、次、辅助；不用纯白，长盯不刺眼。 */
+  --text-primary: #ededef;
+  --text-secondary: #a0a0a8;
+  --text-tertiary: #78787f;
+  --text-faint: #5c5c63;
 
-  /* 强调。绿色只有一个值：状态、主按钮、选中态共用它，
-     再分出 fill / soft 两档之后，同一个"主按钮"在反馈页和主窗口会是两种绿。 */
-  --accent-green: #1db954;
+  /* 状态色。都退到苔绿 / 灰蓝 / 陶土 / 砖红这一档：能认出来，但不抢画面。
+     它们只用在状态点、行首细条与关键数值上，不用作按钮底色。 */
+  --accent-green: #4f9e77;
   --accent-green-fill: var(--accent-green);
-  --accent-green-edge: #17803f;
-  --accent-blue: #519aff;
-  --accent-orange: #f6a748;
-  --accent-red: #d24747;
-  --accent-red-deep: #a82f2f;
-  --accent-cyan: #4cc9c9;
-  --track-grey: #4e5159;
-  --button-grey: #474747;
-  --on-accent: #0b0b0b;
+  --accent-green-edge: #3c7e5e;
+  --accent-blue: #6e90c0;
+  --accent-orange: #c08a4e;
+  --accent-red: #be6a6a;
+  --accent-red-deep: #9a4d4d;
+  --accent-cyan: #5fa3a3;
+  --track-grey: #33333a;
+  --button-grey: #232328;
+
+  /* 主按钮：中性高对比（近白底 + 近黑字）。绿色退出按钮，只留在状态里。 */
+  --btn-solid-bg: #e7e7ea;
+  --btn-solid-fg: #121214;
+  --btn-solid-edge: #e7e7ea;
+  --btn-solid-hover: #f4f4f6;
+  --on-accent: #121214;
 
   /* 挂载状态 */
   --state-moored: var(--accent-green);
@@ -41,38 +52,43 @@
   --state-hauling: var(--accent-blue);
   --state-snagged: var(--accent-orange);
 
-  /* 浮层与遮罩。亮色下同一组黑会把界面压脏，所以投影单独成套，不跟表面走。 */
-  --shadow-window: 0 24px 60px rgba(0, 0, 0, 0.55);
-  --shadow-panel: 0 18px 44px rgba(0, 0, 0, 0.5);
-  --shadow-toast: 0 10px 28px rgba(0, 0, 0, 0.45);
-  --shadow-menu: 0 12px 28px rgba(0, 0, 0, 0.45);
-  --scrim: rgba(0, 0, 0, 0.5);
+  /* 浮层与遮罩。两级阴影，不发光；深色下阴影本来就弱，浮起主要靠描边。 */
+  --shadow-window: 0 24px 64px rgba(0, 0, 0, 0.55);
+  --shadow-panel: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --shadow-toast: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --scrim: rgba(0, 0, 0, 0.52);
 
   /* 降级横幅的底衬与状态计数的轨道：跟着主题走，不单独写值。 */
   --banner-warn-bg: color-mix(in srgb, var(--accent-orange) 14%, var(--bg-base));
   --meter-track: var(--ui-track);
   --text-count: var(--text-secondary);
 
-  /* 形状 */
+  /* 形状。两种半径：窗口/卡片 12，控件 8。 */
   /* 两端都用自绘窗壳：macOS 已去掉系统边框，半径才会真正露出来。 */
-  --radius-window: 25px;
-  --radius-card: 25px;
-  --radius-control: 10px;
+  --radius-window: 12px;
+  --radius-card: 12px;
+  --radius-control: 8px;
   --hairline: 0.5px;
 
-  /* 间距 */
+  /* 间距（4 的倍数） */
   --padding-page: 24px;
   --padding-card: 20px;
-  --gap-card: 20px;
+  --gap-card: 16px;
 
-  /* 排版 */
+  /* 排版。五档：20 / 15 / 13 / 12 / 11。行高按层级，不写全局 1.5。 */
+  --text-page: 20px;
+  --text-title: 15px;
+  --text-body: 13px;
+  --text-small: 12px;
+  --text-micro: 11px;
   --font-ui: system-ui, -apple-system, "Segoe UI", "PingFang SC",
     "Microsoft YaHei", sans-serif;
-  --font-numeric: "Arial Black", "Helvetica Neue", "PingFang SC", system-ui,
-    sans-serif;
-  --numeric-size: 40px;
-  --numeric-unit: 17px;
-  --numeric-line: 44px;
+  /* 数字用等宽：容量、延迟、计数对齐得上，仪表感来自对齐而不是字重。 */
+  --font-numeric: ui-monospace, "SF Mono", "Menlo", "Consolas", monospace;
+  --numeric-size: 34px;
+  --numeric-unit: 14px;
+  --numeric-line: 38px;
 
   /* 动效 */
   --motion-fade: 140ms;
@@ -82,53 +98,55 @@
 
 /*
  * 亮色是显式选择，默认仍是深色。整组换值，组件不写第二套规则。
- * 浅底上品牌绿作文字只有约 2:1，所以压深到 #17803f；主按钮底仍用 #1e9e53，
- * 配近黑字——白字在这个绿上同样不够。
+ * 浅底用 #ebebed 而不是纯白：白卡片长期盯会发刺，层次改由一档明度差加发丝线承担。
  */
 :root[data-theme="light"] {
-  /* 表面。整组压到 #e7e7eb 一带：纯白卡片加 #f4f4f6 底在长时间盯着时发刺，
-     卡片只比底亮一档，层次靠发丝线而不是亮度差。 */
-  --bg-base: #e7e7eb;
-  --bg-elevated: #e7e7eb;
-  --surface-card: #f2f2f5;
-  --surface-hover: #e0e0e6;
-  --surface-raised: #f7f7fa;
-  --border-subtle: #d9d9e0;
-  --border-strong: #cbcbd3;
-  --border-glow: #2f6fd0;
+  --bg-base: #ebebed;
+  --bg-elevated: #f3f3f4;
+  --surface-card: #f8f8f9;
+  --surface-hover: #e2e2e5;
+  --surface-raised: #ffffff;
+  --border-subtle: #dedee2;
+  --border-strong: #c6c6cc;
+  --border-glow: #3f6690;
 
-  /* 文字 */
-  --text-primary: #1e1e23;
-  --text-secondary: #4f4f57;
-  --text-tertiary: #61616a;
-  --text-faint: #6e6e78;
+  --text-primary: #1a1a1d;
+  --text-secondary: #55555c;
+  --text-tertiary: #6b6b72;
+  --text-faint: #8a8a91;
 
-  /* 强调 */
-  --accent-green: #17803f;
-  --accent-green-fill: #1e9e53;
-  --accent-green-edge: #17803f;
-  --accent-blue: #2f6fd0;
-  --accent-orange: #b26a00;
-  --accent-red: #b03a3a;
-  --accent-red-deep: #8c2625;
-  --accent-cyan: #2b8f8f;
-  --track-grey: #d2d2da;
-  --button-grey: #e3e3ea;
+  --accent-green: #2e7a55;
+  --accent-green-fill: var(--accent-green);
+  --accent-green-edge: #26664a;
+  --accent-blue: #3f6690;
+  --accent-orange: #8a5a22;
+  --accent-red: #9e4646;
+  --accent-red-deep: #7d3535;
+  --accent-cyan: #2e7a7a;
+  --track-grey: #cfcfd5;
+  --button-grey: #e6e6ea;
 
-  /* 投影在浅底上要淡一档，遮罩也跟着收；横幅底衬换成暖白。 */
-  --shadow-window: 0 24px 60px rgba(20, 20, 24, 0.24);
-  --shadow-panel: 0 18px 44px rgba(20, 20, 24, 0.2);
-  --shadow-toast: 0 10px 28px rgba(20, 20, 24, 0.16);
-  --shadow-menu: 0 12px 28px rgba(20, 20, 24, 0.16);
-  --scrim: rgba(20, 20, 24, 0.3);
-  --banner-warn-bg: #fdf1e2;
+  /* 浅底上的主按钮反过来：近黑底 + 白字。 */
+  --btn-solid-bg: #1f1f23;
+  --btn-solid-fg: #ffffff;
+  --btn-solid-edge: #1f1f23;
+  --btn-solid-hover: #33333a;
+  --on-accent: #ffffff;
 
-  /* 界面中性色。亮底上发丝线要比卡片深一档才看得见，浮层靠描边而不是明度分层。 */
-  --ui-line: #d5d5dc;
-  --ui-line-soft: #dfdfe6;
-  --ui-track: #d2d2da;
-  --ui-stage: #e0e0e5;
-  --ui-inset: #e9e9ee;
+  /* 投影在浅底上淡两档，遮罩也跟着收。 */
+  --shadow-window: 0 24px 64px rgba(20, 20, 24, 0.18);
+  --shadow-panel: 0 12px 32px rgba(20, 20, 24, 0.14);
+  --shadow-toast: 0 8px 24px rgba(20, 20, 24, 0.12);
+  --shadow-menu: 0 8px 24px rgba(20, 20, 24, 0.12);
+  --scrim: rgba(20, 20, 24, 0.32);
+  --banner-warn-bg: #f7efe3;
+
+  /* 界面中性色。浅底上发丝线要比卡片深一档才看得见。 */
+  --ui-line: #d8d8dd;
+  --ui-line-soft: #e2e2e6;
+  --ui-track: #cfcfd5;
+  --ui-stage: #e6e6e9;
+  --ui-inset: #ededf0;
 }
 
 * {
@@ -140,6 +158,8 @@ body {
   background: var(--bg-base);
   color: var(--text-primary);
   font-family: var(--font-ui);
+  font-size: var(--text-body);
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -160,18 +180,22 @@ body {
   border: var(--hairline) solid var(--border-subtle);
 }
 
+/* 大数字：等宽 + 600。之前是 900 的 Arial Black，在没有该字体的机器上
+   fallback 成又黑又笨的 Helvetica，是界面里最重的一块。 */
 .numeric {
   font-family: var(--font-numeric);
   font-size: var(--numeric-size);
   line-height: var(--numeric-line);
-  font-weight: 900;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
 }
 
 .numeric-unit {
   font-family: var(--font-numeric);
   font-size: var(--numeric-unit);
-  font-weight: 900;
+  font-weight: 500;
+  color: var(--text-tertiary);
 }
 
 .hint {
@@ -182,18 +206,18 @@ body {
   color: var(--text-faint);
 }
 
-/* 主按钮：品牌绿底 + 近黑字，白字在这里对比度不足 */
+/* 主按钮：中性高对比。次要按钮用描边，辅助操作走文字。 */
 .btn-primary {
-  background: var(--accent-green-fill);
-  color: var(--on-accent);
-  border: var(--hairline) solid var(--accent-green-edge);
+  background: var(--btn-solid-bg);
+  color: var(--btn-solid-fg);
+  border: var(--hairline) solid var(--btn-solid-edge);
   border-radius: var(--radius-control);
   padding: 8px 16px;
   font-weight: 500;
 }
 
 .btn-secondary {
-  background: var(--button-grey);
+  background: transparent;
   color: var(--text-primary);
   border: var(--hairline) solid var(--border-strong);
   border-radius: var(--radius-control);
@@ -206,27 +230,28 @@ body {
   gap: 6px;
   padding: 2px 10px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 
+/* 状态芯片：浅底深字的思路放到深色里就是「低饱和底 + 同色亮字」。 */
 .pill-moored {
   color: var(--state-moored);
-  box-shadow: inset 0 0 0 var(--hairline) var(--state-moored);
+  background: color-mix(in srgb, var(--state-moored) 14%, transparent);
 }
 
 .pill-adrift {
   color: var(--state-adrift);
-  box-shadow: inset 0 0 0 var(--hairline) var(--state-adrift);
+  background: color-mix(in srgb, var(--state-adrift) 14%, transparent);
 }
 
 .pill-hauling {
   color: var(--state-hauling);
-  box-shadow: inset 0 0 0 var(--hairline) var(--state-hauling);
+  background: color-mix(in srgb, var(--state-hauling) 14%, transparent);
 }
 
 .pill-snagged {
   color: var(--state-snagged);
-  box-shadow: inset 0 0 0 var(--hairline) var(--state-snagged);
+  background: color-mix(in srgb, var(--state-snagged) 14%, transparent);
 }
 
 @keyframes pop {
