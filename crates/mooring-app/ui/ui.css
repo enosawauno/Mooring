@@ -1364,7 +1364,13 @@ body.is-row-dragging {
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 32px;
+  min-height: 30px;
+}
+
+/* 锁屏里的按钮比设置页矮一档：36px 高跟 52px 的格子并排时明显发胖，
+   这里只确认一个动作，不需要那么厚。 */
+.lock-foot .btn {
+  padding: 5px 12px;
 }
 
 /* 提示贴左、按钮贴右。设置阶段多一个「取消」，三个元素不能被平均分开。 */
