@@ -272,7 +272,11 @@ pub fn mount_at(
             if code == ALREADY_ASSIGNED && same_remote(&sys::get_connection(letter).1, &want) {
                 return MountOutcome::Ok;
             }
-            classify_connect(code)
+            let outcome = classify_connect(code);
+            if !matches!(outcome, MountOutcome::Ok) {
+                eprintln!("挂载 {letter}: 失败，WNetAddConnection2 返回 {code}（{outcome:?}）");
+            }
+            outcome
         }
     }
 }
