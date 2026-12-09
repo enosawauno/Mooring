@@ -88,10 +88,10 @@ function lockHTML(lock) {
         : "设置启动密码";
   const note =
     lock.phase === "confirm"
-      ? "两次输入要一致"
+      ? "与上一次保持一致"
       : lock.phase === "unlock"
-        ? `请输入 ${lock.length} 位数字`
-        : `输入 ${lock.length} 位数字，之后每次启动都要输一遍`;
+        ? `${lock.length} 位数字`
+        : `输入 ${lock.length} 位数字`;
 
   const boxes = Array.from(
     { length: lock.length },
@@ -118,10 +118,7 @@ function lockHTML(lock) {
   return `
     <div class="lock ${lock.error ? "is-wrong" : ""}" data-phase="${lock.phase}">
       <div class="lock-card" role="dialog" aria-modal="true" aria-label="${title}">
-        <div class="lock-head">
-          <span class="lock-mark">${ICONS.mark}</span>
-          <span class="lock-title">${title}</span>
-        </div>
+        <div class="lock-title">${title}</div>
         <p class="lock-sub">${note}</p>
         ${body}
       </div>
