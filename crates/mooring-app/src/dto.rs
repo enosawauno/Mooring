@@ -3,7 +3,7 @@
 //! 核心的 `Entry` 不带配置（它只认序号），也不带序列化。这里把两者拼起来：序号换成
 //! 配置里的 id，状态换成稳定的字符串，好让前端不必知道 Rust 的枚举长什么样。
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use mooring_core::{Entry, Intent, ProbeOutcome, State, Tick};
 
@@ -136,8 +136,7 @@ pub fn target_view(
     series: &[u64],
     now: Tick,
     intent: Intent,
-) -> TargetView {
-    let next = entry
+) -> TargetView {    let next = entry
         .next_probe
         .map(|at| {
             // 向上取整：还剩 0.4 秒时写「1 秒后」比写「0 秒后」诚实。
@@ -167,4 +166,45 @@ pub fn target_view(
         auto_mount: meta.auto_mount,
         intent: intent_name(intent).to_string(),
     }
+}
+
+/// 反馈页打开时的一次性数据。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedbackLoaded {
+    pub kind: String,
+    pub text: String,
+    pub include_logs: bool,
+    pub attachments: Vec<crate::feedback::Attachment>,
+    /// 上次没送出去的包数。非零时界面给一个「同时补传」入口。
+    pub pending: usize,
+}
+
+/// 提交前的预览。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedbackPreviewView {
+    pub metadata_text: String,
+    pub logs_text: String,
+}
+
+/// 提交结果。本地包一定写出来了，`uploaded` 说它有没有到接收端。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedbackOutcomeView {
+    pub uploaded: bool,
+    pub remote_id: Option<String>,
+    pub local_id: String,
+    pub package: String,
+    pub error: Option<String>,
+    pub warning: Option<String>,
+}
+
+/// 表单要存下来的那几项。附件由命令单独管理。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedbackDraftInput {
+    pub kind: String,
+    pub text: String,
+    pub include_logs: bool,
 }

@@ -16,6 +16,7 @@ const ICONS = {
   shares: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="5" rx="1.6" stroke="currentColor" stroke-width="1.3"/><rect x="2.2" y="9.4" width="11.6" height="3.6" rx="1.4" stroke="currentColor" stroke-width="1.3"/><path d="M5 5.5h.01M5 11.2h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
   timeline: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 13V4M3 4h7.5M3 8h5M3 12h8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="12.2" cy="4" r="1.3" stroke="currentColor" stroke-width="1.3"/></svg>',
   doctor: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.4 8h2.2l1.3-3 2.2 6 1.4-3h4.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  feedback: '<svg width="16" height="16" viewBox="0 0 1024 1024" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M401.493333 725.333333H213.333333a85.333333 85.333333 0 0 1-85.333333-85.333333V213.333333a85.333333 85.333333 0 0 1 85.333333-85.333333h640a85.333333 85.333333 0 0 1 85.333334 85.333333v426.666667a85.333333 85.333333 0 0 1-85.333334 85.333333h-187.818666l-96.853334 140.885334a42.666667 42.666667 0 0 1-70.314666 0L401.493333 725.333333zM320 490.581333a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333zm213.333333 0a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333zm213.333334 0a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333z"/></svg>',
   settings: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.4 5h11.2M2.4 11h11.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="6" cy="5" r="1.6" stroke="currentColor" stroke-width="1.3"/><circle cx="10.4" cy="11" r="1.6" stroke="currentColor" stroke-width="1.3"/></svg>',
   anchor: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="5" r="2" stroke="currentColor" stroke-width="1.5"/><path d="M12 7v11M6.5 14.5c0 3 2.5 4.5 5.5 4.5s5.5-1.5 5.5-4.5M8.6 10.4 12 12.6l3.4-2.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 };
@@ -68,7 +69,7 @@ function emptyBlock(model) {
       <div class="empty-title">还没有共享</div>
       <p class="empty-text">${
         model.degraded
-          ? "先建一份配置，保存后立刻开始巡检。配置文件里不含密码，凭据存在系统钥匙串。"
+          ? "先建一份配置，保存后立刻开始巡检。配置文件里不含密码，密码存在本机的加密文件里。"
           : "加一个 SMB 共享，每 15 秒巡检一次。断了自动接回来，卡住了会告诉你卡在哪。"
       }</p>
       <button class="btn primary wide" data-act="add-shared">添加共享</button>
@@ -406,7 +407,7 @@ function settingsView(model) {
 
       <div class="set-group">
         <div class="set-label">关于</div>
-        ${setRowHTML(`Mooring ${esc(model.version)}`, `${esc(model.platform)} · 早期版本，核心仍在开发中`, "")}
+        ${setRowHTML(`Mooring ${esc(model.version)}`, `${esc(model.platform)} · 双端 SMB 挂载管理器`, "")}
       </div>
     </div>`;
 }
@@ -473,6 +474,144 @@ function passwordView(model) {
     </div>`;
 }
 
+function bytesText(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+}
+
+/* 结果态照 QV：52 px 圆盘（成功打勾、失败感叹号）→ 18 px 结论 → 编号行 → 上传行 → 原因行，整块居中。 */
+function feedbackResultHTML(result) {
+  if (!result) return "";
+  const ok = result.uploaded;
+  const mark = `
+    <svg class="fb-mark ${ok ? "" : "bad"}" width="52" height="52" viewBox="0 0 52 52" aria-hidden="true">
+      <circle cx="26" cy="26" r="26"/>
+      ${
+        ok
+          ? '<path d="M14 27l8 8 16-17"/>'
+          : '<path d="M26 13v16"/><circle class="dot" cx="26" cy="37" r="2.4"/>'
+      }
+    </svg>`;
+  const idLine = ok
+    ? `<div class="fb-result-id">编号：${esc(result.id || "")}　·　${result.attachmentCount || 0} 个附件</div>`
+    : "";
+  const upload = ok
+    ? `<div class="fb-result-upload ok">${state.feedback.copied ? "已复制" : "已上传"}，服务端编号 ${esc(result.remoteId || "")}</div>`
+    : `<div class="fb-result-upload">本地包已生成，可重新上传</div>`;
+  const reason = ok
+    ? ""
+    : `<div class="fb-result-reason">原因：${esc(result.error || "上传没有完成")}</div>`;
+  return `
+    <div class="fb-result-body">
+      ${mark}
+      <div class="fb-result-headline">${ok ? "反馈已发送成功" : "反馈上传失败"}</div>
+      ${idLine}
+      ${upload}
+      ${reason}
+    </div>`;
+}
+
+/// QV 的反馈是标题栏图标打开的居中浮层：640×427、圆角 25、内边距 24，
+/// 顶部一行标题 + 关闭，下面是表单与页脚。不是侧栏里的一页。
+function feedbackOverlayHTML() {
+  const fb = state.feedback;
+  if (!fb.open) return "";
+
+  const attachmentRows = fb.attachments
+    .map(
+      (item) => `
+      <div class="fb-att">
+        <span class="fb-att-name">${esc(item.originalName)}</span>
+        <span class="fb-att-size">${bytesText(item.bytes)}</span>
+        <button class="fb-att-remove" data-act="fb-remove" data-name="${esc(item.fileName)}">移除</button>
+      </div>`
+    )
+    .join("");
+
+  const preview =
+    fb.previewOpen && fb.preview
+      ? `
+      <div class="fb-preview">
+        <div class="fb-preview-h">将随反馈提交的诊断信息</div>
+        <pre>${esc(fb.preview.metadataText)}</pre>
+        <div class="fb-preview-h">日志尾部</div>
+        <pre>${esc(fb.preview.logsText)}</pre>
+      </div>`
+      : "";
+
+  const formBody = `
+    <div class="fb-scroll">
+      <textarea id="fb-text" class="fb-text" maxlength="20000" spellcheck="false"
+        placeholder="截图直接 Ctrl+V 粘贴，也可以把文件拖进这里。最多 8 个，单个 ≤ 50 MB。">${esc(fb.text)}</textarea>
+
+      ${
+        fb.attachments.length
+          ? `<div class="fb-att-hint">已添加 ${fb.attachments.length} 个附件：</div>`
+          : ""
+      }
+      <div class="fb-atts">${attachmentRows}</div>
+      ${preview}
+    </div>`;
+
+  const formFoot = `
+    <div class="fb-status">${esc(fb.status || "")}</div>
+    <div class="fb-foot-row">
+      <div class="fb-logs">
+        <div class="fb-logs-switch">
+          <label class="fb-check"><input type="checkbox" id="fb-logs" ${fb.includeLogs ? "checked" : ""}> 附带诊断日志</label>
+          <button class="fb-link" data-act="fb-preview">${fb.previewOpen ? "收起将包含的信息" : "查看将包含的信息"}</button>
+        </div>
+        <div class="fb-logs-hint">仅勾选后读取诊断信息与时间线；提交前可查看，目录已脱敏。</div>
+        ${
+          fb.pending
+            ? `<div class="fb-pending">有 ${fb.pending} 条反馈还没送出去。<button class="fb-link" data-act="fb-recover">现在补传</button> · <button class="fb-link" data-act="fb-reveal">打开目录</button></div>`
+            : ""
+        }
+      </div>
+      <div class="fb-actions">
+        ${
+          fb.text || fb.attachments.length
+            ? `<button class="btn" data-act="fb-clear" ${fb.busy ? "disabled" : ""}>清空</button>`
+            : ""
+        }
+        <button class="btn" data-act="fb-add" ${fb.busy ? "disabled" : ""}>添加附件</button>
+        <button class="btn primary fb-gap-lg" data-act="fb-submit" ${fb.busy ? "disabled" : ""}>${fb.busy ? "正在提交…" : "提交反馈"}</button>
+      </div>
+    </div>`;
+
+  // 结果态：标题行收起（结论由大标题说），底部只剩 复制编号 / 关闭 / 重新上传。
+  const resultFoot = `
+    <div class="fb-actions">
+      ${
+        fb.result && fb.result.uploaded && fb.result.remoteId
+          ? `<button class="btn" data-act="fb-copy">复制编号</button>`
+          : ""
+      }
+      <button class="btn" data-act="fb-close">关闭</button>
+      ${fb.result && !fb.result.uploaded ? `<button class="btn primary" data-act="fb-recover">重新上传</button>` : ""}
+    </div>`;
+
+  return `
+    <div class="overlay">
+      <div class="fb-panel ${fb.result ? "is-result" : ""}" role="dialog" aria-modal="true" aria-label="反馈">
+        ${
+          fb.result
+            ? ""
+            : `<div class="fb-head">
+          <span class="fb-title">反馈</span>
+          <button class="fb-close" data-act="fb-close" title="关闭" aria-label="关闭">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </button>
+        </div>`
+        }
+        <div class="fb-body">${fb.result ? feedbackResultHTML(fb.result) : formBody}</div>
+        <div class="fb-foot">${fb.result ? resultFoot : formFoot}</div>
+      </div>
+    </div>`;
+}
+
 function windowHTML(model, view) {
   const needs = model.targets.filter((t) => t.state === "adrift" || t.state === "snagged").length;
   const views = {
@@ -490,26 +629,71 @@ function windowHTML(model, view) {
     ["doctor", "诊断", ICONS.doctor, ""],
     ["settings", "设置", ICONS.settings, ""]
   ];
+  const mac = model.platform !== "windows";
+  const status = model.degraded ? "未在巡检" : "巡检中";
+  const lights = mac
+    ? `
+      <div class="win-lights">
+        <button class="win-dot close" data-act="win-close" title="关闭" aria-label="关闭">
+          <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden="true"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+        </button>
+        <button class="win-dot min" data-act="win-min" title="最小化" aria-label="最小化">
+          <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden="true"><path d="M1 4h6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+        </button>
+        <button class="win-dot zoom is-off" disabled aria-label="窗口不可最大化"></button>
+      </div>`
+    : "";
+  const caption = mac
+    ? ""
+    : `
+      <div class="tb-caption">
+        <button class="tb-cap" data-act="win-min" title="最小化" aria-label="最小化">
+          <svg width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true"><path d="M2.5 8.5h12" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+        </button>
+        <button class="tb-cap close" data-act="win-close" title="关闭" aria-label="关闭">
+          <svg width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true"><path d="M3 3l11 11M14 3L3 14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+        </button>
+      </div>`;
+
+  const resizeZones = state.live
+    ? ["n", "s", "e", "w", "ne", "nw", "se", "sw"]
+        .map((edge) => `<div class="rz rz-${edge}" data-rz="${edge}"></div>`)
+        .join("")
+    : "";
+
   return `
-    <div class="win">
-      <aside class="side">
-        <div class="side-brand"><span class="mark">${ICONS.mark}</span><span>Mooring</span></div>
-        <nav class="side-nav">
-          ${nav
-            .map(
-              ([k, label, icon, badge]) => `
-            <button class="nav ${current === k ? "on" : ""}" data-view="${k}">
-              ${icon}<span>${label}</span>${badge ? `<i class="nav-badge">${badge}</i>` : ""}
-            </button>`
-            )
-            .join("")}
-        </nav>
-        <div class="side-foot">
-          <span class="dot ${model.degraded ? "s-snagged" : "s-moored"}"></span>
-          <span>${model.degraded ? "未在巡检" : "巡检中"}</span>
-          <span class="side-ver">${esc(model.version)}</span>
+    <div class="win ${mac ? "is-mac" : "is-windows"}">
+      ${resizeZones}
+      <!-- 整条标题栏可拖：deep 才会覆盖子元素；按钮与输入仍由 Tauri 的 clickable 判定拦下。 -->
+      <header class="titlebar" data-tauri-drag-region="deep">
+        <div class="tb-left">${lights}</div>
+        <div class="tb-right">
+          <span class="tb-status">${status}</span>
+          <button class="tb-icon ${state.feedback.open ? "on" : ""}" data-act="tb-feedback" title="发送反馈" aria-label="发送反馈">${ICONS.feedback}</button>
+          ${caption}
         </div>
-      </aside>
-      <section class="content">${views[view]()}</section>
+      </header>
+
+      <div class="win-body">
+        <aside class="side">
+          <nav class="side-nav">
+            ${nav
+              .map(
+                ([k, label, icon, badge]) => `
+              <button class="nav ${current === k ? "on" : ""}" data-view="${k}">
+                ${icon}<span>${label}</span>${badge ? `<i class="nav-badge">${badge}</i>` : ""}
+              </button>`
+              )
+              .join("")}
+          </nav>
+          <div class="side-foot">
+            <span class="mark">${ICONS.mark}</span>
+            <span class="side-name">Mooring</span>
+            <span class="side-ver">${esc(model.version)}</span>
+          </div>
+        </aside>
+        <section class="content">${views[view]()}</section>
+      </div>
+      ${feedbackOverlayHTML()}
     </div>`;
 }

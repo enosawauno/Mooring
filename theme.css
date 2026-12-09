@@ -42,6 +42,7 @@
   --state-snagged: var(--accent-orange);
 
   /* 形状 */
+  /* 两端都用自绘窗壳：macOS 已去掉系统边框，30 才会真正露出来。 */
   --radius-window: 30px;
   --radius-card: 25px;
   --radius-control: 10px;

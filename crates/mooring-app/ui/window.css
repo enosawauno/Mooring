@@ -1,21 +1,234 @@
-/* 主窗口：侧栏、共享列表、详情、时间线、诊断、设置。 */
+/* 主窗口：标题栏、侧栏、共享列表、详情、时间线、诊断、设置。
+   标题栏是自己画的：macOS 只留系统交通灯，Windows 的控制按钮在右上角。 */
 
 .win {
-  width: 940px;
-  height: 640px;
+  width: 1280px;
+  height: 853px;
   display: grid;
-  grid-template-columns: 196px 1fr;
+  grid-template-columns: 1fr;
+  grid-template-rows: 48px 1fr;
+  position: relative;
   background: var(--bg-base);
   border-radius: var(--radius-window);
   box-shadow: 0 0 0 0.5px var(--ui-track), 0 40px 80px -24px #000000c0;
   overflow: hidden;
 }
 
+.win-body {
+  display: grid;
+  grid-template-columns: 196px 1fr;
+  min-height: 0;
+}
+
+/* ── 标题栏 ───────────────────────────────────────────────────── */
+
+.titlebar {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  background: var(--bg-elevated);
+  user-select: none;
+}
+
+.tb-left {
+  flex: none;
+}
+
+.win.is-mac .tb-left {
+  width: 96px;
+  padding-left: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 自绘交通灯：30 的弧线比系统窗角大，灯要跟着内缩，否则红灯会压在弧线上。
+   20 的左边距是照 30 弧线算的同心位，间距仍是 8。 */
+.win-lights {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.win-dot {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  flex: none;
+  cursor: default;
+}
+
+.win-dot.close {
+  background: #ff5f57;
+}
+
+.win-dot.min {
+  background: #febc2e;
+}
+
+.win-dot.zoom {
+  background: #28c840;
+}
+
+/* 窗口不可最大化，绿灯照系统习惯保留但置灰，不冒充可点。 */
+.win-dot.zoom.is-off {
+  background: #3a3a3a;
+  opacity: 0.6;
+}
+
+.win-dot svg {
+  width: 8px;
+  height: 8px;
+  color: #000;
+  opacity: 0;
+}
+
+.win-lights:hover .win-dot svg {
+  opacity: 0.55;
+}
+
+.win.is-windows .tb-left {
+  width: 10px;
+}
+
+.tb-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding-right: 36px;
+}
+
+/* 下移 10 是 QV 对着 Windows 系统框画的：那边没有交通灯，图标压低才落在标题带的视觉中线上。
+   macOS 的锚点在交通灯，挪下去反而比灯低半格，所以只在 Windows 用这个位移。 */
+.win.is-windows .tb-right {
+  transform: translateY(10px);
+}
+
+/* 状态芯片照 QV：半透明品牌绿底、内边距 9×3、圆角 10、字号 11.5，到图标留 8。 */
+.tb-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  margin-right: 8px;
+  border-radius: 10px;
+  background: rgba(43, 214, 123, 0.13);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+/* 标题栏图标按钮：30×33 承载 17 的字形，四周不留外边距，靠按钮宽度形成间距。
+   底色只有透明，悬停只换前景色（QV 的模板不铺底）。 */
+.tb-icon,
+.tb-cap {
+  width: 30px;
+  height: 33px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 0;
+}
+
+.tb-icon:hover,
+.tb-cap:hover {
+  color: var(--text-primary);
+}
+
+.tb-icon.on {
+  color: var(--text-primary);
+}
+
+.tb-caption {
+  display: flex;
+  align-items: center;
+}
+
+/* 无边框窗口的缩放热区：两端都没有系统边框，缩放由这 8 个热区交给 Rust 循环。 */
+.rz {
+  position: absolute;
+  z-index: 30;
+}
+
+.rz-n,
+.rz-s {
+  left: 10px;
+  right: 10px;
+  height: 5px;
+  cursor: n-resize;
+}
+
+.rz-n {
+  top: 0;
+}
+
+.rz-s {
+  bottom: 0;
+  cursor: s-resize;
+}
+
+.rz-e,
+.rz-w {
+  top: 10px;
+  bottom: 10px;
+  width: 5px;
+  cursor: e-resize;
+}
+
+.rz-e {
+  right: 0;
+}
+
+.rz-w {
+  left: 0;
+  cursor: w-resize;
+}
+
+.rz-ne,
+.rz-nw,
+.rz-se,
+.rz-sw {
+  width: 10px;
+  height: 10px;
+}
+
+.rz-ne {
+  top: 0;
+  right: 0;
+  cursor: ne-resize;
+}
+
+.rz-nw {
+  top: 0;
+  left: 0;
+  cursor: nw-resize;
+}
+
+.rz-se {
+  bottom: 0;
+  right: 0;
+  cursor: se-resize;
+}
+
+.rz-sw {
+  bottom: 0;
+  left: 0;
+  cursor: sw-resize;
+}
+
 .side {
   display: flex;
   flex-direction: column;
   border-right: 0.5px solid var(--ui-line-soft);
-  padding: 16px 10px 12px;
+  padding: 64px 36px 12px;
+  min-height: 0;
 }
 
 .side-brand {
@@ -30,32 +243,35 @@
 .side-nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .nav {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
+  height: 44px;
   font: inherit;
-  font-size: 12.5px;
-  color: var(--text-tertiary);
+  font-size: 14.5px;
+  color: var(--text-secondary);
   background: transparent;
   border: 0;
-  padding: 8px 10px;
-  border-radius: var(--radius-control);
+  padding: 0 12px;
+  border-radius: 12px;
   cursor: pointer;
   text-align: left;
 }
 
 .nav:hover {
-  background: var(--surface-card);
+  background: var(--surface-hover);
   color: var(--text-primary);
 }
 
 .nav.on {
-  background: var(--surface-card);
-  color: var(--text-primary);
+  background: linear-gradient(135deg, var(--accent-green) 0%, var(--accent-green-edge) 70%, var(--surface-card) 100%);
+  color: var(--on-accent);
+  font-weight: 600;
+  box-shadow: 0 0 18px color-mix(in srgb, var(--accent-green) 35%, transparent);
 }
 
 .nav-badge {
@@ -72,55 +288,71 @@
   margin-top: auto;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px;
-  font-size: 10.5px;
-  color: var(--text-faint);
+  gap: 8px;
+  padding: 12px 0 2px;
   border-top: 0.5px solid var(--ui-line-soft);
 }
 
-.side-foot .dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 3px;
-  background: currentColor;
+.side-foot .mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.side-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
 .side-ver {
   margin-left: auto;
+  font-size: 10.5px;
+  color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
 
 .content {
   overflow-y: auto;
+  min-height: 0;
 }
 
 .page {
-  padding: 22px 24px 28px;
+  padding: 0 48px 24px;
 }
 
 .page.split {
   display: grid;
   grid-template-columns: 380px 1fr;
   gap: 20px;
-  padding: 22px 20px 24px;
+  padding: 0 48px 24px;
   height: 100%;
+  box-sizing: border-box;
   min-height: 0;
 }
 
+.page-head {
+  margin: 2px 0 16px;
+}
+
 .page-head h1 {
-  font-size: 17px;
+  font-size: 20px;
   font-weight: 600;
   margin: 0;
   letter-spacing: 0.01em;
 }
 
 .page-head p {
-  margin: 6px 0 0;
-  font-size: 11.5px;
+  margin: 4px 0 0;
+  font-size: 12px;
   line-height: 1.55;
-  color: var(--text-tertiary);
-  max-width: 560px;
+  color: var(--text-secondary);
+  max-width: 640px;
+}
+
+.page-head.compact {
+  margin: 0;
+  padding: 2px 0 12px;
 }
 
 .page-head.compact p {

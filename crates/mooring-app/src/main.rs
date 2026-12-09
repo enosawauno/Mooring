@@ -9,10 +9,12 @@ mod commands;
 mod config_write;
 mod diagnose;
 mod dto;
+mod feedback;
 mod host;
 mod instance;
 mod login;
 mod notify;
+mod resize;
 mod secrets;
 
 use std::path::{Path, PathBuf};
@@ -181,7 +183,20 @@ fn main() {
             commands::set_notify,
             commands::save_password,
             commands::forget_password,
-            commands::password_hosts
+            commands::password_hosts,
+            commands::feedback_load,
+            commands::feedback_preview,
+            commands::feedback_pick_files,
+            commands::feedback_add_attachment,
+            commands::feedback_remove_attachment,
+            commands::feedback_save_draft,
+            commands::feedback_clear,
+            commands::feedback_submit,
+            commands::feedback_recover,
+            commands::feedback_reveal,
+            commands::window_minimize,
+            commands::window_close,
+            commands::window_resize
         ])
         .setup(move |app| {
             // 只在菜单栏里待着，不进 Dock / 任务栏：挂载工具常驻，不该占一个图标位。
@@ -197,6 +212,19 @@ fn main() {
             // 通知在后台线程里看状态：窗口关着也照样报掉线。
             let host = Arc::clone(app.state::<Arc<Host>>().inner());
             notify::spawn(host, app.handle().clone());
+
+            // 上次没送出去的反馈，等界面起来几秒后补传一次。失败就留着，下次启动再试。
+            let recover_host = Arc::clone(app.state::<Arc<Host>>().inner());
+            std::thread::spawn(move || {
+                thread::sleep(Duration::from_secs(5));
+                let report = recover_host.feedback_recover();
+                if report.uploaded > 0 || report.failed > 0 || report.removed > 0 {
+                    eprintln!(
+                        "反馈补传：成功 {}，失败 {}，清理 {}",
+                        report.uploaded, report.failed, report.removed
+                    );
+                }
+            });
 
             #[cfg(debug_assertions)]
             if std::env::var_os("MOORING_NOTIFY_TEST").is_some() {
@@ -217,7 +245,7 @@ fn main() {
             // 冒烟用：调试构建下指定哪个窗口亮出来，省得每次去点托盘图标。
             #[cfg(debug_assertions)]
             match std::env::var("MOORING_DEV_SHOW").as_deref() {
-                Ok("main") | Ok("settings") => show_main_window(app.handle()),
+                Ok("main") | Ok("settings") | Ok("feedback") => show_main_window(app.handle()),
                 Ok("") | Err(_) => {}
                 Ok(_) => show_panel(app.handle(), None),
             }
@@ -258,23 +286,62 @@ fn build_windows(app: &mut tauri::App) -> tauri::Result<()> {
         });
     }
 
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::App(main_route().into()))
+    let mut main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(main_route().into()))
         .title("Mooring")
-        .inner_size(940.0, 640.0)
-        .min_inner_size(860.0, 560.0)
+        .inner_size(1280.0, 853.0)
+        .min_inner_size(980.0, 620.0)
+        // 布局按 1280×853 排，拉满会把卡片与图表拉伸；窗口只允许缩，不允许最大化。
+        // 这一条同时挡住标题栏双击——Tauri 的双击放大最终也走 maximize。
+        .maximizable(false)
         // 两个窗口都只在托盘里报到：任务栏是留给用户自己的程序的地方，常驻的挂载工具
         // 不该占一格。托盘左键弹面板、右键出菜单，找得到入口。
         .skip_taskbar(true)
-        .visible(false)
-        .build()?;
+        .visible(false);
+
+    // macOS：系统窗的圆角固定 10pt，画不出 QV 的 30。这里去掉边框与系统阴影，
+    // 让页面自己画 30 的圆角与红黄绿；系统阴影是矩形，留着会在圆角外露出方角。
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::window::Color;
+        main = main
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .background_color(Color(0, 0, 0, 0));
+    }
+    // Windows：去掉系统边框，右上角的三个控制按钮由界面自绘。
+    // 透明底让 CSS 的圆角真正露出来；macOS 那边由系统窗角负责。
+    #[cfg(windows)]
+    {
+        use tauri::window::Color;
+        main = main
+            .decorations(false)
+            .transparent(true)
+            // 建窗口时就把 webview 的底色定成透明：页面第一帧不会先铺一层白。
+            .background_color(Color(0, 0, 0, 0));
+    }
+    let window = main.build()?;
+
+    // 建好之后再补一次：window 与 webview 两层都清成透明，圆角才透得出桌面。
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        use tauri::window::Color;
+        let _ = window.set_background_color(Some(Color(0, 0, 0, 0)));
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = window;
 
     Ok(())
 }
 
 /// 主窗口落在哪一页。调试构建下可以用环境变量直接落到某一页，省得每次去点。
 fn main_route() -> String {
-    if cfg!(debug_assertions) && std::env::var("MOORING_DEV_SHOW").as_deref() == Ok("settings") {
-        return "index.html#main/settings".to_string();
+    if cfg!(debug_assertions) {
+        match std::env::var("MOORING_DEV_SHOW").as_deref() {
+            Ok("settings") => return "index.html#main/settings".to_string(),
+            Ok("feedback") => return "index.html#main/feedback".to_string(),
+            _ => {}
+        }
     }
     "index.html#main".to_string()
 }

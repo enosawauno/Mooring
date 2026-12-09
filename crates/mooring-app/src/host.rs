@@ -449,6 +449,124 @@ impl Host {
     pub fn set_target_enabled(&self, id: &str, on: bool) -> Result<(), String> {
         crate::config_write::set_enabled(&self.config_path, id, on)
     }
+
+    /// 反馈要带的诊断信息。目标状态取自快照，时间线由上下文自己读。
+    pub fn feedback_context(&self, _include_logs: bool) -> crate::feedback::Context {
+        let snapshot = self.snapshot();
+        let mut context = crate::feedback::Context::capture(&self.state_dir);
+        context.targets_enabled = snapshot.targets.len();
+        context.targets_disabled = snapshot.disabled.len();
+        context.targets_total = context.targets_enabled + context.targets_disabled;
+        context.interval_secs = snapshot
+            .targets
+            .first()
+            .map(|target| target.interval)
+            .unwrap_or(15);
+        context.target_lines = snapshot
+            .targets
+            .iter()
+            .map(|target| {
+                format!(
+                    "{} {} -> {} · {} · 失败 {} · 探针 {}",
+                    target.host, target.share, target.mount, target.state, target.fails, target.probes
+                )
+            })
+            .collect();
+        context
+    }
+
+    /// 提交一条反馈：先落本地包，再尽力上传。上传失败时包留在盘上，下次启动补传。
+    pub fn feedback_submit(
+        &self,
+        kind: &str,
+        text: &str,
+        include_logs: bool,
+    ) -> Result<crate::feedback::Outcome, String> {
+        // 以草稿目录里的实际文件为准：草稿记录可能还没跟上刚复制进来的那一份。
+        let attachments = crate::feedback::package::draft_attachments_list(&self.state_dir)
+            .into_iter()
+            .map(|item| {
+                crate::feedback::package::draft_attachment_path(
+                    &self.state_dir,
+                    &item.file_name,
+                )
+            })
+            .collect();
+        let request = crate::feedback::Request {
+            kind: kind.to_string(),
+            text: text.to_string(),
+            include_logs,
+            attachments,
+        };
+        let context = self.feedback_context(include_logs);
+        crate::feedback::submit(&self.state_dir, &request, context)
+    }
+
+    pub fn feedback_add_attachment(
+        &self,
+        path: &str,
+    ) -> Result<crate::feedback::Attachment, String> {
+        crate::feedback::package::import_attachment(&self.state_dir, Path::new(path))
+    }
+
+    pub fn feedback_remove_attachment(&self, file_name: &str) {
+        crate::feedback::package::remove_attachment(&self.state_dir, file_name);
+    }
+
+    pub fn feedback_draft(&self) -> Option<crate::feedback::Draft> {
+        crate::feedback::package::load_draft(&self.state_dir)
+    }
+
+    /// 只存正文与开关；附件以草稿目录里的实际文件为准。
+    ///
+    /// 不能从旧 `draft.json` 里取附件：刚复制进来、还没落进草稿记录的那一个会被漏掉，
+    /// 提交时就会少传一张截图，而界面上明明列着它。
+    pub fn feedback_save_draft(
+        &self,
+        kind: &str,
+        text: &str,
+        include_logs: bool,
+    ) -> Result<(), String> {
+        let attachments: Vec<crate::feedback::package::AttachmentRecord> =
+            crate::feedback::package::draft_attachments_list(&self.state_dir)
+                .into_iter()
+                .map(|item| crate::feedback::package::AttachmentRecord {
+                    file_name: item.file_name,
+                    original_name: item.original_name,
+                    bytes: item.bytes,
+                })
+                .collect();
+        // 空白且没有附件就是没有草稿：留一个空文件只会让下次打开时以为有东西要恢复。
+        if text.trim().is_empty() && attachments.is_empty() {
+            self.feedback_clear();
+            return Ok(());
+        }
+        let draft = crate::feedback::Draft {
+            kind: kind.to_string(),
+            text: text.to_string(),
+            include_logs,
+            attachments,
+        };
+        crate::feedback::package::save_draft(&self.state_dir, &draft)
+    }
+
+    pub fn feedback_clear(&self) {
+        crate::feedback::package::clear_draft(&self.state_dir);
+    }
+
+    pub fn feedback_pending(&self) -> usize {
+        crate::feedback::pending(&self.state_dir)
+    }
+
+    pub fn feedback_recover(&self) -> crate::feedback::Recover {
+        crate::feedback::recover(&self.state_dir)
+    }
+
+    pub fn feedback_reveal(&self) -> Result<(), String> {
+        let root = crate::feedback::package::root(&self.state_dir);
+        std::fs::create_dir_all(&root).map_err(|err| format!("建不出反馈目录：{err}"))?;
+        open_path(&root)
+    }
 }
 
 fn interval_secs(interval: mooring_core::Interval) -> u64 {
@@ -637,8 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn adding_a_target_through_the_host_really_writes_the_file() {
-        // 命令层只是把表单转成 Draft，真正落盘在这里。这条锁住那条转接，
+    fn adding_a_target_through_the_host_really_writes_the_file() {        // 命令层只是把表单转成 Draft，真正落盘在这里。这条锁住那条转接，
         // 顺带锁住首次安装的情形：配置文件还不存在时也要能加第一个共享。
         let dir = std::env::temp_dir().join(format!("mooring-host-cfg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("建不出临时目录");
@@ -804,5 +921,51 @@ mod reload_tests {
         host.reload().expect("重载应当成功");
         assert!(host.snapshot().targets[0].series.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod feedback_tests {
+    use std::path::PathBuf;
+
+    use super::Host;
+
+    fn host_at(name: &str) -> Host {
+        let dir = std::env::temp_dir().join(format!("mooring-host-fb-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("建不出临时目录");
+        Host::open(dir.join("mooring.json"), dir)
+    }
+
+    fn scratch_file(host: &Host, name: &str) -> PathBuf {
+        let path = host.state_dir.join(name);
+        std::fs::write(&path, b"image-bytes").expect("写不出样例文件");
+        path
+    }
+
+    #[test]
+    fn saving_a_draft_records_attachments_that_just_arrived() {
+        // 附件先复制进草稿目录，紧接着存正文：从旧 draft.json 取附件会把它漏掉，
+        // 提交时就少传一张截图，而界面上明明列着它。
+        let host = host_at("draft");
+        let source = scratch_file(&host, "shot.png");
+        host.feedback_add_attachment(source.to_str().unwrap())
+            .expect("附件应当能复制进来");
+
+        host.feedback_save_draft("bug", "看一下这张图", true)
+            .expect("草稿应当能保存");
+
+        let draft = host.feedback_draft().expect("草稿应当读得回来");
+        assert_eq!(draft.attachments.len(), 1, "刚加的附件必须进草稿");
+        assert_eq!(draft.attachments[0].original_name, "shot.png");
+        let _ = std::fs::remove_dir_all(&host.state_dir);
+    }
+
+    #[test]
+    fn an_empty_draft_is_cleared_instead_of_left_behind() {
+        let host = host_at("empty");
+        host.feedback_save_draft("bug", "   ", true).unwrap();
+        assert!(host.feedback_draft().is_none(), "空白草稿不该留下");
+        let _ = std::fs::remove_dir_all(&host.state_dir);
     }
 }

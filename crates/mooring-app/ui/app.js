@@ -11,7 +11,22 @@ const state = {
   notify: true,
   passwordFor: null,
   passwordsDirty: true,
-  signature: ""
+  signature: "",
+  feedback: {
+    open: false,
+    loaded: false,
+    kind: "bug",
+    text: "",
+    includeLogs: true,
+    attachments: [],
+    preview: null,
+    previewOpen: false,
+    result: null,
+    copied: false,
+    pending: 0,
+    busy: false,
+    status: ""
+  }
 };
 
 const slot = () => document.getElementById("slot");
@@ -56,6 +71,15 @@ function render() {
 
 /* 结构没变就别重绘：每秒重建一次 DOM 会把悬停和过渡一起打断。 */
 function signatureOf(model) {
+  // 表单类页面与反馈浮层里有正在输入的内容，每秒重绘会把光标和文字一起冲掉。
+  if (state.feedback.open || ["add", "password"].includes(state.view)) {
+    return JSON.stringify({
+      view: state.view,
+      stage: state.stage,
+      selected: state.selected,
+      feedbackOpen: state.feedback.open
+    });
+  }
   return JSON.stringify({
     degraded: model.degraded,
     view: state.view,
@@ -139,6 +163,281 @@ function toast(text) {
   window.setTimeout(() => {
     if (node.parentNode) node.remove();
   }, 2400);
+}
+
+/* ── 反馈 ─────────────────────────────────────────────────── */
+
+let feedbackDraftTimer = null;
+
+async function loadFeedback() {
+  const fb = state.feedback;
+  if (state.live) {
+    try {
+      const data = await bridge.feedbackLoad();
+      fb.kind = data.kind || "bug";
+      fb.text = data.text || "";
+      fb.includeLogs = data.includeLogs !== false;
+      fb.attachments = data.attachments || [];
+      fb.pending = data.pending || 0;
+    } catch (err) {
+      toast(String(err));
+    }
+  }
+  fb.loaded = true;
+  render();
+}
+
+function saveFeedbackDraftNow() {
+  if (!state.live) return;
+  const fb = state.feedback;
+  bridge.feedbackSaveDraft({ kind: fb.kind, text: fb.text, includeLogs: fb.includeLogs }).catch(() => {});
+}
+
+function scheduleFeedbackDraft() {
+  if (!state.live) return;
+  window.clearTimeout(feedbackDraftTimer);
+  feedbackDraftTimer = window.setTimeout(saveFeedbackDraftNow, 600);
+}
+
+function setFeedbackKind(kind) {
+  state.feedback.kind = kind;
+  scheduleFeedbackDraft();
+  render();
+}
+
+async function addFeedbackAttachments() {
+  if (!state.live) {
+    toast("演示模式：不会选文件");
+    return;
+  }
+  let paths = [];
+  try {
+    paths = await bridge.feedbackPick();
+  } catch (err) {
+    toast(String(err));
+    return;
+  }
+  for (const path of paths) {
+    try {
+      const item = await bridge.feedbackAdd(path);
+      state.feedback.attachments.push(item);
+    } catch (err) {
+      toast(String(err));
+    }
+  }
+  if (paths.length) {
+    saveFeedbackDraftNow();
+    render();
+  }
+}
+
+async function removeFeedbackAttachment(name) {
+  if (state.live) {
+    try {
+      await bridge.feedbackRemove(name);
+    } catch (err) {
+      toast(String(err));
+      return;
+    }
+  }
+  state.feedback.attachments = state.feedback.attachments.filter((a) => a.fileName !== name);
+  saveFeedbackDraftNow();
+  render();
+}
+
+async function refreshFeedbackPreview() {
+  const fb = state.feedback;
+  if (!state.live) {
+    fb.preview = { metadataText: "演示模式：没有诊断信息", logsText: "演示模式：没有日志" };
+    render();
+    return;
+  }
+  try {
+    fb.preview = await bridge.feedbackPreview(fb.includeLogs);
+  } catch (err) {
+    fb.preview = { metadataText: String(err), logsText: "" };
+  }
+  render();
+}
+
+async function toggleFeedbackPreview() {
+  const fb = state.feedback;
+  fb.previewOpen = !fb.previewOpen;
+  if (fb.previewOpen) await refreshFeedbackPreview();
+  else render();
+}
+
+async function submitFeedback() {
+  const fb = state.feedback;
+  if (fb.busy) return;
+  if (!fb.text.trim() && !fb.attachments.length) {
+    toast("写点内容，或加一个附件");
+    return;
+  }
+  if (!state.live) {
+    // 演示外壳没有上传通道：用一条固定编号把结果态走通，版式核对不必真发一条。
+    fb.result = {
+      id: "fb-demo-0001",
+      uploaded: true,
+      remoteId: "M-0005",
+      attachmentCount: fb.attachments.length,
+      error: null
+    };
+    fb.copied = false;
+    fb.text = "";
+    fb.attachments = [];
+    fb.status = "";
+    render();
+    return;
+  }
+
+  fb.busy = true;
+  fb.status = "正在打包并上传…";
+  const attachmentCount = fb.attachments.length;
+  render();
+  try {
+    const result = await bridge.feedbackSubmit(fb.kind, fb.text.trim(), fb.includeLogs);
+    fb.result = { ...result, attachmentCount };
+    fb.copied = false;
+    fb.status = "";
+    fb.text = "";
+    fb.attachments = [];
+    fb.includeLogs = true;
+    fb.previewOpen = false;
+    fb.preview = null;
+    fb.kind = "bug";
+    await bridge.feedbackClear().catch(() => {});
+    const data = await bridge.feedbackLoad().catch(() => null);
+    if (data) fb.pending = data.pending || 0;
+  } catch (err) {
+    fb.status = String(err);
+  } finally {
+    fb.busy = false;
+    render();
+  }
+}
+
+async function clearFeedback() {
+  const fb = state.feedback;
+  if (state.live) await bridge.feedbackClear().catch(() => {});
+  fb.kind = "bug";
+  fb.text = "";
+  fb.includeLogs = true;
+  fb.attachments = [];
+  fb.preview = null;
+  fb.previewOpen = false;
+  fb.result = null;
+  fb.status = "";
+  render();
+}
+
+async function recoverFeedback() {
+  if (!state.live) {
+    toast("演示模式：不会补传");
+    return;
+  }
+  const fb = state.feedback;
+  try {
+    const report = await bridge.feedbackRecover();
+    // 结果卡上的「重新上传」只针对刚失败的那一条：送出去就地变成功，不把用户丢回空表单。
+    const matched = report.last && fb.result && report.last.id === fb.result.id;
+    if (matched && report.last.remoteId) {
+      fb.result = { ...fb.result, uploaded: true, remoteId: report.last.remoteId, error: null };
+      fb.copied = false;
+    }
+    await loadFeedback();
+    if (!(matched && report.last.remoteId)) toast(`补传：成功 ${report.uploaded}，失败 ${report.failed}`);
+  } catch (err) {
+    toast(String(err));
+  }
+}
+
+async function handleFeedbackAction(action) {
+  switch (action) {
+    case "fb-close":
+      closeFeedback();
+      break;
+    case "fb-copy":
+      await copyFeedbackId();
+      break;
+    case "fb-add":
+      await addFeedbackAttachments();
+      break;
+    case "fb-preview":
+      await toggleFeedbackPreview();
+      break;
+    case "fb-submit":
+      await submitFeedback();
+      break;
+    case "fb-clear":
+      await clearFeedback();
+      break;
+    case "fb-recover":
+      await recoverFeedback();
+      break;
+    case "fb-reveal":
+      if (state.live) await bridge.feedbackReveal().catch((err) => toast(String(err)));
+      else toast("演示模式：没有目录可开");
+      break;
+    case "fb-reset":
+      state.feedback.result = null;
+      render();
+      break;
+    default:
+      break;
+  }
+}
+
+async function openFeedback() {
+  state.feedback.open = true;
+  state.feedback.result = null;
+  state.feedback.copied = false;
+  if (!state.feedback.loaded) await loadFeedback();
+  else render();
+}
+
+function closeFeedback() {
+  const fb = state.feedback;
+  fb.open = false;
+  fb.result = null;
+  fb.copied = false;
+  fb.previewOpen = false;
+  fb.preview = null;
+  fb.status = "";
+  render();
+}
+
+/* 服务端编号是唯一能对上收件端那条记录的东西，放按钮里免得用户手动抄。 */
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(text);
+  }
+  return new Promise((resolve, reject) => {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    if (ok) resolve();
+    else reject(new Error("复制失败"));
+  });
+}
+
+async function copyFeedbackId() {
+  const fb = state.feedback;
+  const id = fb.result && fb.result.remoteId;
+  if (!id) return;
+  try {
+    await copyText(id);
+    fb.copied = true;
+    render();
+  } catch (err) {
+    toast("复制失败，请手动记下编号");
+  }
 }
 
 /* ── 演示模式的状态推进 ───────────────────────────────────────── */
@@ -265,6 +564,21 @@ function demoAct(action, id) {
 }
 
 async function dispatch(action, id) {
+  if (action === "tb-feedback") {
+    if (state.feedback.open) closeFeedback();
+    else await openFeedback();
+    return;
+  }
+  if (action === "win-min" || action === "win-close") {
+    if (!state.live) return;
+    const call = action === "win-min" ? bridge.windowMinimize : bridge.windowClose;
+    await call().catch((err) => toast(String(err)));
+    return;
+  }
+  if (action.startsWith("fb-")) {
+    await handleFeedbackAction(action);
+    return;
+  }
   if (!state.live) {
     demoAct(action, id);
     await pull();
@@ -418,7 +732,25 @@ document.addEventListener("click", (event) => {
     if (state.view === "doctor" && state.live && !state.model.doctor) {
       dispatch("diagnose", state.selected);
     }
+    if (state.view === "feedback" && !state.feedback.loaded) {
+      loadFeedback();
+      return;
+    }
     render();
+    return;
+  }
+
+  const kindBtn = event.target.closest("[data-act='fb-kind']");
+  if (kindBtn) {
+    event.stopPropagation();
+    setFeedbackKind(kindBtn.dataset.kind);
+    return;
+  }
+
+  const removeBtn = event.target.closest("[data-act='fb-remove']");
+  if (removeBtn) {
+    event.stopPropagation();
+    removeFeedbackAttachment(removeBtn.dataset.name);
     return;
   }
 
@@ -434,12 +766,42 @@ document.addEventListener("click", (event) => {
   if (row) selectTarget(row.dataset.id);
 });
 
+document.addEventListener("mousedown", (event) => {
+  if (!state.live || event.button !== 0) return;
+  const zone = event.target.closest(".rz");
+  if (!zone || !zone.dataset.rz) return;
+  event.preventDefault();
+  bridge.windowResize(zone.dataset.rz).catch((err) => toast(String(err)));
+});
+
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && state.feedback.open) {
+    event.preventDefault();
+    closeFeedback();
+    return;
+  }
   if (event.key !== "Enter" && event.key !== " ") return;
   const row = event.target.closest(".row");
   if (!row || event.target.closest("button")) return;
   event.preventDefault();
   selectTarget(row.dataset.id);
+});
+
+document.addEventListener("input", (event) => {
+  const target = event.target;
+  if (target && target.id === "fb-text") {
+    state.feedback.text = target.value;
+    scheduleFeedbackDraft();
+  }
+});
+
+document.addEventListener("change", (event) => {
+  const target = event.target;
+  if (target && target.id === "fb-logs") {
+    state.feedback.includeLogs = target.checked;
+    scheduleFeedbackDraft();
+    if (state.feedback.previewOpen) refreshFeedbackPreview();
+  }
 });
 
 function selectTarget(id) {
@@ -472,6 +834,14 @@ window.addEventListener("hashchange", () => {
   const route = stageFromHash();
   state.stage = route.stage;
   state.view = route.view;
+  if (state.view === "feedback") {
+    state.view = "shares";
+    state.feedback.open = true;
+  }
+  if (state.feedback.open && !state.feedback.loaded) {
+    loadFeedback();
+    return;
+  }
   render();
 });
 
@@ -479,6 +849,10 @@ async function boot() {
   const route = stageFromHash();
   state.stage = route.stage;
   state.view = route.view;
+  if (state.view === "feedback") {
+    state.view = "shares";
+    state.feedback.open = true;
+  }
   if (state.live) {
     document.body.classList.add("in-app");
     const bar = document.querySelector(".review-bar");
@@ -488,6 +862,13 @@ async function boot() {
 
   await pull();
   render();
+
+  // 平台类名只影响窗口外观：Windows 的无边框窗口要透明底，圆角才露得出来。
+  document.body.classList.add(
+    state.model && state.model.platform === "windows" ? "platform-windows" : "platform-macos"
+  );
+
+  if (state.feedback.open && !state.feedback.loaded) await loadFeedback();
 
   window.setInterval(async () => {
     if (!state.live) tickDemo();

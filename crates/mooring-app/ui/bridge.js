@@ -74,6 +74,58 @@ const bridge = {
   /** 配置写完让引擎重来一遍，不重启进程。 */
   async reload() {
     return TAURI.core.invoke("reload");
+  },
+
+  async feedbackLoad() {
+    return TAURI.core.invoke("feedback_load");
+  },
+
+  async feedbackPreview(includeLogs) {
+    return TAURI.core.invoke("feedback_preview", { includeLogs });
+  },
+
+  async feedbackPick() {
+    return TAURI.core.invoke("feedback_pick_files");
+  },
+
+  async feedbackAdd(path) {
+    return TAURI.core.invoke("feedback_add_attachment", { path });
+  },
+
+  async feedbackRemove(fileName) {
+    return TAURI.core.invoke("feedback_remove_attachment", { fileName });
+  },
+
+  async feedbackSaveDraft(draft) {
+    return TAURI.core.invoke("feedback_save_draft", { draft });
+  },
+
+  async feedbackClear() {
+    return TAURI.core.invoke("feedback_clear");
+  },
+
+  async feedbackSubmit(kind, text, includeLogs) {
+    return TAURI.core.invoke("feedback_submit", { kind, text, includeLogs });
+  },
+
+  async feedbackRecover() {
+    return TAURI.core.invoke("feedback_recover");
+  },
+
+  async feedbackReveal() {
+    return TAURI.core.invoke("feedback_reveal");
+  },
+
+  async windowMinimize() {
+    return TAURI.core.invoke("window_minimize");
+  },
+
+  async windowClose() {
+    return TAURI.core.invoke("window_close");
+  },
+
+  async windowResize(direction) {
+    return TAURI.core.invoke("window_resize", { direction });
   }
 };
 
