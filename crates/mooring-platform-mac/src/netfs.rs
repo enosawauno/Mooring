@@ -39,6 +39,16 @@ extern "C" {
         is_directory: u8,
     ) -> CFURLRef;
     fn CFRelease(cf: CFTypeRef);
+    fn CFDictionaryCreateMutable(
+        allocator: CFAllocatorRef,
+        capacity: isize,
+        key_callbacks: *const c_void,
+        value_callbacks: *const c_void,
+    ) -> CFTypeRef;
+    fn CFDictionarySetValue(dict: CFTypeRef, key: *const c_void, value: *const c_void);
+    static kCFBooleanTrue: CFTypeRef;
+    static kCFTypeDictionaryKeyCallBacks: u8;
+    static kCFTypeDictionaryValueCallBacks: u8;
 }
 
 #[link(name = "NetFS", kind = "framework")]
@@ -75,6 +85,9 @@ pub fn mount_with_credentials(url: &str, mountpoint: &Path, user: &str, password
     let cf_user = cfstring(user);
     let cf_pass = cfstring(password);
     let cf_path = url_of_path(mountpoint);
+    // 不带这个选项，NetFS 会把共享挂到 mountpoint/<共享名> 里面，
+    // 于是配置里的挂载点永远是个“非空目录”，下次启动直接判 MountpointDirty。
+    let mount_options = mount_at_mount_dir_options();
 
     let code = match (nonzero(cf_url), cf_user, cf_pass, cf_path) {
         (Some(target), Some(name), Some(secret), Some(path)) => unsafe {
@@ -84,7 +97,7 @@ pub fn mount_with_credentials(url: &str, mountpoint: &Path, user: &str, password
                 name,
                 secret,
                 std::ptr::null(),
-                std::ptr::null(),
+                mount_options,
                 std::ptr::null_mut(),
             )
         },
@@ -92,6 +105,9 @@ pub fn mount_with_credentials(url: &str, mountpoint: &Path, user: &str, password
         _ => -1,
     };
 
+    if !mount_options.is_null() {
+        unsafe { CFRelease(mount_options) };
+    }
     unsafe { CFRelease(cf_url_text) };
     if !cf_url.is_null() {
         unsafe { CFRelease(cf_url) };
@@ -113,6 +129,27 @@ pub fn classify(code: i32) -> Mounted {
         1 | 13 | 80 => Mounted::AuthRejected,
         other => Mounted::Failed(other),
     }
+}
+
+/// `{"MountAtMountDir": true}`。NetFS 默认把共享挂到指定路径之下，加这个才挂到路径本身。
+fn mount_at_mount_dir_options() -> CFTypeRef {
+    let Some(key) = cfstring("MountAtMountDir") else {
+        return std::ptr::null();
+    };
+    let value = unsafe { kCFBooleanTrue };
+    let dict = unsafe {
+        CFDictionaryCreateMutable(
+            std::ptr::null(),
+            1,
+            &kCFTypeDictionaryKeyCallBacks as *const u8 as *const c_void,
+            &kCFTypeDictionaryValueCallBacks as *const u8 as *const c_void,
+        )
+    };
+    if !dict.is_null() {
+        unsafe { CFDictionarySetValue(dict, key, value) };
+    }
+    unsafe { CFRelease(key) };
+    dict
 }
 
 fn nonzero(ptr: *const c_void) -> Option<*const c_void> {
