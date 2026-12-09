@@ -43,6 +43,21 @@ pub fn check(
     host.check(&host_name, &share, &username)
 }
 
+/// 扫描某个账号可见的共享。用户点出来的动作，密码只在这一次调用里走。
+/// 放在阻塞线程：平台层可能要等几秒的超时，不能冻住每秒一次的界面快照。
+#[tauri::command]
+pub async fn scan_shares(
+    host: State<'_, Arc<Host>>,
+    host_name: String,
+    username: String,
+    password: String,
+) -> Result<Vec<String>, String> {
+    let host = Arc::clone(host.inner());
+    tauri::async_runtime::spawn_blocking(move || host.scan_shares(&host_name, &username, &password))
+        .await
+        .map_err(|err| format!("扫描任务失败：{err}"))?
+}
+
 #[tauri::command]
 pub fn open_target(host: State<'_, Arc<Host>>, id: String) -> Result<(), String> {
     host.open_target(&id)

@@ -133,6 +133,13 @@ fn single_instance(dir: &Path) -> Option<instance::Guard> {
 }
 
 fn main() {
+    // 共享扫描辅助进程：读标准输入里的主机/用户名/密码，跑 script + smbutil，
+    // 只把共享名写回标准输出。必须在拿锁、建窗口之前分流。
+    #[cfg(target_os = "macos")]
+    if std::env::args().any(|arg| arg == mooring_platform_mac::shares::HELPER_FLAG) {
+        std::process::exit(mooring_platform_mac::shares::run_helper());
+    }
+
     // 带凭据挂载的辅助进程：平台层 spawn 的就是这个二进制，凭据从标准输入进来。
     // 必须在拿锁、建窗口之前分流，否则会去抢单实例锁，还会弹出一个界面。
     #[cfg(target_os = "macos")]
@@ -172,6 +179,7 @@ fn main() {
             commands::timeline,
             commands::diagnose,
             commands::check,
+            commands::scan_shares,
             commands::open_target,
             commands::reveal,
             commands::show_main,

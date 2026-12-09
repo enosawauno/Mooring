@@ -12,6 +12,7 @@ const STATE_META = {
 const ICONS = {
   mark: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 8.6V4.2c0-.6.7-.9 1.1-.5L6 6.7l2.9-3c.4-.4 1.1-.1 1.1.5v4.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   scan: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M13.6 2.4v2.8H10.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  radar: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.2" stroke="currentColor" stroke-width="1.2" opacity=".5"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><path d="M8 8l4.2-3.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M12.4 8a4.4 4.4 0 0 0-4.4-4.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
   gear: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.7v1.4M8 12.9v1.4M1.7 8h1.4M12.9 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
   shares: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="5" rx="1.6" stroke="currentColor" stroke-width="1.3"/><rect x="2.2" y="9.4" width="11.6" height="3.6" rx="1.4" stroke="currentColor" stroke-width="1.3"/><path d="M5 5.5h.01M5 11.2h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
   timeline: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 13V4M3 4h7.5M3 8h5M3 12h8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="12.2" cy="4" r="1.3" stroke="currentColor" stroke-width="1.3"/></svg>',
@@ -458,6 +459,26 @@ function feedbackResultHTML(result) {
 /// 顶部一行标题 + 关闭，下面是表单与页脚。不是侧栏里的一页。
 /* 添加共享：3:2 的卡片（640×427），表单行照 QV 状态面板的 96px 标签列。
    连接时正文只隐藏不塌陷，环叠在同一块区域里，卡片尺寸与位置都不动。 */
+/* 扫描结果下拉：只列 Disk 共享；空结果、错误和加载都在同一个位置说清楚。 */
+function scanMenuHTML(add) {
+  if (!add.scan.open) return "";
+  if (add.scan.busy) {
+    return `<div class="add-scan-menu"><div class="add-scan-note">正在扫描…</div></div>`;
+  }
+  if (add.scan.error) {
+    return `<div class="add-scan-menu"><div class="add-scan-note err">${esc(add.scan.error)}</div></div>`;
+  }
+  if (!add.scan.items.length) {
+    return `<div class="add-scan-menu"><div class="add-scan-note">没有可见的共享</div></div>`;
+  }
+  return `<div class="add-scan-menu" role="listbox" aria-label="可见的共享">${add.scan.items
+    .map(
+      (name) =>
+        `<button class="add-scan-item" role="option" data-act="pick-share" data-id="${esc(name)}">${esc(name)}</button>`
+    )
+    .join("")}</div>`;
+}
+
 function addOverlayHTML() {
   const add = state.add;
   if (!add.open) return "";
@@ -465,11 +486,26 @@ function addOverlayHTML() {
   const v = add.values;
   const editing = add.mode === "edit";
   const win = state.model && state.model.platform === "windows";
+  const canScan = state.live && state.model && state.model.platform === "macos";
   const row = (key, label, placeholder, type) => `
     <div class="add-row">
       <span>${label}</span>
       <input class="add-input" data-add-field="${key}" type="${type || "text"}"
         value="${esc(v[key])}" placeholder="${placeholder}" spellcheck="false">
+    </div>`;
+
+  const shareRow = `
+    <div class="add-row">
+      <span>共享名称</span>
+      <div class="add-scan-wrap">
+        <input class="add-input" data-add-field="share" value="${esc(v.share)}" placeholder="SMB 共享名，如 TestFiles" spellcheck="false">
+        <button class="add-scan ${add.scan.busy ? "is-busy" : ""}" data-act="scan-shares"
+          title="${canScan ? "扫描该账号可见的共享" : "当前平台暂不支持扫描共享"}"
+          aria-label="扫描共享" ${canScan && !add.busy ? "" : "disabled"}>
+          ${add.scan.busy ? '<span class="add-scan-spin" aria-hidden="true"></span>' : ICONS.radar}
+        </button>
+        ${scanMenuHTML(add)}
+      </div>
     </div>`;
 
   const ring = `
@@ -498,14 +534,14 @@ function addOverlayHTML() {
                 spellcheck="false" ${editing ? "disabled" : ""}>
             </div>
             ${row("host", "主机地址", "IP 地址或主机名（192.0.2.10 或 nas.lan）")}
-            ${row("share", "共享名称", "SMB 共享名，如 TestFiles")}
+            ${row("user", "登录用户", "SMB 账户名，如 Admin")}
+            ${row("pass", "登录密码", editing ? "留空表示不改密码" : "该账户的服务器密码", "password")}
+            ${shareRow}
             ${row(
               "mount",
               win ? "挂载盘符" : "挂载位置",
               win ? "留空自动，如 Z:、Y:" : "留空自动，如 ~/mountmate/TestFiles"
             )}
-            ${row("user", "登录用户", "SMB 账户名，如 Admin")}
-            ${row("pass", "登录密码", editing ? "留空表示不改密码" : "该账户的服务器密码", "password")}
             <div class="add-row">
               <span>探测间隔</span>
               <div class="add-interval-wrap">

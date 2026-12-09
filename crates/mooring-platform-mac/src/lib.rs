@@ -15,6 +15,9 @@ pub mod mounts;
 #[cfg(target_os = "macos")]
 pub mod netfs;
 pub mod proc;
+// 共享扫描走 script/smbutil，Windows 上不编译。
+#[cfg(target_os = "macos")]
+pub mod shares;
 pub mod smbutil;
 pub mod watch;
 

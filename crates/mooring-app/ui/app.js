@@ -16,7 +16,8 @@ const state = {
     editId: null,
     busy: false,
     error: "",
-    values: { id: "", host: "", share: "", mount: "", user: "", pass: "", interval: 60 }
+    values: { id: "", host: "", share: "", mount: "", user: "", pass: "", interval: 60 },
+    scan: { busy: false, items: [], error: "", open: false }
   },
   feedback: {
     open: false,
@@ -36,6 +37,9 @@ const state = {
 };
 
 const slot = () => document.getElementById("slot");
+
+/* 扫描是异步的；主机/用户/密码一改，旧请求的结果必须丢掉。 */
+let addScanSeq = 0;
 
 function stageFromHash() {
   const parts = location.hash.replace("#", "").split("/");
@@ -395,10 +399,12 @@ async function handleFeedbackAction(action) {
 /* ── 添加共享：主窗口内弹窗 ───────────────────────────────────── */
 
 function resetAdd() {
+  addScanSeq += 1;
   state.add.busy = false;
   state.add.error = "";
   state.add.mode = "add";
   state.add.editId = null;
+  state.add.scan = { busy: false, items: [], error: "", open: false };
   state.add.values = { id: "", host: "", share: "", mount: "", user: "", pass: "", interval: 60 };
 }
 
@@ -416,6 +422,8 @@ function openEdit(id) {
   state.add.error = "";
   state.add.mode = "edit";
   state.add.editId = id;
+  addScanSeq += 1;
+  state.add.scan = { busy: false, items: [], error: "", open: false };
   state.add.values = {
     id: target.id,
     host: target.host,
@@ -431,7 +439,34 @@ function openEdit(id) {
 
 function closeAdd() {
   if (state.add.busy) return;
+  addScanSeq += 1;
+  state.add.scan = { busy: false, items: [], error: "", open: false };
   state.add.open = false;
+  render();
+}
+
+/* 扫描当前表单里的账号可见的共享。密码只在这次请求里用，不写进状态以外的任何地方。 */
+async function scanShares() {
+  const v = state.add.values;
+  const host = v.host.trim();
+  const user = v.user.trim();
+  if (!host || !user || !v.pass) {
+    state.add.scan = { busy: false, items: [], error: "先填主机、用户名和密码", open: true };
+    render();
+    return;
+  }
+
+  const seq = ++addScanSeq;
+  state.add.scan = { busy: true, items: [], error: "", open: true };
+  render();
+  try {
+    const items = await bridge.scanShares(host, user, v.pass);
+    if (seq !== addScanSeq) return;
+    state.add.scan = { busy: false, items, error: "", open: true };
+  } catch (err) {
+    if (seq !== addScanSeq) return;
+    state.add.scan = { busy: false, items: [], error: String(err), open: true };
+  }
   render();
 }
 
@@ -677,6 +712,17 @@ async function dispatch(action, id) {
     await submitAdd();
     return;
   }
+  if (action === "scan-shares") {
+    await scanShares();
+    return;
+  }
+  if (action === "pick-share") {
+    state.add.values.share = id;
+    addScanSeq += 1;
+    state.add.scan = { busy: false, items: [], error: "", open: false };
+    render();
+    return;
+  }
   if (action === "tb-feedback") {
     if (state.feedback.open) closeFeedback();
     else await openFeedback();
@@ -857,6 +903,12 @@ document.addEventListener("mousedown", (event) => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.add.open) {
+    if (state.add.scan.open) {
+      addScanSeq += 1;
+      state.add.scan = { busy: false, items: [], error: "", open: false };
+      render();
+      return;
+    }
     event.preventDefault();
     closeAdd();
     return;
@@ -877,7 +929,14 @@ document.addEventListener("input", (event) => {
   const target = event.target;
   const addField = target && target.closest("[data-add-field]");
   if (addField) {
-    state.add.values[addField.dataset.addField] = addField.value;
+    const field = addField.dataset.addField;
+    state.add.values[field] = addField.value;
+    if (["host", "user", "pass", "share"].includes(field)) {
+      addScanSeq += 1;
+      state.add.scan = { busy: false, items: [], error: "", open: false };
+      const menu = document.querySelector(".add-scan-menu");
+      if (menu) menu.remove();
+    }
     return;
   }
   if (target && target.id === "fb-text") {

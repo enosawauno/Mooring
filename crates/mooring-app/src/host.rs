@@ -293,6 +293,38 @@ impl Host {
             .unwrap_or_default()
     }
 
+    /// 列出某个账号在服务器上可见的共享。
+    ///
+    /// 这是用户点出来的一次性动作，密码只在这条调用里走，不落盘、不进 argv。
+    /// Windows 端还没有安全的“临时认证 + 枚举共享”路径，先如实说做不到。
+    pub fn scan_shares(
+        &self,
+        host: &str,
+        username: &str,
+        password: &str,
+    ) -> Result<Vec<String>, String> {
+        #[cfg(target_os = "macos")]
+        {
+            use mooring_platform_mac::shares::{self, ShareError};
+            shares::list(host, username, password, shares::SCAN_TIMEOUT).map_err(|err| match err {
+                ShareError::AuthRejected => "凭据被拒，检查用户名或密码".to_string(),
+                ShareError::HostDown => "主机不可达".to_string(),
+                ShareError::Timeout => "扫描超时".to_string(),
+                ShareError::Other => "扫描失败".to_string(),
+            })
+        }
+        #[cfg(windows)]
+        {
+            let _ = (host, username, password);
+            Err("当前平台暂不支持扫描共享".to_string())
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            let _ = (host, username, password);
+            Err("当前平台暂不支持扫描共享".to_string())
+        }
+    }
+
     /// 配置改完之后重来一遍，不重启进程。
     ///
     /// 顺序是刻意的：先把新配置读通，通了才动旧引擎。配置写坏了就保留原来那个继续探测，

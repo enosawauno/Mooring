@@ -27,6 +27,10 @@ const bridge = {
     return TAURI.core.invoke("check", { hostName, share, username });
   },
 
+  async scanShares(hostName, username, password) {
+    return TAURI.core.invoke("scan_shares", { hostName, username, password });
+  },
+
   async openTarget(id) {
     return TAURI.core.invoke("open_target", { id });
   },
