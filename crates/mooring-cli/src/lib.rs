@@ -4,6 +4,7 @@
 //! 参数解析，那一层没有值得测的逻辑。
 
 pub mod config;
+pub mod control;
 pub mod json;
 pub mod run;
 

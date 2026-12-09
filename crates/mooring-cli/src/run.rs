@@ -102,6 +102,7 @@ pub fn serve<P: Platform + 'static>(
         policies.push(policy);
     }
     let ids = plan.ids;
+    let state_dir = plan.state_dir.clone();
 
     let engine = Engine::start_with(platform, goals, policies, recorder.clone(), &plan.intents);
 
@@ -116,9 +117,31 @@ pub fn serve<P: Platform + 'static>(
     let start = Instant::now();
     let mut last_seen: Vec<Option<State>> = vec![None; ids.len()];
     let mut next_beat = log_every;
+    // 控制文件一秒看一次。与打点分开算：打点间隔是给人读的，控制通道的延迟是给人等的。
+    let mut next_control = Duration::ZERO;
 
     loop {
         let elapsed = start.elapsed();
+
+        if elapsed >= next_control {
+            next_control = elapsed + Duration::from_secs(1);
+            let (commands, rejected) = crate::control::take(&state_dir)?;
+            for reason in rejected {
+                writeln!(out, "! 控制文件：{reason}")?;
+            }
+            for command in commands {
+                match crate::control::index_of(&ids, &command.id) {
+                    Some(index) => {
+                        writeln!(out, "* 动作 {:?} → {}", command.action, command.id)?;
+                        engine.user(TargetId(index), command.action);
+                    }
+                    // 打错 id 不能静默：控制文件是手写的，静默等于「点了没反应」。
+                    None => writeln!(out, "! 控制文件：没有目标 `{}`", command.id)?,
+                }
+            }
+            out.flush()?;
+        }
+
         let entries = engine.snapshot();
 
         for (index, entry) in entries.iter().enumerate() {
