@@ -247,7 +247,9 @@ fn main() {
             // 冒烟用：调试构建下指定哪个窗口亮出来，省得每次去点托盘图标。
             #[cfg(debug_assertions)]
             match std::env::var("MOORING_DEV_SHOW").as_deref() {
-                Ok("main") | Ok("settings") | Ok("feedback") => show_main_window(app.handle()),
+                Ok("main") | Ok("settings") | Ok("feedback") | Ok("add") => {
+                    show_main_window(app.handle())
+                }
                 Ok("") | Err(_) => {}
                 Ok(_) => show_panel(app.handle(), None),
             }
@@ -342,6 +344,7 @@ fn main_route() -> String {
         match std::env::var("MOORING_DEV_SHOW").as_deref() {
             Ok("settings") => return "index.html#main/settings".to_string(),
             Ok("feedback") => return "index.html#main/feedback".to_string(),
+            Ok("add") => return "index.html#main/add".to_string(),
             _ => {}
         }
     }

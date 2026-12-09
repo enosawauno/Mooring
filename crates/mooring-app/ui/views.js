@@ -2,11 +2,11 @@
    配色一律走 ui.css 与 theme.css 的变量，这里没有颜色字面量。 */
 
 const STATE_META = {
-  moored: { text: "已系泊", cls: "s-moored", act: "open", actText: "打开" },
-  adrift: { text: "脱缆", cls: "s-adrift", act: "retry", actText: "重试" },
-  hauling: { text: "收缆中", cls: "s-hauling", act: "retry", actText: "重试" },
-  snagged: { text: "卡住", cls: "s-snagged", act: "resolve", actText: "处理好了" },
-  unmoored: { text: "已解缆", cls: "s-unmoored", act: "mount", actText: "系泊" }
+  moored: { text: "已挂载", cls: "s-moored", act: "open", actText: "打开" },
+  adrift: { text: "已断开", cls: "s-adrift", act: "retry", actText: "重试" },
+  hauling: { text: "挂载中", cls: "s-hauling", act: "retry", actText: "重试" },
+  snagged: { text: "需处理", cls: "s-snagged", act: "resolve", actText: "重试" },
+  unmoored: { text: "已卸载", cls: "s-unmoored", act: "mount", actText: "挂载" }
 };
 
 const ICONS = {
@@ -59,7 +59,7 @@ function meterSegments(targets) {
 
 function bannerHTML(model) {
   if (!model.degraded) return "";
-  return `<div class="banner"><b>没有在巡检</b><span>${esc(model.degraded)}</span></div>`;
+  return `<div class="banner"><b>没有在探测</b><span>${esc(model.degraded)}</span></div>`;
 }
 
 function emptyBlock(model) {
@@ -69,8 +69,8 @@ function emptyBlock(model) {
       <div class="empty-title">还没有共享</div>
       <p class="empty-text">${
         model.degraded
-          ? "先建一份配置，保存后立刻开始巡检。配置文件里不含密码，密码存在本机的加密文件里。"
-          : "加一个 SMB 共享，每 15 秒巡检一次。断了自动接回来，卡住了会告诉你卡在哪。"
+          ? "先建一份配置，保存后立刻开始探测。配置文件里不含密码，密码存在本机的加密文件里。"
+          : "加一个 SMB 共享，默认每 60 秒探测一次。断开后自动重连；需要处理时会说明原因。"
       }</p>
       <button class="btn primary wide" data-act="add-shared">添加共享</button>
       <button class="btn ghost wide" data-act="config">打开配置目录</button>
@@ -82,7 +82,7 @@ function panelHTML(model) {
   const moored = targets.filter((t) => t.state === "moored").length;
   const needs = targets.filter((t) => t.state === "adrift" || t.state === "snagged").length;
   const summary = targets.length
-    ? `<b>${moored}</b> 已系泊${needs ? ` · <b class="warn">${needs}</b> 待处理` : ""}`
+    ? `<b>${moored}</b> 已挂载${needs ? ` · <b class="warn">${needs}</b> 需处理` : ""}`
     : "未配置";
 
   return `
@@ -113,7 +113,7 @@ function panelHTML(model) {
         <button class="btn primary" data-act="scan">全部重试</button>
         <button class="btn" data-act="main">打开窗口</button>
       </footer>
-      <div class="panel-foot-note">${model.uptime === null ? "演示数据" : `进程已运行 ${model.uptime} 秒 · 每 ${model.interval || 15} 秒巡检`}</div>
+      <div class="panel-foot-note">${model.uptime === null ? "演示数据" : `进程已运行 ${model.uptime} 秒 · 每 ${model.interval || 60} 秒探测`}</div>
     </div>`;
 }
 
@@ -141,7 +141,7 @@ function sparkHTML(t) {
   return `
     <div class="spark-card">
       <div class="spark-head">
-        <span>${t.series.length ? `最近 ${t.series.length} 次探针耗时` : "探针耗时"}</span>
+        <span>${t.series.length ? `最近 ${t.series.length} 次探测耗时` : "探测耗时"}</span>
         <span class="spark-avg">${meanText}</span>
       </div>
       ${
@@ -180,7 +180,7 @@ function detailHTML(t, model) {
           <div class="metric-v">${t.fails}<span>次</span></div>
         </div>
         <div class="metric">
-          <div class="metric-k">探针次数</div>
+          <div class="metric-k">探测次数</div>
           <div class="metric-v">${t.probes}<span>次</span></div>
         </div>
       </div>
@@ -189,17 +189,17 @@ function detailHTML(t, model) {
 
       <div class="detail-actions">
         <button class="btn primary" data-act="${m.act}" data-id="${t.id}">${m.actText}</button>
-        <button class="btn" data-act="password" data-id="${t.id}">${hasPassword(model, t) ? "改密码" : "设密码"}</button>
+        <button class="btn" data-act="edit-target" data-id="${t.id}">编辑连接</button>
         <button class="btn" data-act="${t.intent === "mounted" ? "unmount" : "mount"}" data-id="${t.id}">
-          ${t.intent === "mounted" ? "解缆" : "系泊"}
+          ${t.intent === "mounted" ? "卸载" : "挂载"}
         </button>
       </div>
 
       <div class="detail-meta">
         <div><span>协议</span><b>SMB</b></div>
-        <div><span>巡检</span><b>每 ${t.interval} 秒</b></div>
+        <div><span>探测</span><b>每 ${t.interval} 秒</b></div>
         <div><span>挂载点</span><b>${esc(t.mount)}</b></div>
-        <div><span>登录后</span><b>${t.autoMount ? "自动系泊" : "等你手动挂"}</b></div>
+        <div><span>登录后</span><b>${t.autoMount ? "自动挂载" : "手动挂载"}</b></div>
       </div>
 
       <div class="events">
@@ -261,7 +261,7 @@ function timelineView(model) {
       </div>
 
       <div class="stat-row">
-        <div class="stat"><div class="stat-k">掉线</div><div class="stat-v">${stats.dropout}<span>次</span></div></div>
+        <div class="stat"><div class="stat-k">断开</div><div class="stat-v">${stats.dropout}<span>次</span></div></div>
         <div class="stat"><div class="stat-k">恢复</div><div class="stat-v">${stats.recovered}<span>次</span></div></div>
         <div class="stat"><div class="stat-k">记录</div><div class="stat-v">${stats.rows}<span>行</span></div></div>
         <div class="stat"><div class="stat-k">最近一次</div><div class="stat-v small">${esc(stats.latest)}</div></div>
@@ -285,7 +285,7 @@ function timelineView(model) {
                   .join("")}
               </tbody>
             </table>`
-          : '<div class="verdict">还没有记录。连续失败达到阈值、或者从脱缆恢复过来的时候才会写第一条。</div>'
+          : '<div class="verdict">还没有记录。连续失败达到阈值、或者从断开恢复过来的时候才会写第一条。</div>'
       }
     </div>`;
 }
@@ -293,14 +293,14 @@ function timelineView(model) {
 function doctorView(model) {
   const d = model.doctor;
   if (!d) {
-    return `<div class="page"><div class="page-head"><h1>诊断</h1><p>选中一个共享，看它卡在哪一步。</p></div></div>`;
+    return `<div class="page"><div class="page-head"><h1>诊断</h1><p>选中一个共享，看它停在哪一步。</p></div></div>`;
   }
   const mark = { ok: "✓", fail: "✗", skip: "—", hang: "!" };
   return `
     <div class="page">
       <div class="page-head">
         <h1>诊断</h1>
-        <p>连不上时先分清卡在哪一步：名字、端口、共享名、凭据。</p>
+        <p>连不上时先分清停在哪一步：名字、端口、共享名、凭据。</p>
       </div>
 
       <div class="doctor-bar">
@@ -345,7 +345,7 @@ function settingsView(model) {
     <div class="page">
       <div class="page-head">
         <h1>设置</h1>
-        <p>配置是唯一来源：改完保存立刻生效。巡检不读界面里的任何东西。</p>
+        <p>配置是唯一来源：改完保存立刻生效。探测不读界面里的任何东西。</p>
       </div>
 
       <div class="set-group">
@@ -362,7 +362,7 @@ function settingsView(model) {
               setRowHTML(
                 esc(t.label),
                 `${esc(t.host)}/${esc(t.share)} → ${esc(t.mount)} · 每 ${t.interval} 秒`,
-                `<span class="set-state ${hasPassword(model, t) ? "" : "off"}">${hasPassword(model, t) ? "密码已存" : "未存密码"}</span><button class="btn small" data-act="password" data-id="${esc(t.id)}">密码</button><button class="btn small" data-act="disable-target" data-id="${esc(t.id)}">停用</button>`
+                `<button class="btn small" data-act="disable-target" data-id="${esc(t.id)}">停用</button>`
               )
             )
             .join("") +
@@ -370,7 +370,7 @@ function settingsView(model) {
             .map((t) =>
               setRowHTML(
                 esc(t.share),
-                `${esc(t.host)}/${esc(t.share)} · 已停用，不参与巡检`,
+                `${esc(t.host)}/${esc(t.share)} · 已停用，不参与探测`,
                 `<span class="set-state off">已停用</span><button class="btn small" data-act="enable-target" data-id="${esc(t.id)}">启用</button>`
               )
             )
@@ -397,7 +397,7 @@ function settingsView(model) {
         <div class="set-label">提醒</div>
         ${setRowHTML(
           "状态变化时通知",
-          "只报掉线与卡住，恢复时补一条，不报每次探针成功。",
+          "只报断开与需处理，恢复时补一条，不报每次探测成功。",
           `<button class="toggle ${model.notify ? "on" : ""}" data-act="notify" role="switch" aria-checked="${model.notify ? "true" : "false"}"><i></i></button>`
         )}
       </div>
@@ -411,68 +411,6 @@ function settingsView(model) {
       <div class="set-group">
         <div class="set-label">关于</div>
         ${setRowHTML(`Mooring ${esc(model.version)}`, `${esc(model.platform)} · 双端 SMB 挂载管理器`, "")}
-      </div>
-    </div>`;
-}
-
-function addView(model) {
-  return `
-    <div class="page">
-      <div class="page-head">
-        <h1>添加共享</h1>
-        <p>保存后写进配置文件并立刻开始巡检。密码存本机加密文件，不进配置。</p>
-      </div>
-
-      <div class="form">
-        <label class="field"><span>id</span><input id="f-id" placeholder="nas-media" spellcheck="false"></label>
-        <label class="field"><span>主机</span><input id="f-host" placeholder="nas.lan" spellcheck="false"></label>
-        <label class="field"><span>共享名</span><input id="f-share" placeholder="media" spellcheck="false"></label>
-        <label class="field"><span>挂载点</span><input id="f-mount" placeholder="/Volumes/media" spellcheck="false"></label>
-        <label class="field"><span>用户名</span><input id="f-user" placeholder="账户名，不含密码" spellcheck="false"></label>
-        <label class="field"><span>密码</span><input id="f-pass" type="password" placeholder="只存本机，不写进配置" spellcheck="false"></label>
-        <label class="field"><span>巡检间隔</span>
-          <div class="seg" id="f-interval">
-            <button type="button" data-v="15" class="on">15 秒</button>
-            <button type="button" data-v="30">30 秒</button>
-          </div>
-        </label>
-      </div>
-
-      <p class="form-note">id 是配置与时间线里的身份，改地址也不要改它。挂载点目录不存在时会自动建。</p>
-
-      <div class="form-actions">
-        <button class="btn" data-act="settings-back">返回</button>
-        <button class="btn primary" data-act="save-target">保存</button>
-      </div>
-    </div>`;
-}
-
-/// 这台服务器的密码存过没有。快照里不带这个字段：它要解密凭据文件，
-/// 而快照每秒读一次；改由界面在需要时单独问一次。
-function hasPassword(model, target) {
-  return (model.passwordHosts || []).includes(target.host);
-}
-
-function passwordView(model) {
-  const target = model.targets.find((t) => t.id === model.passwordFor) || {};
-  const label = target.label || target.host || "这个共享";
-  return `
-    <div class="page">
-      <div class="page-head">
-        <h1>密码</h1>
-        <p>给「${esc(label)}」设一次密码。密码只写本机加密文件，不写配置、不进日志；换机器或重装系统后要重设。</p>
-      </div>
-
-      <div class="form">
-        <label class="field"><span>用户名</span><input id="p-user" value="${esc(target.user || "")}" placeholder="账户名" spellcheck="false"></label>
-        <label class="field"><span>密码</span><input id="p-pass" type="password" placeholder="留空表示清除这台机器的密码" spellcheck="false"></label>
-      </div>
-
-      <p class="form-note">按服务器存：同一台机器上的其它共享共用这一条。清除之后挂载会退回系统里已有的凭据。</p>
-
-      <div class="form-actions">
-        <button class="btn" data-act="settings-back">返回</button>
-        <button class="btn primary" data-act="save-password" data-id="${esc(target.id || "")}">保存</button>
       </div>
     </div>`;
 }
@@ -518,6 +456,75 @@ function feedbackResultHTML(result) {
 
 /// QV 的反馈是标题栏图标打开的居中浮层：640×427、圆角 25、内边距 24，
 /// 顶部一行标题 + 关闭，下面是表单与页脚。不是侧栏里的一页。
+/* 添加共享：3:2 的卡片（640×427），表单行照 QV 状态面板的 96px 标签列。
+   连接时正文只隐藏不塌陷，环叠在同一块区域里，卡片尺寸与位置都不动。 */
+function addOverlayHTML() {
+  const add = state.add;
+  if (!add.open) return "";
+
+  const v = add.values;
+  const editing = add.mode === "edit";
+  const win = state.model && state.model.platform === "windows";
+  const row = (key, label, placeholder, type) => `
+    <div class="add-row">
+      <span>${label}</span>
+      <input class="add-input" data-add-field="${key}" type="${type || "text"}"
+        value="${esc(v[key])}" placeholder="${placeholder}" spellcheck="false">
+    </div>`;
+
+  const ring = `
+    <div class="add-ring" role="status" aria-label="正在连接">
+      <div class="add-ring-halo" aria-hidden="true"></div>
+      <svg viewBox="0 0 108 108" aria-hidden="true">
+        <circle class="add-ring-track" cx="54" cy="54" r="37"></circle>
+        <g class="add-ring-spin"><circle class="add-ring-arc" cx="54" cy="54" r="37"></circle></g>
+      </svg>
+    </div>`;
+
+  return `
+    <div class="overlay">
+      <div class="add-panel ${add.busy ? "is-busy" : ""}" role="dialog" aria-modal="true" aria-label="${editing ? "编辑连接" : "添加共享"}">
+        <div class="add-head">
+          <span class="add-title">${editing ? "编辑连接" : "添加共享"}</span>
+          <button class="fb-close" data-act="add-close" title="关闭" aria-label="关闭" ${add.busy ? "disabled" : ""}>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+        <div class="add-stage">
+          <div class="add-form">
+            <div class="add-row">
+              <span>连接标识</span>
+              <input class="add-input" data-add-field="id" value="${esc(v.id)}" placeholder="nas-media"
+                spellcheck="false" ${editing ? "disabled" : ""}>
+            </div>
+            ${row("host", "主机地址", "IP 地址或主机名（192.0.2.10 或 nas.lan）")}
+            ${row("share", "共享名称", "SMB 共享名，如 TestFiles")}
+            ${row(
+              "mount",
+              win ? "挂载盘符" : "挂载位置",
+              win ? "留空自动，如 Z:、Y:" : "留空自动，如 ~/mountmate/TestFiles"
+            )}
+            ${row("user", "登录用户", "SMB 账户名，如 Admin")}
+            ${row("pass", "登录密码", editing ? "留空表示不改密码" : "该账户的服务器密码", "password")}
+            <div class="add-row">
+              <span>探测间隔</span>
+              <div class="add-interval-wrap">
+                <input class="add-input" data-add-field="interval" type="text" inputmode="numeric"
+                  autocomplete="off" value="${esc(v.interval)}" placeholder="60">
+                <span class="add-unit">秒</span>
+              </div>
+            </div>
+            <div class="add-error">${esc(add.error || "")}</div>
+          </div>
+          ${add.busy ? ring : ""}
+        </div>
+        <div class="add-foot">
+          <button class="btn primary" data-act="add-submit" ${add.busy ? "disabled" : ""}>${add.busy ? (editing ? "正在保存" : "正在连接") : editing ? "保存修改" : "连接并添加"}</button>
+        </div>
+      </div>
+    </div>`;
+}
+
 function feedbackOverlayHTML() {
   const fb = state.feedback;
   if (!fb.open) return "";
@@ -621,11 +628,9 @@ function windowHTML(model, view) {
     shares: () => sharesView(model),
     timeline: () => timelineView(model),
     doctor: () => doctorView(model),
-    settings: () => settingsView(model),
-    add: () => addView(model),
-    password: () => passwordView(model)
+    settings: () => settingsView(model)
   };
-  const current = view === "add" || view === "password" ? "settings" : view;
+  const current = view;
   const nav = [
     ["shares", "共享", ICONS.shares, needs || ""],
     ["timeline", "时间线", ICONS.timeline, ""],
@@ -633,7 +638,7 @@ function windowHTML(model, view) {
     ["settings", "设置", ICONS.settings, ""]
   ];
   const mac = model.platform !== "windows";
-  const status = model.degraded ? "未在巡检" : "巡检中";
+  const status = model.degraded ? "未在探测" : "探测中";
   const lights = mac
     ? `
       <div class="win-lights">
@@ -697,6 +702,7 @@ function windowHTML(model, view) {
         </aside>
         <section class="content">${views[view]()}</section>
       </div>
+      ${addOverlayHTML()}
       ${feedbackOverlayHTML()}
     </div>`;
 }

@@ -9,9 +9,15 @@ const state = {
   live: bridge.live,
   login: false,
   notify: true,
-  passwordFor: null,
-  passwordsDirty: true,
   signature: "",
+  add: {
+    open: false,
+    mode: "add",
+    editId: null,
+    busy: false,
+    error: "",
+    values: { id: "", host: "", share: "", mount: "", user: "", pass: "", interval: 60 }
+  },
   feedback: {
     open: false,
     loaded: false,
@@ -102,7 +108,7 @@ function patchLive() {
   });
   const note = document.querySelector(".panel-foot-note");
   if (note && model.uptime !== null) {
-    note.textContent = `进程已运行 ${model.uptime} 秒 · 每 ${model.interval || 15} 秒巡检`;
+    note.textContent = `进程已运行 ${model.uptime} 秒 · 每 ${model.interval || 60} 秒探测`;
   }
 }
 
@@ -118,13 +124,7 @@ async function pull() {
   state.model.login = state.login;
   if (!state.live) {
     state.model.notify = state.notify;
-    state.model.passwordHosts = state.model.targets.map((t) => t.host);
-  } else if (state.passwordsDirty) {
-    // 只在需要时问一次：这条命令会解密凭据文件，不该每秒跑。
-    state.model.passwordHosts = await bridge.passwordHosts().catch(() => []);
-    state.passwordsDirty = false;
   }
-  state.model.passwordFor = state.passwordFor;
 
   if (signatureOf(state.model) !== state.signature) render();
   else patchLive();
@@ -388,6 +388,117 @@ async function handleFeedbackAction(action) {
   }
 }
 
+/* ── 添加共享：主窗口内弹窗 ───────────────────────────────────── */
+
+function resetAdd() {
+  state.add.busy = false;
+  state.add.error = "";
+  state.add.mode = "add";
+  state.add.editId = null;
+  state.add.values = { id: "", host: "", share: "", mount: "", user: "", pass: "", interval: 60 };
+}
+
+function openAdd() {
+  resetAdd();
+  state.add.open = true;
+  render();
+}
+
+/* 编辑连接：同一个弹窗，带出原有信息；密码留空表示不改。 */
+function openEdit(id) {
+  const target = (state.model.targets || []).find((t) => t.id === id);
+  if (!target) return;
+  state.add.busy = false;
+  state.add.error = "";
+  state.add.mode = "edit";
+  state.add.editId = id;
+  state.add.values = {
+    id: target.id,
+    host: target.host,
+    share: target.share,
+    mount: target.mount,
+    user: target.user || "",
+    pass: "",
+    interval: target.interval || 60
+  };
+  state.add.open = true;
+  render();
+}
+
+function closeAdd() {
+  if (state.add.busy) return;
+  state.add.open = false;
+  render();
+}
+
+function addDraft() {
+  const v = state.add.values;
+  const secs = String(v.interval).trim();
+  return {
+    id: v.id.trim(),
+    host: v.host.trim(),
+    share: v.share.trim(),
+    mountpoint: v.mount.trim(),
+    username: v.user.trim(),
+    // 留空按默认 60；填 0 或负数要交给校验报错，不能被 || 悄悄改成 60。
+    interval: secs === "" ? 60 : Number(secs),
+    auto_mount: true
+  };
+}
+
+async function submitAdd() {
+  const draft = addDraft();
+  if (!draft.id || !draft.host || !draft.share) {
+    state.add.error = "id、主机、共享名都要填";
+    render();
+    return;
+  }
+  if (!Number.isInteger(draft.interval) || draft.interval < 10 || draft.interval > 3600) {
+    state.add.error = "探测间隔要填 10 到 3600 之间的整数秒";
+    render();
+    return;
+  }
+
+  state.add.error = "";
+  state.add.busy = true;
+  render();
+
+  const editing = state.add.mode === "edit";
+  const started = Date.now();
+  try {
+    let result = null;
+    if (state.live) {
+      result = editing
+        ? await bridge.updateShare(draft, state.add.values.pass)
+        : await bridge.connectShare(draft, state.add.values.pass);
+    } else {
+      // 演示里也走满一个 QV 旋转周期，方便核对动画。
+      await new Promise((resolve) => setTimeout(resolve, 1050));
+      result = { mountpoint: draft.mountpoint || `/Volumes/${draft.share}`, warning: null };
+    }
+    const left = 900 - (Date.now() - started);
+    if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
+
+    await pull();
+    state.add.open = false;
+    state.add.busy = false;
+    render();
+    const where = result && result.mountpoint ? `，挂载到 ${result.mountpoint}` : "";
+    toast(
+      (result && result.warning) ||
+        (state.live
+          ? editing
+            ? `已保存修改${where}`
+            : `已添加共享${where}，正在后台连接`
+          : "演示模式：不会写配置文件")
+    );
+  } catch (err) {
+    state.add.busy = false;
+    state.add.error = String(err);
+    render();
+  }
+}
+
 async function openFeedback() {
   state.feedback.open = true;
   state.feedback.result = null;
@@ -483,7 +594,7 @@ function demoAct(action, id) {
       break;
     case "retry":
       target.state = "hauling";
-      target.note = "正在重新系泊 · 第 1 次尝试";
+      target.note = "正在重新挂载 · 第 1 次尝试";
       target.next = 3;
       target.fails = 0;
       break;
@@ -500,7 +611,7 @@ function demoAct(action, id) {
       break;
     case "unmount":
       target.state = "unmoored";
-      target.note = "你已解缆";
+      target.note = "你已卸载";
       target.next = null;
       target.intent = "unmounted";
       break;
@@ -508,11 +619,11 @@ function demoAct(action, id) {
       SNAPSHOT.targets.forEach((t) => {
         if (t.state === "adrift" || t.state === "snagged") {
           t.state = "hauling";
-          t.note = "正在重新系泊 · 第 1 次尝试";
+          t.note = "正在重新挂载 · 第 1 次尝试";
           t.next = 3;
         }
       });
-      toast("已全部排入探针");
+      toast("已全部排入探测");
       break;
     case "diagnose":
       toast("演示模式：诊断固定在这四条");
@@ -533,26 +644,16 @@ function demoAct(action, id) {
       break;
     case "add-shared":
       state.stage = "main";
-      state.view = "add";
+      openAdd();
       break;
     case "add-form":
-      state.view = "add";
+      openAdd();
       break;
-    case "password":
-      state.passwordFor = id;
-      state.view = "password";
-      break;
-    case "save-password":
-      state.view = "settings";
-      state.passwordFor = null;
-      toast("演示模式：不会写凭据文件");
+    case "edit-target":
+      openEdit(id);
       break;
     case "settings-back":
       state.view = "settings";
-      break;
-    case "save-target":
-      state.view = "settings";
-      toast("演示模式：不会写配置文件");
       break;
     case "disable-target":
     case "enable-target":
@@ -564,6 +665,14 @@ function demoAct(action, id) {
 }
 
 async function dispatch(action, id) {
+  if (action === "add-close") {
+    closeAdd();
+    return;
+  }
+  if (action === "add-submit") {
+    await submitAdd();
+    return;
+  }
   if (action === "tb-feedback") {
     if (state.feedback.open) closeFeedback();
     else await openFeedback();
@@ -587,30 +696,12 @@ async function dispatch(action, id) {
   try {
     switch (action) {
       case "add-form":
-        state.view = "add";
-        render();
+        openAdd();
         return;
       case "settings-back":
         state.view = "settings";
         render();
         return;
-      case "save-target": {
-        const draft = draftFromForm();
-        if (!draft.id || !draft.host || !draft.share || !draft.mountpoint) {
-          toast("id、主机、共享名、挂载点都要填");
-          return;
-        }
-        await bridge.addTarget(draft);
-        const password = (document.getElementById("f-pass") || {}).value || "";
-        if (password) {
-          await bridge.savePassword(draft.host, draft.user, password);
-          state.passwordsDirty = true;
-        }
-        await reloadAfterWrite();
-        state.view = "settings";
-        render();
-        return;
-      }
       case "disable-target":
         await bridge.setEnabled(id, false);
         await reloadAfterWrite();
@@ -626,37 +717,9 @@ async function dispatch(action, id) {
         toast(next ? "已设为登录时启动" : "已取消登录时启动");
         break;
       }
-      case "password":
-        state.passwordFor = id;
-        state.view = "password";
-        render();
+      case "edit-target":
+        openEdit(id);
         return;
-      case "save-password": {
-        const target = state.model.targets.find((t) => t.id === id);
-        const user = (document.getElementById("p-user") || {}).value || "";
-        const password = (document.getElementById("p-pass") || {}).value || "";
-        if (!target) {
-          toast("找不到这个共享");
-          return;
-        }
-        if (!user.trim()) {
-          toast("用户名要填");
-          return;
-        }
-        if (password) {
-          await bridge.savePassword(target.host, user.trim(), password);
-          state.passwordsDirty = true;
-          toast(`已保存「${target.label}」的密码`);
-        } else {
-          await bridge.forgetPassword(target.host);
-          state.passwordsDirty = true;
-          toast(`已清除「${target.label}」的密码`);
-        }
-        state.view = "settings";
-        state.passwordFor = null;
-        await pull();
-        return;
-      }
       case "notify": {
         const next = !state.model.notify;
         await bridge.setNotify(next);
@@ -670,7 +733,7 @@ async function dispatch(action, id) {
         break;
       case "retry":
         await bridge.act(id, "retry");
-        toast("已排入下一次探针");
+        toast("已排入下一次探测");
         break;
       case "resolve":
         await bridge.act(id, "resolve");
@@ -682,11 +745,11 @@ async function dispatch(action, id) {
         break;
       case "unmount":
         await bridge.act(id, "unmount");
-        toast("已解缆，不会自动挂回");
+        toast("已卸载，不会自动挂回");
         break;
       case "scan":
         for (const target of state.model.targets) await bridge.act(target.id, "retry");
-        toast("已全部排入探针");
+        toast("已全部排入探测");
         break;
       case "diagnose":
         state.model.doctor = await bridge.diagnose(id || state.selected);
@@ -699,8 +762,9 @@ async function dispatch(action, id) {
         await bridge.showMain();
         break;
       case "add-shared":
-        await bridge.showMain("add");
-        break;
+        if (state.stage === "panel") await bridge.showMain("add");
+        else openAdd();
+        return;
       default:
         break;
     }
@@ -715,14 +779,6 @@ document.addEventListener("click", (event) => {
   if (tab) {
     state.stage = tab.dataset.stage;
     render();
-    return;
-  }
-
-  const segBtn = event.target.closest("#f-interval button");
-  if (segBtn) {
-    document.querySelectorAll("#f-interval button").forEach((b) => {
-      b.classList.toggle("on", b === segBtn);
-    });
     return;
   }
 
@@ -775,6 +831,11 @@ document.addEventListener("mousedown", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && state.add.open) {
+    event.preventDefault();
+    closeAdd();
+    return;
+  }
   if (event.key === "Escape" && state.feedback.open) {
     event.preventDefault();
     closeFeedback();
@@ -789,6 +850,11 @@ document.addEventListener("keydown", (event) => {
 
 document.addEventListener("input", (event) => {
   const target = event.target;
+  const addField = target && target.closest("[data-add-field]");
+  if (addField) {
+    state.add.values[addField.dataset.addField] = addField.value;
+    return;
+  }
   if (target && target.id === "fb-text") {
     state.feedback.text = target.value;
     scheduleFeedbackDraft();
@@ -814,26 +880,16 @@ function selectTarget(id) {
   render();
 }
 
-/* 表单里的值。interval 用分段控件读当前选中的那个。 */
-function draftFromForm() {
-  const value = (id) => (document.getElementById(id) || {}).value || "";
-  const picked = document.querySelector("#f-interval button.on");
-  return {
-    id: value("f-id").trim(),
-    host: value("f-host").trim(),
-    share: value("f-share").trim(),
-    mountpoint: value("f-mount").trim(),
-    username: value("f-user").trim(),
-    interval: Number(picked ? picked.dataset.v : 15),
-    auto_mount: true
-  };
-}
-
 /* 面板让主窗口跳到某一页时改的是 hash，这里跟上。 */
 window.addEventListener("hashchange", () => {
   const route = stageFromHash();
   state.stage = route.stage;
   state.view = route.view;
+  if (state.view === "add") {
+    state.view = "shares";
+    state.add.open = true;
+  }
+  if (state.view === "password") state.view = "shares";
   if (state.view === "feedback") {
     state.view = "shares";
     state.feedback.open = true;
@@ -849,6 +905,11 @@ async function boot() {
   const route = stageFromHash();
   state.stage = route.stage;
   state.view = route.view;
+  if (state.view === "add") {
+    state.view = "shares";
+    state.add.open = true;
+  }
+  if (state.view === "password") state.view = "shares";
   if (state.view === "feedback") {
     state.view = "shares";
     state.feedback.open = true;
@@ -879,5 +940,8 @@ async function boot() {
     }
   }, 1000);
 }
+
+// 托盘面板的「添加共享」跳到主窗口后要能直接把浮层叫出来，见 show_main。
+window.__mooringOpenAdd = openAdd;
 
 boot();

@@ -563,6 +563,190 @@
   }
 }
 
+/* ── 添加共享浮层（3:2：640×427，圆角 25，内边距 24） ────────── */
+
+.add-panel {
+  width: 640px;
+  height: 427px;
+  box-sizing: border-box;
+  background: var(--surface-card);
+  border-radius: var(--radius-card);
+  /* 标题行上移 6px，表单起点不动：上边距减 6，标题下边距补 6。 */
+  padding: 18px 24px 24px;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+
+.add-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.add-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.add-stage {
+  position: relative;
+  min-height: 0;
+}
+
+.add-form {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.add-row {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 12px;
+  align-items: center;
+}
+
+.add-row > span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.add-input {
+  height: 32px;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  background: var(--surface-hover);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  padding: 0 10px;
+}
+
+.add-input:focus {
+  outline: none;
+  border-color: var(--border-glow);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--border-glow) 15%, transparent);
+}
+
+.add-input::placeholder {
+  color: var(--text-faint);
+}
+
+.add-interval-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.add-interval-wrap .add-input {
+  width: 100%;
+  padding-right: 38px;
+}
+
+.add-unit {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+/* 编辑连接时 id 是身份，只读不改。 */
+.add-input:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.add-error {
+  min-height: 16px;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--accent-orange);
+}
+
+.add-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+/* 连接中照 QV：正文只隐藏不塌陷，按钮从右下挪到正中，卡片尺寸不动。 */
+.add-panel.is-busy .add-form {
+  visibility: hidden;
+}
+
+.add-panel.is-busy .add-foot {
+  justify-content: center;
+}
+
+.add-panel.is-busy .fb-close {
+  opacity: 0.4;
+}
+
+/* QV 的重启环：270° 弧、80 直径、6 描边、1050 ms 匀速，轨道 14% 绿。 */
+.add-ring {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.add-ring-halo {
+  position: absolute;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--accent-green) 11%, transparent) 0%,
+    transparent 100%
+  );
+}
+
+.add-ring svg {
+  width: 108px;
+  height: 108px;
+}
+
+.add-ring-track,
+.add-ring-arc {
+  fill: none;
+  stroke: var(--accent-green);
+  stroke-width: 6;
+}
+
+.add-ring-track {
+  stroke-opacity: 0.14;
+}
+
+.add-ring-arc {
+  stroke-linecap: round;
+  stroke-dasharray: 174.36 58.12;
+}
+
+.add-ring-spin {
+  transform-box: view-box;
+  transform-origin: 54px 54px;
+  animation: add-spin 1050ms linear infinite;
+}
+
+@keyframes add-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .add-ring-spin {
+    animation: none;
+    transform: rotate(135deg);
+  }
+}
+
 /* ── 反馈浮层（QV：640×427，圆角 25，内边距 24） ─────────────── */
 
 .overlay {

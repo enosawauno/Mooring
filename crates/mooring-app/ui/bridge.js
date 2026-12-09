@@ -51,20 +51,12 @@ const bridge = {
     return TAURI.core.invoke("set_notify", { on });
   },
 
-  async savePassword(host, user, password) {
-    return TAURI.core.invoke("save_password", { hostName: host, user, password });
+  async connectShare(draft, password) {
+    return TAURI.core.invoke("connect_share", { draft, password });
   },
 
-  async passwordHosts() {
-    return TAURI.core.invoke("password_hosts");
-  },
-
-  async forgetPassword(host) {
-    return TAURI.core.invoke("forget_password", { hostName: host });
-  },
-
-  async addTarget(draft) {
-    return TAURI.core.invoke("add_target", { draft });
+  async updateShare(draft, password) {
+    return TAURI.core.invoke("update_share", { draft, password });
   },
 
   async setEnabled(id, on) {
@@ -132,7 +124,7 @@ const bridge = {
 /* ── 把两边的数据整理成同一份模型 ─────────────────────────────── */
 
 const REASON = {
-  ok: "探针成功",
+  ok: "探测成功",
   auth: "凭据被拒",
   share: "共享不存在",
   host: "主机不可达",
@@ -152,11 +144,11 @@ function gapText(ms) {
   return `${(secs / 3600).toFixed(1)} 小时`;
 }
 
-/// 距下次探针的进度：刚探完是 0%，快到时接近 100%。
+/// 距下次探测的进度：刚探完是 0%，快到时接近 100%。
 function meterFor(target) {
   if (target.state === "snagged" || target.state === "unmoored") return 0;
   if (target.next === null || target.next === undefined) return 100;
-  const interval = target.interval || 15;
+  const interval = target.interval || 60;
   return Math.max(2, Math.min(100, Math.round(((interval - target.next) / interval) * 100)));
 }
 
@@ -165,18 +157,18 @@ function subFor(target) {
   switch (target.state) {
     case "moored":
       return target.last_ms === null || target.last_ms === undefined
-        ? "已挂载 · 等待下一次探针"
+        ? "已挂载 · 等待下一次探测"
         : `已挂载 · 延迟 ${target.last_ms} ms`;
     case "adrift":
       return target.next === null || target.next === undefined
         ? `已断开 · ${reason} · 不会自动重试`
         : `已断开 · ${reason} · ${target.next} 秒后重试`;
     case "hauling":
-      return `正在收缆 · 上次：${reason}${target.next ? ` · ${target.next} 秒后继续` : ""}`;
+      return `正在挂载 · 上次：${reason}${target.next ? ` · ${target.next} 秒后继续` : ""}`;
     case "snagged":
       return `${reason} · 已停止自动重试`;
     case "unmoored":
-      return "你已解缆 · 不会自动挂回";
+      return "你已卸载 · 不会自动挂回";
     default:
       return "";
   }
@@ -185,20 +177,24 @@ function subFor(target) {
 function noteFor(target) {
   const reason = REASON[target.last] || "尚未探过";
   if (target.state === "moored") {
-    return target.mounted ? "挂载表里看得到这个路径" : "探针通过，但挂载表里没有这条路径";
+    return target.mounted ? "挂载表里看得到这个路径" : "探测通过，但挂载表里没有这条路径";
   }
   if (target.state === "snagged") {
     return target.last === "auth"
-      ? "服务器拒绝了认证。改完密码点「已处理」，它会重新试一次。"
-      : "停手了，需要人看一眼配置或挂载点。";
+      ? "服务器拒绝了认证。改完密码点「重试」。"
+      : "已暂停自动重试。请检查挂载点或凭据后重试。";
   }
   if (target.state === "adrift") {
-    return `探针没通过：${reason}。退避重试中，不卸载任何东西。`;
+    // 探测成功却已断开，失败在挂载那一步；再说「探测未通过」会自相矛盾。
+    if (target.last === "ok") {
+      return "探测通过，但挂载没成功。退避重试中，不卸载任何东西。";
+    }
+    return `探测未通过：${reason}。退避重试中，不卸载任何东西。`;
   }
   return "";
 }
 
-/* 探针耗时的写法：过了一秒就换算成秒，不然三个大数字会挤在一起。 */
+/* 探测耗时的写法：过了一秒就换算成秒，不然三个大数字会挤在一起。 */
 function latencyOf(ms) {
   if (ms === null || ms === undefined) return { text: "—", unit: "" };
   if (ms >= 1000) return { text: (ms / 1000).toFixed(1), unit: "s" };
@@ -213,6 +209,7 @@ function liveModel(snap, selected) {
       label: t.label,
       host: t.host,
       share: t.share,
+      user: t.user,
       mount: t.mount,
       state: t.state,
       sub: subFor(t),
@@ -236,7 +233,7 @@ function liveModel(snap, selected) {
     version: snap.version,
     platform: snap.platform,
     uptime: snap.uptime,
-    interval: targets.length ? targets[0].interval : 15,
+    interval: targets.length ? targets[0].interval : 60,
     configPath: snap.config_path,
     stateDir: snap.state_dir,
     targets,
@@ -257,12 +254,12 @@ function demoTimeline() {
     what: `${e.from} → ${e.to}`,
     gap: e.dur
   }));
-  const dropout = SNAPSHOT.timeline.filter((e) => e.to === "脱缆").length;
+  const dropout = SNAPSHOT.timeline.filter((e) => e.to === "已断开").length;
   return {
     rows,
     stats: {
       dropout,
-      recovered: SNAPSHOT.timeline.filter((e) => e.to === "已系泊").length,
+      recovered: SNAPSHOT.timeline.filter((e) => e.to === "已挂载").length,
       rows: rows.length,
       latest: rows.length ? rows[0].clock : "—"
     }

@@ -62,7 +62,15 @@ pub fn show_main(app: tauri::AppHandle, view: Option<String>) {
     crate::show_main_window(&app);
     if let Some(view) = view {
         if let Some(window) = app.get_webview_window("main") {
-            let _ = window.eval(&format!("location.hash = '#main/{view}'"));
+            // add 是浮层不是页面：hash 只负责换页，浮层还要显式叫一次；
+            // 同一页上重复点托盘图标时 hash 不变，单靠 hashchange 不会触发。
+            let script = if view == "add" {
+                "location.hash = '#main/add'; if (window.__mooringOpenAdd) window.__mooringOpenAdd();"
+                    .to_string()
+            } else {
+                format!("location.hash = '#main/{view}'")
+            };
+            let _ = window.eval(&script);
         }
     }
 }
