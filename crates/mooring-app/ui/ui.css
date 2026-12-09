@@ -79,8 +79,9 @@
   font-weight: 500;
 }
 
+/* 悬停只压一档明度，不换色相：绿色只有一个值，换成第二个绿就成了两套品牌色。 */
 .btn.primary:hover {
-  background: var(--accent-green);
+  background: color-mix(in srgb, var(--accent-green) 88%, var(--on-accent));
 }
 
 .btn.small {
@@ -94,22 +95,6 @@
 
 .btn.ghost {
   background: transparent;
-}
-
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-size: 11px;
-  box-shadow: inset 0 0 0 0.5px currentColor;
-  white-space: nowrap;
-}
-
-.pill.big {
-  font-size: 12.5px;
-  padding: 4px 14px;
 }
 
 .s-moored {
@@ -208,6 +193,76 @@
   background: var(--surface-hover);
 }
 
+/* 行左缘的拖拽手柄：平时隐着，悬停整行才露出六个方块，只有按住它才能拖。
+   左边留一条 16px 的槽，手柄占住这条槽，行本身不随悬停左右跳。 */
+.row-wrap {
+  position: relative;
+  padding-left: 16px;
+}
+
+.row-grip {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 32px;
+  display: grid;
+  grid-template-columns: repeat(2, 3px);
+  grid-template-rows: repeat(3, 3px);
+  gap: 3px;
+  place-content: center;
+  color: var(--text-faint);
+  opacity: 0;
+  cursor: grab;
+  transition: opacity var(--motion-fade) var(--ease);
+}
+
+.row-grip i {
+  width: 3px;
+  height: 3px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.row-wrap:hover .row-grip,
+.row-wrap.is-dragging .row-grip {
+  opacity: 0.6;
+}
+
+.row-grip:hover {
+  opacity: 1;
+}
+
+/* 拖拽排序：原行留成看不见的占位，卡片的视觉由克隆体负责。
+   其余行靠 transform 补间滑过去（由脚本逐次写入），这里只负责合成层。 */
+.row-wrap.is-dragging .row {
+  opacity: 0;
+}
+
+body.is-row-dragging .row-wrap {
+  will-change: transform;
+}
+
+.row-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 70;
+  pointer-events: none;
+  transform-origin: center;
+  background: var(--surface-raised);
+  border: var(--hairline) solid var(--border-strong);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-toast);
+  will-change: transform, opacity;
+}
+
+body.is-row-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
 .row .bar {
   width: 3px;
   height: auto;
@@ -228,7 +283,7 @@
 .row-line {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -306,7 +361,7 @@
   margin-top: 6px;
   height: 3px;
   border-radius: 2px;
-  background: #303030;
+  background: var(--meter-track);
   overflow: hidden;
 }
 
@@ -335,7 +390,7 @@
   width: 380px;
   background: var(--bg-base);
   border-radius: var(--radius-card);
-  box-shadow: 0 0 0 0.5px var(--ui-track), 0 24px 48px -12px #000000b0;
+  box-shadow: var(--shadow-panel);
   overflow: hidden;
 }
 
@@ -401,7 +456,7 @@
 }
 
 .group-label .count {
-  color: #7d7d7d;
+  color: var(--text-count);
 }
 
 .group-label .group-note {
@@ -466,7 +521,7 @@
   margin: 8px 10px 2px;
   padding: 8px 10px;
   border-radius: var(--radius-control);
-  background: #2a1f14;
+  background: var(--banner-warn-bg);
   box-shadow: inset 2px 0 0 var(--accent-orange);
   font-size: 10.5px;
   line-height: 1.45;
@@ -533,7 +588,7 @@
   font-size: 12px;
   padding: 9px 16px;
   border-radius: 999px;
-  box-shadow: 0 0 0 0.5px var(--border-strong), 0 12px 28px -8px #000000cc;
+  box-shadow: var(--shadow-toast);
   animation: toast-in var(--motion-pop) var(--ease);
   pointer-events: none;
   z-index: 20;
@@ -720,7 +775,7 @@
   background: var(--surface-raised);
   border: 0.5px solid var(--border-strong);
   border-radius: var(--radius-control);
-  box-shadow: 0 10px 28px -10px #000000c0;
+  box-shadow: var(--shadow-menu);
 }
 
 .add-scan-note {
@@ -856,7 +911,37 @@
   z-index: 60;
   display: grid;
   place-items: center;
-  background: rgba(0, 0, 0, 0.7);
+  background: var(--scrim);
+}
+
+/* 添加/编辑弹窗：从 0 缩放出现，只做缓动，不回弹。 */
+.overlay.is-opening {
+  animation: add-veil 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.add-panel.is-opening {
+  animation: add-pop 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: center;
+}
+
+@keyframes add-veil {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes add-pop {
+  from {
+    transform: scale(0);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 
 .fb-panel {
@@ -1113,14 +1198,8 @@
   margin-left: 14px;
 }
 
-.fb-actions .btn.primary {
-  background: var(--accent-green);
-  color: var(--on-accent);
-}
-
-.fb-actions .btn.primary:hover {
-  background: var(--accent-green-soft);
-}
+/* 这里不再单独改底色：反馈页的提交按钮和主窗口的「打开」是同一个主按钮，
+   各写一份的结果是同一种语义出现两种绿。 */
 
 /* 结果态：整块居中，成功绿盘打勾、失败红盘感叹号。 */
 .fb-result-body {

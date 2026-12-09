@@ -286,6 +286,9 @@ fn build_windows(app: &mut tauri::App) -> tauri::Result<()> {
 
     let panel = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("index.html#panel".into()))
         .title("Mooring")
+        // 页面脚本之前写死角色：面板窗口只画紧凑面板。只靠 URL 的 hash 不够，
+        // hash 一变就会把主界面渲染进 380×560 的弹层。
+        .initialization_script("window.__mooringWindowStage = 'panel';")
         .inner_size(PANEL_WIDTH, 560.0)
         .resizable(false)
         .decorations(false)
@@ -306,6 +309,7 @@ fn build_windows(app: &mut tauri::App) -> tauri::Result<()> {
 
     let mut main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(main_route().into()))
         .title("Mooring")
+        .initialization_script("window.__mooringWindowStage = 'main';")
         .inner_size(1280.0, 853.0)
         .min_inner_size(980.0, 620.0)
         // 布局按 1280×853 排，拉满会把卡片与图表拉伸；窗口只允许缩，不允许最大化。
@@ -379,10 +383,14 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
         ],
     )?;
 
+    // macOS 菜单栏按 template 图处理：只取形状的 alpha，颜色交给系统按菜单栏明暗决定，
+    // 浅底黑、深底白，不必自己做反色。44×44 供 22pt 的状态栏按 2x 取样。
+    #[cfg(target_os = "macos")]
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-mac.png"))?;
+    #[cfg(not(target_os = "macos"))]
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
 
-    TrayIconBuilder::with_id("tray")
-        .icon(icon)
+    let tray = TrayIconBuilder::with_id("tray")
         .tooltip("Mooring")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -402,8 +410,14 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
             {
                 toggle_panel(tray.app_handle(), Some(rect));
             }
-        })
-        .build(app)?;
+        });
+
+    #[cfg(target_os = "macos")]
+    let tray = tray.icon_templated(icon);
+    #[cfg(not(target_os = "macos"))]
+    let tray = tray.icon(icon);
+
+    tray.build(app)?;
 
     Ok(())
 }

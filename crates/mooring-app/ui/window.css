@@ -10,7 +10,7 @@
   position: relative;
   background: var(--bg-base);
   border-radius: var(--radius-window);
-  box-shadow: 0 0 0 0.5px var(--ui-track), 0 40px 80px -24px #000000c0;
+  box-shadow: var(--shadow-window);
   overflow: hidden;
 }
 
@@ -80,6 +80,11 @@
   opacity: 0.6;
 }
 
+/* 浅色下这颗置灰灯要跟着浅底走，仍比真实绿灯暗一档。 */
+:root[data-theme="light"] .win-dot.zoom.is-off {
+  background: #d8d8dc;
+}
+
 .win-dot svg {
   width: 8px;
   height: 8px;
@@ -109,22 +114,45 @@
   transform: translateY(10px);
 }
 
-/* 状态芯片照 QV：半透明品牌绿底、内边距 9×3、圆角 10、字号 11.5，到图标留 8。 */
-.tb-status {
-  display: inline-flex;
+/* 三枚全局入口：日夜开关、设置、反馈。盒子与窗口按钮同高（33），
+   宽度 30 同时是彼此的间距，不另加外边距。 */
+.tb-tools {
+  display: flex;
   align-items: center;
-  padding: 3px 9px;
-  margin-right: 8px;
-  border-radius: 10px;
-  background: rgba(43, 214, 123, 0.13);
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  white-space: nowrap;
 }
 
-/* 标题栏图标按钮：30×33 承载 17 的字形，四周不留外边距，靠按钮宽度形成间距。
+.tb-tool {
+  width: 30px;
+  height: 33px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 0;
+  cursor: pointer;
+}
+
+.tb-tool:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+/* 停在设置页、或反馈浮层已打开。标题栏这块底色很深，只提亮前景不够分辨。 */
+.tb-tool.on {
+  background: color-mix(in srgb, var(--accent-green) 18%, var(--ui-inset));
+  color: var(--text-primary);
+}
+
+/* 开关保持 24×14：它靠宽度而不是高度与旁边两枚 16 的字形拉平，
+   放大反而会比齿轮和气泡重一档。 */
+.tb-tool .theme-switch {
+  margin-right: 0;
+}
+
+/* 标题栏按钮：30×33 承载 17 的字形，四周不留外边距，靠按钮宽度形成间距。
    底色只有透明，悬停只换前景色（QV 的模板不铺底）。 */
-.tb-icon,
 .tb-cap {
   width: 30px;
   height: 33px;
@@ -137,13 +165,217 @@
   padding: 0;
 }
 
-.tb-icon:hover,
 .tb-cap:hover {
   color: var(--text-primary);
 }
 
-.tb-icon.on {
-  color: var(--text-primary);
+/* ── 日/夜开关：24×14，摆在齿轮左边 ───────────────────────────────
+   高度对齐齿轮墨水的直径（约 13.5），不跟 33 的按钮盒子齐——那样会压过整条标题栏。
+   图形是装饰性的，自带配色，不跟主题变量走；状态只由 .is-dark 表达。 */
+.theme-switch {
+  position: relative;
+  width: 24px;
+  height: 14px;
+  margin-right: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  flex: none;
+  border-radius: 14px;
+}
+
+.ts-slider {
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+  background: #2196f3;
+  overflow: hidden;
+  transition: background 0.4s;
+  /* 深色主题下夜里那半是近黑，不描一道发丝线就融进标题栏了。 */
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.18);
+}
+
+.theme-switch.is-dark .ts-slider {
+  background: #0b0b0b;
+}
+
+.ts-sun-moon {
+  position: absolute;
+  left: 2px;
+  bottom: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ffe14d;
+  transition: transform 0.4s, background 0.4s;
+  z-index: 1;
+}
+
+.theme-switch.is-dark .ts-sun-moon {
+  transform: translateX(10px);
+  background: #ffffff;
+}
+
+.ts-moon-dot {
+  position: absolute;
+  fill: #8a8a8a;
+  opacity: 0;
+  transition: 0.4s;
+  z-index: 4;
+}
+
+.theme-switch.is-dark .ts-moon-dot {
+  opacity: 1;
+}
+
+.ts-moon-dot-1 {
+  left: 4px;
+  top: 1px;
+  width: 2px;
+  height: 2px;
+}
+
+.ts-moon-dot-2 {
+  left: 0.6px;
+  top: 4px;
+  width: 4px;
+  height: 4px;
+}
+
+.ts-moon-dot-3 {
+  left: 6px;
+  top: 7px;
+  width: 1px;
+  height: 1px;
+}
+
+.ts-ray {
+  position: absolute;
+  fill: #ffffff;
+  opacity: 0.1;
+  z-index: -1;
+}
+
+.ts-ray-1 {
+  left: -3px;
+  top: -3px;
+  width: 17px;
+  height: 17px;
+}
+
+.ts-ray-2 {
+  left: -50%;
+  top: -50%;
+  width: 21px;
+  height: 21px;
+}
+
+.ts-ray-3 {
+  left: -7px;
+  top: -7px;
+  width: 23px;
+  height: 23px;
+}
+
+.ts-cloud {
+  position: absolute;
+  fill: #ffffff;
+  opacity: 0.72;
+  transition: opacity 0.4s;
+}
+
+/* 夜间滑块移到右边，云本来就会被裁掉；直接隐去，别在边缘留一条白边。 */
+.theme-switch.is-dark .ts-cloud {
+  opacity: 0;
+}
+
+.ts-cloud-dark {
+  fill: #d8d8d8;
+}
+
+.ts-cloud-light {
+  fill: #f2f2f2;
+}
+
+.ts-cloud-1 {
+  left: 11px;
+  top: 5px;
+  width: 7px;
+}
+
+.ts-cloud-2 {
+  left: 14px;
+  top: 3px;
+  width: 5px;
+}
+
+.ts-cloud-3 {
+  left: 9px;
+  top: 8px;
+  width: 6px;
+}
+
+.ts-cloud-4 {
+  left: 12px;
+  top: 6px;
+  width: 7px;
+}
+
+.ts-cloud-5 {
+  left: 17px;
+  top: 6px;
+  width: 4px;
+}
+
+.ts-cloud-6 {
+  left: 10px;
+  top: 9px;
+  width: 6px;
+}
+
+.ts-stars {
+  position: absolute;
+  inset: 0;
+  transform: translateY(-12px);
+  opacity: 0;
+  transition: 0.4s;
+  pointer-events: none;
+}
+
+.theme-switch.is-dark .ts-stars {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+.ts-star {
+  position: absolute;
+  fill: #ffffff;
+  transition: 0.4s;
+}
+
+.ts-star-1 {
+  width: 8px;
+  top: 1px;
+  left: 1px;
+}
+
+.ts-star-2 {
+  width: 2px;
+  top: 6px;
+  left: 1px;
+}
+
+.ts-star-3 {
+  width: 4px;
+  top: 8px;
+  left: 4px;
+}
+
+.ts-star-4 {
+  width: 7px;
+  top: 0;
+  left: 7px;
 }
 
 .tb-caption {
@@ -267,11 +499,13 @@
   color: var(--text-primary);
 }
 
+/* 选中态是一块实心绿，和主按钮同一个值。
+   原来那条从亮绿扫到深绿再扫到卡片的渐变，让侧栏看起来像另一种绿；外圈 18px 的光晕
+   又把它衬成荧光。两样都去掉，只留底色。 */
 .nav.on {
-  background: linear-gradient(135deg, var(--accent-green) 0%, var(--accent-green-edge) 70%, var(--surface-card) 100%);
+  background: var(--accent-green);
   color: var(--on-accent);
   font-weight: 600;
-  box-shadow: 0 0 18px color-mix(in srgb, var(--accent-green) 35%, transparent);
 }
 
 .nav-badge {
@@ -284,30 +518,37 @@
   padding: 1px 6px;
 }
 
+/* 侧栏底部只留品牌与版本；三枚全局入口在标题栏右上。
+   底部留白比侧边小一档：脚注贴底会显得被窗口裁掉一截。 */
 .side-foot {
   margin-top: auto;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 0 2px;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 0 14px;
   border-top: 0.5px solid var(--ui-line-soft);
 }
 
-.side-foot .mark {
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
+.side-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.side-id .mark {
+  width: 21px;
+  height: 21px;
+  border-radius: 6px;
 }
 
 .side-name {
-  font-size: 12.5px;
   font-weight: 500;
   color: var(--text-secondary);
 }
 
 .side-ver {
   margin-left: auto;
-  font-size: 10.5px;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
@@ -444,10 +685,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.detail-head .pill {
-  margin-left: auto;
-}
-
 .detail-note {
   margin-top: 12px;
   font-size: 11.5px;
@@ -468,10 +705,129 @@
   border-bottom: 0.5px solid var(--ui-line-soft);
 }
 
+/* 左右各留同样的内缩，三组往中间收：首尾两格贴的是内缩线，不是外框线。
+   内缩按格子宽度给到 32，两侧仍然相等，中列依旧落在整块中线上。 */
 .metric {
   background: var(--bg-base);
-  padding: 10px 0;
+  padding: 10px 32px;
   min-width: 0;
+}
+
+/* ── 容量同心环 ──────────────────────────────────────────────────
+   外环已用、中环可用、内环总容量。环宽 11、间距 6，三圈之间留得开才分得清；
+   缺口从 12 点开始顺时针走，和系统里的容量图一致。 */
+.ring-block {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin-top: 14px;
+}
+
+.ring {
+  width: 140px;
+  height: 140px;
+  flex: none;
+}
+
+.ring-track {
+  fill: none;
+  stroke: var(--ui-track);
+  stroke-width: 9;
+}
+
+.ring-arc {
+  fill: none;
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+
+.ring-arc.r-used {
+  stroke: var(--accent-blue);
+}
+
+.ring-arc.r-free {
+  stroke: var(--accent-green);
+}
+
+/* 总容量画满一圈，用最淡的一档灰：它是基准，不是数值。 */
+.ring-arc.r-total {
+  stroke: var(--text-faint);
+}
+
+/* 圆心读数与指标行同一套：同一个数值字体、25 单位（约等于那边的 26px）、900、
+   主文本亮度，百分号缩到 11 单位挂在数字右下角。放大到 26 之后内圈空地正好容得下，
+   但环的总高要从 108 抬到 136，否则「78」两端会重新压在灰环上。 */
+.ring-v {
+  fill: var(--text-primary);
+  font-family: var(--font-numeric);
+  font-size: 25px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.ring-u {
+  font-size: 11px;
+  font-weight: 700;
+  fill: var(--text-tertiary);
+}
+
+/* 图例铺满环右侧的剩余宽度，三行数值因此和上面「协议 / 探测 / 挂载点 / 登录后」
+   的右端落在同一条线上。之前给了 230 上限，值在卡片中间就停住了。 */
+.ring-legend {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.ring-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* 与上面键值行同一套行距：11 号字、1.5 行高、上下各 4 —— 两块的节奏才连得上。 */
+  padding: 4px 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.ring-row b {
+  margin-left: auto;
+  color: var(--text-primary);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.ring-row .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.dot.r-used {
+  background: var(--accent-blue);
+}
+
+.dot.r-free {
+  background: var(--accent-green);
+}
+
+.dot.r-total {
+  background: var(--text-faint);
+}
+
+/* 三列等宽，所以中列的中心就是整块的中线。 */
+.metric:nth-child(1) {
+  text-align: left;
+}
+
+.metric:nth-child(2) {
+  text-align: center;
+}
+
+.metric:nth-child(3) {
+  text-align: right;
 }
 
 .metric-k {
@@ -568,12 +924,117 @@
 
 .detail-actions {
   display: flex;
+  /* 靠右：胶囊长开时向左让位，和工具栏那一排的展开方向一致。 */
+  justify-content: flex-end;
+  align-items: center;
   gap: 8px;
   margin: 16px 0 4px;
 }
 
-.detail-actions .btn:first-child {
-  flex: 1;
+/* ── 工具栏胶囊 ────────────────────────────────────────────────
+   逐条照搬 fops 的 styles/shell-v2/controls.css (.shell-v2-toolbar-pill)：
+   直径 26、圆角 50%、静止图标 13、悬停宽度 max(1.4×直径, 文字宽 + 0.6×直径)、
+   图标宽在展开时变成直径并下移 60%、文字绝对定位在上半部 4px 处、
+   起始 scale(0.82) 与 translateY(-2px)、时长 0.3s（缓动用默认 ease，
+   他们只写 duration，没有自定义曲线）。 */
+.act-pill {
+  --pill-d: 34px;
+  /* 不许被压：一排按钮总宽超过容器时，flex 默认会把它们均匀压窄，
+     压窄又改回 hover 判定，就成了来回抽动的抖动。 */
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--pill-d);
+  height: var(--pill-d);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background-color: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+  backdrop-filter: blur(20px) saturate(150%);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 12%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--text-primary) 16%, transparent),
+    2px 3px 4px color-mix(in srgb, var(--ui-track) 30%, transparent),
+    0 0 2px color-mix(in srgb, var(--ui-track) 25%, transparent);
+  color: color-mix(in srgb, var(--text-secondary) 68%, transparent);
+  font-weight: 600;
+  cursor: pointer;
+  overflow: hidden;
+  transition-duration: 0.3s;
+}
+
+.act-pill > span {
+  flex: none;
+}
+
+.act-pill > span > svg {
+  display: block;
+  width: 16px;
+  height: auto;
+  transition-duration: 0.3s;
+}
+
+.act-pill:not(:disabled):is(:hover, :focus-visible, .pending) {
+  width: max(
+    calc(var(--pill-d) * 1.4),
+    calc(var(--label-w, 44px) + var(--pill-d) * 0.6)
+  );
+  border-radius: var(--pill-d);
+  transition-duration: 0.3s;
+}
+
+/* 图标只下移、不改尺寸。原来跟着把宽也放大到直径，宽和 transform 两条动画
+   各自插值，中间那几帧看得见它往前一窜，就是你看到的「抖一下」。 */
+.act-pill:not(:disabled):is(:hover, :focus-visible, .pending) > span > svg {
+  transform: translateY(150%);
+  opacity: 0;
+  transition-duration: 0.3s;
+}
+
+.act-pill-label {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 50%;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(-2px) scale(0.82);
+  transition-duration: 0.3s;
+}
+
+.act-pill:not(:disabled):is(:hover, :focus-visible, .pending) .act-pill-label {
+  opacity: 1;
+  transform: translateY(0) scale(0.82);
+  transition-duration: 0.3s;
+}
+
+/* 两个色调：工作中的动作走品牌绿，破坏性动作走红。 */
+.act-pill.accent:not(:disabled):is(:hover, :focus-visible, .pending) {
+  background-color: var(--accent-green);
+  color: var(--on-accent);
+}
+
+.act-pill.danger:not(:disabled):is(:hover, :focus-visible, .pending) {
+  background-color: var(--accent-red);
+  color: var(--on-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .act-pill,
+  .act-pill > span > svg,
+  .act-pill-label {
+    transition-duration: 0s;
+  }
 }
 
 .detail-meta {
@@ -583,22 +1044,32 @@
   border-top: 0.5px solid var(--ui-line-soft);
 }
 
+/* Key 贴左、Value 贴右：两端各一条竖线。
+   gap 是给长挂载点留的退让位，没有它会挤到 Key 上；行高与内边距固定，
+   四行等高，值短的那几行不会缩成另一种节奏。 */
 .detail-meta div {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
-  padding: 6px 0;
+  gap: 16px;
+  padding: 4px 0;
   font-size: 11px;
+  line-height: 1.5;
   border-bottom: 0.5px solid var(--ui-line-soft);
 }
 
 .detail-meta span {
+  flex: none;
   color: var(--text-faint);
 }
 
 .detail-meta b {
+  min-width: 0;
+  text-align: right;
   color: var(--text-secondary);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .events {
@@ -902,6 +1373,70 @@
   margin-right: 8px;
 }
 
+/* ── 关于 ─────────────────────────────────────────────────────── */
+
+/* 三张卡：版本、文件、开发者。行是「标签列 + 内容列」，最后一张把内容推右对齐。 */
+.about-card {
+  background: var(--surface-card);
+  border-radius: var(--radius-card);
+  padding: var(--padding-card);
+  margin-top: var(--gap-card);
+}
+
+.about-card h2 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 10px;
+}
+
+.about-row {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding: 5px 0;
+}
+
+.about-k {
+  flex: none;
+  width: 84px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.about-v {
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.about-row.end .about-v {
+  margin-left: auto;
+  text-align: right;
+}
+
+.about-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.about-primary {
+  width: 100%;
+  height: 40px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--accent-green);
+  color: var(--on-accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.about-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* ── 添加共享的表单 ───────────────────────────────────────────── */
 
 .form {
@@ -938,7 +1473,7 @@
 .field input:focus {
   outline: none;
   border-color: var(--border-glow);
-  box-shadow: 0 0 0 3px #519aff26;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--border-glow) 15%, transparent);
 }
 
 .field .seg {
@@ -951,6 +1486,124 @@
   line-height: 1.5;
   color: var(--text-faint);
   max-width: 640px;
+}
+
+/* ── 字号档位 ─────────────────────────────────────────────────────────
+   原来字号散在 9.5–15 十几个半像素档上：深色底加透明窗里既细又糊。这里按
+   用途收成下面几档，全部整数，避开半像素造成的发虚。页面大标题（20）与读数
+   数字（26 / 28）不在其中。改字号只改这一段，别在上面的规则里零散加。 */
+
+/* 边角信息：坐标轴、徽标、版本号、行地址。
+   地址跟标题同档时只差两像素，读起来是「名字后面拖着一串」；再降一档才分得开。 */
+.spark-axis,
+.nav-badge,
+.row-addr {
+  font-size: 11px;
+}
+
+/* 说明、标签与元数据 */
+.group-label,
+.metric-k,
+.stat-k,
+.events-head,
+.tl th,
+.set-label,
+.row-state,
+.head-summary,
+.panel-foot-note,
+.spark-head,
+.detail-sub,
+.metric-v span,
+.stat-v span,
+.doctor-host,
+.step-i,
+.step-r,
+.spark-empty,
+.field span,
+.form-note,
+.add-unit,
+.add-scan-note,
+.add-error,
+.fb-att-hint,
+.fb-att-size,
+.fb-att-remove,
+.fb-link,
+.fb-preview-h,
+.fb-preview pre,
+.fb-logs-hint,
+.fb-pending,
+.fb-result-upload,
+.fb-result-reason,
+.side-ver {
+  font-size: 12px;
+}
+
+/* 正文、表格与操作 */
+.btn,
+.row-sub,
+.row-act,
+.seg button,
+.empty-text,
+.banner,
+.banner b,
+.toast,
+.add-row > span,
+.add-input,
+.add-scan-item,
+.fb-status,
+.fb-att-name,
+.fb-check,
+.fb-actions .btn,
+.fb-result-id,
+.detail-note,
+.detail-meta div,
+.event,
+.tl,
+.doctor-target,
+.step-d,
+.verdict,
+.set-d,
+.set-state,
+.about-k,
+.about-v,
+.field input,
+.page-head p {
+  font-size: 13px;
+}
+
+/* 行标题与小节标题 */
+.brand,
+.row-title,
+.side-brand,
+.side-name,
+.set-k,
+.stat-v.small,
+.about-card h2,
+.about-primary,
+.fb-text {
+  font-size: 14px;
+}
+
+.nav,
+.empty-title {
+  font-size: 15px;
+}
+
+.add-title,
+.detail-title {
+  font-size: 16px;
+}
+
+.fb-title {
+  font-size: 17px;
+}
+
+.fb-result-headline {
+  font-size: 19px;
+}
+
+.btn.small {
+  font-size: 12px;
 }
 
 .form-actions {

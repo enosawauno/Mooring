@@ -1,12 +1,19 @@
 /* 视图层：输入是一份已经整理好的模型，输出是字符串。
    配色一律走 ui.css 与 theme.css 的变量，这里没有颜色字面量。 */
 
+/* 已保存密码在编辑框里的占位。它是固定字面量，不是真密码：明文从不下发到界面，
+   保存时若原样提交这串，后端按「留空」处理，只改其它字段，不动凭据。 */
+const PASSWORD_MASK = "********";
+
+/* 行左缘的拖拽手柄：六个方块，两列三行。只有按住它才能拖，点行本身仍是选中。 */
+const ROW_GRIP = `<span class="row-grip" title="拖动排序" aria-hidden="true">${"<i></i>".repeat(6)}</span>`;
+
 const STATE_META = {
-  moored: { text: "已挂载", cls: "s-moored", act: "open", actText: "打开" },
-  adrift: { text: "已断开", cls: "s-adrift", act: "retry", actText: "重试" },
-  hauling: { text: "挂载中", cls: "s-hauling", act: "retry", actText: "重试" },
-  snagged: { text: "需处理", cls: "s-snagged", act: "resolve", actText: "重试" },
-  unmoored: { text: "已卸载", cls: "s-unmoored", act: "mount", actText: "挂载" }
+  moored: { text: "已挂载", cls: "s-moored", act: "open", actText: "立即打开" },
+  adrift: { text: "已断开", cls: "s-adrift", act: "retry", actText: "立即重试" },
+  hauling: { text: "挂载中", cls: "s-hauling", act: "retry", actText: "立即重试" },
+  snagged: { text: "需处理", cls: "s-snagged", act: "resolve", actText: "立即重试" },
+  unmoored: { text: "已卸载", cls: "s-unmoored", act: "mount", actText: "立即挂载" }
 };
 
 const ICONS = {
@@ -17,8 +24,14 @@ const ICONS = {
   shares: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="5" rx="1.6" stroke="currentColor" stroke-width="1.3"/><rect x="2.2" y="9.4" width="11.6" height="3.6" rx="1.4" stroke="currentColor" stroke-width="1.3"/><path d="M5 5.5h.01M5 11.2h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
   timeline: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 13V4M3 4h7.5M3 8h5M3 12h8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="12.2" cy="4" r="1.3" stroke="currentColor" stroke-width="1.3"/></svg>',
   doctor: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.4 8h2.2l1.3-3 2.2 6 1.4-3h4.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  feedback: '<svg width="16" height="16" viewBox="0 0 1024 1024" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M401.493333 725.333333H213.333333a85.333333 85.333333 0 0 1-85.333333-85.333333V213.333333a85.333333 85.333333 0 0 1 85.333333-85.333333h640a85.333333 85.333333 0 0 1 85.333334 85.333333v426.666667a85.333333 85.333333 0 0 1-85.333334 85.333333h-187.818666l-96.853334 140.885334a42.666667 42.666667 0 0 1-70.314666 0L401.493333 725.333333zM320 490.581333a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333zm213.333333 0a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333zm213.333334 0a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333z"/></svg>',
-  settings: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.4 5h11.2M2.4 11h11.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="6" cy="5" r="1.6" stroke="currentColor" stroke-width="1.3"/><circle cx="10.4" cy="11" r="1.6" stroke="currentColor" stroke-width="1.3"/></svg>',
+  /* 标题栏气泡：viewBox 收到图形自身的包围盒（128,128–938.67,866.22），墨水宽 15。
+     按 1024 的整幅缩放会再小一圈，和旁边三个图标不在同一条视觉带上。 */
+  feedback: '<svg width="15" height="13.6567" viewBox="128 128 810.667 738.219" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M401.493333 725.333333H213.333333a85.333333 85.333333 0 0 1-85.333333-85.333333V213.333333a85.333333 85.333333 0 0 1 85.333333-85.333333h640a85.333333 85.333333 0 0 1 85.333334 85.333333v426.666667a85.333333 85.333333 0 0 1-85.333334 85.333333h-187.818666l-96.853334 140.885334a42.666667 42.666667 0 0 1-70.314666 0L401.493333 725.333333zM320 490.581333a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333zm213.333333 0a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333zm213.333334 0a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333z"/></svg>',
+  /* 标题栏齿轮：17 画布上拼实心齿轮——盘半径 5、齿顶 7.2、齿 2.8×3.6、中孔 2。
+     整枚渲到 16，墨水约 13.5，比气泡小一圈。字体里的齿轮是细线描边，夹在实心气泡
+     与 3 px 的关闭之间像另一个控件。 */
+  "tb-gear": '<svg width="16" height="16" viewBox="0 0 17 17" aria-hidden="true"><g fill="currentColor"><circle cx="8.5" cy="8.5" r="5"/><rect x="7.1" y="1.3" width="2.8" height="3.6"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(45 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(90 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(135 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(180 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(225 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(270 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(315 8.5 8.5)"/></g><circle cx="8.5" cy="8.5" r="2" fill="var(--bg-elevated)"/></svg>',
+  about: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.3" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.3v4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="4.9" r="0.85" fill="currentColor"/></svg>',
   anchor: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="5" r="2" stroke="currentColor" stroke-width="1.5"/><path d="M12 7v11M6.5 14.5c0 3 2.5 4.5 5.5 4.5s5.5-1.5 5.5-4.5M8.6 10.4 12 12.6l3.4-2.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 };
 
@@ -133,6 +146,79 @@ function sparkPath(series) {
     .join(" ");
 }
 
+/* 容量按十进制换算：盘上标的是 16TB，指的就是 16×10¹² 字节，跟系统里显示的对照得上。
+   用 1024 进制会和 Finder、资源管理器给出的数字差一截，用户会以为算错了。 */
+function fmtBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "—";
+  if (bytes >= 1e12) return `${(bytes / 1e12).toFixed(2)} TB`;
+  if (bytes >= 1e9) {
+    const gb = bytes / 1e9;
+    return `${gb >= 100 ? Math.round(gb) : gb.toFixed(1)} GB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+}
+
+/* 三个同心环，由外到内：已用、可用、总容量。
+   前两个是真比例，第三个画满当基准——总容量本身不是一个占比，套进度没有意义。
+   容量读不到就不画：三个空环比不画更让人以为盘是空的。 */
+/* 工具栏胶囊：静止是圆，只有一个图标；悬停时圆变胶囊，图标放大并向下滑出，
+   文字浮在上半部。行为和尺寸照搬 fops 的 components/ui/toolbarPill.tsx 与
+   styles/shell-v2/controls.css 里的 .shell-v2-toolbar-pill：宽 = max(1.4×直径,
+   文字宽 + 0.6×直径)，图标宽在展开时变成直径并下移 60%，文字 0.3s、scale(0.82)。
+   文字宽度量不到时按每字 12px 兜底，这一点也照抄。 */
+function actBtn(act, icon, label, id, extra) {
+  const width = label.length * 12;
+  return `<button class="act-pill ${extra || ""}" data-act="${act}" data-id="${id}"
+          aria-label="${label}" title="${label}"
+          style="--label-w: ${width}px">
+          <span class="act-pill-icon">${icon}</span>
+          <span class="act-pill-label">${label}</span>
+        </button>`;
+}
+
+const ACT_ICONS = {
+  /* 实心图标、24 网格、只吃 currentColor——和 fops 的 components/ui/toolbarPillIcons.tsx
+     同一套画法：那边也是 viewBox="0 0 24 24" 加 data-filled，靠 fill 而不是描边。 */
+  open: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2z"/></svg>',
+  retry: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 5V2L8 6l4 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg>',
+  mount: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 17h14v2H5zM12 5l6 8H6z"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 1h4v2H4V4h4l1-1zM6 8h12v11a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8z"/></svg>'
+};
+
+function ringHTML(t) {
+  const cap = t.capacity;
+  if (!cap || !(cap.total > 0)) return "";
+  const used = Math.max(0, Math.min(cap.total, cap.used || 0));
+  const free = Math.max(0, cap.total - used);
+  const pctUsed = (used / cap.total) * 100;
+  const pctFree = 100 - pctUsed;
+  const arc = (r, pct, cls) => {
+    const c = 2 * Math.PI * r;
+    const len = (pct / 100) * c;
+    return `<circle class="ring-track" cx="66" cy="66" r="${r}"></circle>
+      <circle class="ring-arc ${cls}" cx="66" cy="66" r="${r}"
+        stroke-dasharray="${len.toFixed(2)} ${(c - len).toFixed(2)}"
+        transform="rotate(-90 66 66)"></circle>`;
+  };
+  return `
+      <div class="ring-block">
+        <svg class="ring" viewBox="0 0 132 132" role="img"
+          aria-label="已用 ${pctUsed.toFixed(0)}%，可用 ${pctFree.toFixed(0)}%">
+          ${arc(60, pctFree, "r-free")}
+          ${arc(45, pctUsed, "r-used")}
+          ${arc(31, 100, "r-total")}
+          <text class="ring-v" x="66" y="74" text-anchor="middle">${pctUsed.toFixed(0)}<tspan class="ring-u" dx="2">%</tspan></text>
+        </svg>
+        <div class="ring-legend">
+          <div class="ring-row"><i class="dot r-used"></i><span>已用</span><b>${fmtBytes(used)}</b></div>
+          <div class="ring-row"><i class="dot r-free"></i><span>可用</span><b>${fmtBytes(free)}</b></div>
+          <div class="ring-row"><i class="dot r-total"></i><span>总容量</span><b>${fmtBytes(cap.total)}</b></div>
+        </div>
+      </div>`;
+}
+
 function sparkHTML(t) {
   const m = STATE_META[t.state] || STATE_META.adrift;
   const filled = t.series.filter((v) => v > 0);
@@ -167,9 +253,18 @@ function detailHTML(t, model) {
           <div class="detail-title">${esc(t.label)}</div>
           <div class="detail-sub">${esc(t.host)}/${esc(t.share)} · ${esc(t.mount)}</div>
         </div>
-        <span class="pill ${m.cls}">${m.text}</span>
       </div>
+
+      <div class="detail-meta">
+        <div><span>协议</span><b>SMB</b></div>
+        <div><span>探测</span><b>每 ${t.interval} 秒</b></div>
+        <div><span>挂载点</span><b>${esc(t.mount)}</b></div>
+        <div><span>登录后</span><b>${t.autoMount ? "自动挂载" : "手动挂载"}</b></div>
+      </div>
+
       ${t.note ? `<div class="detail-note ${m.cls}">${esc(t.note)}</div>` : ""}
+
+      ${ringHTML(t)}
 
       <div class="metrics">
         <div class="metric">
@@ -189,18 +284,22 @@ function detailHTML(t, model) {
       ${sparkHTML(t)}
 
       <div class="detail-actions">
-        <button class="btn primary" data-act="${m.act}" data-id="${t.id}">${m.actText}</button>
-        <button class="btn" data-act="edit-target" data-id="${t.id}">编辑连接</button>
-        <button class="btn" data-act="${t.intent === "mounted" ? "unmount" : "mount"}" data-id="${t.id}">
-          ${t.intent === "mounted" ? "卸载" : "挂载"}
-        </button>
-      </div>
-
-      <div class="detail-meta">
-        <div><span>协议</span><b>SMB</b></div>
-        <div><span>探测</span><b>每 ${t.interval} 秒</b></div>
-        <div><span>挂载点</span><b>${esc(t.mount)}</b></div>
-        <div><span>登录后</span><b>${t.autoMount ? "自动挂载" : "手动挂载"}</b></div>
+        ${actBtn(m.act, ACT_ICONS[m.act] || ACT_ICONS.open, m.actText, t.id, "accent")}
+        ${actBtn("edit-target", ACT_ICONS.edit, "编辑连接", t.id)}
+        ${actBtn(
+          t.intent === "mounted" ? "unmount" : "mount",
+          ACT_ICONS.mount,
+          t.intent === "mounted" ? "立即卸载" : "立即挂载",
+          t.id
+        )}
+        ${actBtn("disable-target", ACT_ICONS.pause, "暂停巡检", t.id)}
+        ${actBtn(
+          "delete-target",
+          ACT_ICONS.trash,
+          state.pendingDelete === t.id ? "确认删除" : "删除挂载",
+          t.id,
+          state.pendingDelete === t.id ? "danger pending" : "danger"
+        )}
       </div>
 
       <div class="events">
@@ -239,7 +338,31 @@ function sharesView(model) {
           <button class="btn small primary" data-act="add-shared">添加共享</button>
         </div>
         <div class="list">
-          ${model.targets.map((x) => `<div class="row-wrap ${x.id === t.id ? "on" : ""}">${rowHTML(x)}</div>`).join("")}
+          ${model.targets
+            .map(
+              (x) =>
+                `<div class="row-wrap ${x.id === t.id ? "on" : ""}">${ROW_GRIP}${rowHTML(x)}</div>`
+            )
+            .join("")}
+          ${(model.disabled || [])
+            .map(
+              (x) => `
+            <div class="row off" data-id="${esc(x.id)}">
+              <span class="bar" aria-hidden="true"></span>
+              <div class="row-main">
+                <div class="row-line">
+                  <span class="row-title">${esc(x.share)}</span>
+                  <span class="row-addr">${esc(x.host)}/${esc(x.share)}</span>
+                </div>
+                <div class="row-sub">已停用，不参与探测</div>
+              </div>
+              <div class="row-side">
+                <span class="row-state">已停用</span>
+                <button class="row-act" data-act="enable-target" data-id="${esc(x.id)}">启用</button>
+              </div>
+            </div>`
+            )
+            .join("")}
           <button class="row-add" data-act="add-shared" title="添加共享" aria-label="添加共享">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
@@ -350,41 +473,6 @@ function settingsView(model) {
       </div>
 
       <div class="set-group">
-        <div class="set-label">文件</div>
-        ${setRowHTML("配置文件", `${esc(model.configPath)} · 不含密码`, '<button class="btn small" data-act="config">打开目录</button>')}
-        ${setRowHTML("状态与时间线", `${esc(model.stateDir)} · 意图表与 timeline.jsonl`, '<button class="btn small" data-act="config">打开目录</button>')}
-      </div>
-
-      <div class="set-group">
-        <div class="set-label">共享</div>
-        ${
-          model.targets
-            .map((t) =>
-              setRowHTML(
-                esc(t.label),
-                `${esc(t.host)}/${esc(t.share)} → ${esc(t.mount)} · 每 ${t.interval} 秒`,
-                `<button class="btn small" data-act="disable-target" data-id="${esc(t.id)}">停用</button>`
-              )
-            )
-            .join("") +
-          (model.disabled || [])
-            .map((t) =>
-              setRowHTML(
-                esc(t.share),
-                `${esc(t.host)}/${esc(t.share)} · 已停用，不参与探测`,
-                `<span class="set-state off">已停用</span><button class="btn small" data-act="enable-target" data-id="${esc(t.id)}">启用</button>`
-              )
-            )
-            .join("")
-        }
-        ${
-          model.targets.length || (model.disabled || []).length
-            ? ""
-            : setRowHTML("还没有共享", "到「共享」页添加一条，保存后立刻开始探测", "")
-        }
-      </div>
-
-      <div class="set-group">
         <div class="set-label">启动</div>
         ${setRowHTML(
           "登录时自动启动",
@@ -408,11 +496,46 @@ function settingsView(model) {
         ${setRowHTML("只在真正挂载时读取", "启动路径不碰凭据，避免每次开机弹授权框。", '<span class="set-state">已启用</span>')}
         ${setRowHTML("密码不写进配置", "配置里只有引用名。密码存在本机加密文件里，跟着这台机器，换机器解不开。", "")}
       </div>
+    </div>`;
+}
 
-      <div class="set-group">
-        <div class="set-label">关于</div>
-        ${setRowHTML(`Mooring ${esc(model.version)}`, `${esc(model.platform)} · 双端 SMB 挂载管理器`, "")}
+/* 版本、文件位置与许可。三张卡，只读；能点的只有「打开目录」。 */
+function aboutView(model) {
+  const mac = model.platform !== "windows";
+  return `
+    <div class="page">
+      <div class="page-head">
+        <h1>关于</h1>
+        <p>版本、文件位置与许可。</p>
       </div>
+
+      <section class="about-card">
+        <h2>更新和校验</h2>
+        <div class="about-row"><span class="about-k">当前版本</span><span class="about-v">${esc(model.version)}</span></div>
+        <div class="about-row"><span class="about-k">运行平台</span><span class="about-v">${mac ? "macOS" : "Windows"} · 单进程托盘</span></div>
+        <div class="about-row"><span class="about-k">自动检查</span><span class="about-v">未接入：清单要先验签名，验签依赖还没批</span></div>
+        <div class="about-actions">
+          <button class="about-primary" data-act="open-release">打开发布页</button>
+        </div>
+      </section>
+
+      <section class="about-card">
+        <h2>日志和文件</h2>
+        <div class="about-row"><span class="about-k">配置文件</span><span class="about-v">${esc(model.configPath)}</span></div>
+        <div class="about-row"><span class="about-k">状态目录</span><span class="about-v">${esc(model.stateDir)}</span></div>
+        <div class="about-row"><span class="about-k">时间线</span><span class="about-v">timeline.jsonl · 超过 4 MiB 滚一代</span></div>
+        <div class="about-row"><span class="about-k">许可</span><span class="about-v">MIT</span></div>
+        <div class="about-actions">
+          <button class="btn" data-act="config">打开目录</button>
+        </div>
+      </section>
+
+      <section class="about-card">
+        <h2>开发者</h2>
+        <div class="about-row end"><span class="about-k">作者</span><span class="about-v">ENOSAWA</span></div>
+        <div class="about-row end"><span class="about-k">源码</span><span class="about-v">github.com/enosawauno/Mooring</span></div>
+        <div class="about-row end"><span class="about-k">许可</span><span class="about-v">MIT</span></div>
+      </section>
     </div>`;
 }
 
@@ -487,6 +610,7 @@ function addOverlayHTML() {
   const editing = add.mode === "edit";
   const win = state.model && state.model.platform === "windows";
   const canScan = state.live && state.model && state.model.platform === "macos";
+  const opening = add.animate ? " is-opening" : "";
   const row = (key, label, placeholder, type) => `
     <div class="add-row">
       <span>${label}</span>
@@ -518,8 +642,8 @@ function addOverlayHTML() {
     </div>`;
 
   return `
-    <div class="overlay">
-      <div class="add-panel ${add.busy ? "is-busy" : ""}" role="dialog" aria-modal="true" aria-label="${editing ? "编辑连接" : "添加共享"}">
+    <div class="overlay${opening}">
+      <div class="add-panel ${add.busy ? "is-busy" : ""}${opening}" role="dialog" aria-modal="true" aria-label="${editing ? "编辑连接" : "添加共享"}">
         <div class="add-head">
           <span class="add-title">${editing ? "编辑连接" : "添加共享"}</span>
           <button class="fb-close" data-act="add-close" title="关闭" aria-label="关闭" ${add.busy ? "disabled" : ""}>
@@ -535,12 +659,18 @@ function addOverlayHTML() {
             </div>
             ${row("host", "主机地址", "IP 地址或主机名（192.0.2.10 或 nas.lan）")}
             ${row("user", "登录用户", "SMB 账户名，如 Admin")}
-            ${row("pass", "登录密码", editing ? "留空表示不改密码" : "该账户的服务器密码", "password")}
+            <div class="add-row">
+              <span>登录密码</span>
+              <input class="add-input" data-add-field="pass" type="password"
+                value="${esc(v.pass)}"
+                placeholder="${editing ? "留空表示不改密码" : "该账户的服务器密码"}"
+                autocomplete="new-password" spellcheck="false">
+            </div>
             ${shareRow}
             ${row(
               "mount",
               win ? "挂载盘符" : "挂载位置",
-              win ? "留空自动，如 Z:、Y:" : "留空自动，如 ~/mountmate/TestFiles"
+              win ? "留空自动，如 Z、Y" : "留空自动，如 ~/mountmate/TestFiles"
             )}
             <div class="add-row">
               <span>探测间隔</span>
@@ -658,23 +788,54 @@ function feedbackOverlayHTML() {
     </div>`;
 }
 
+/* 日/夜开关的滑块本体：图形自己带颜色，不跟主题走；状态只由 is-dark 一个类表达。
+   云与星放在滑块内部，跟着滑块一起位移。装饰不跑循环动画——这一块会随巡检重绘，
+   循环动画每次重建都会从头开始，看起来像在抖。 */
+function themeTrackHTML(dark) {
+  const circle = (cls) =>
+    `<svg class="${cls}" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="50"/></svg>`;
+  const star = (n) =>
+    `<svg class="ts-star ts-star-${n}" viewBox="0 0 20 20" aria-hidden="true"><path d="M 0 10 C 10 10,10 10 ,0 10 C 10 10 , 10 10 , 10 20 C 10 10 , 10 10 , 20 10 C 10 10 , 10 10 , 10 0 C 10 10,10 10 ,0 10 Z"/></svg>`;
+  return `
+    <span class="theme-switch ${dark ? "is-dark" : ""}">
+      <span class="ts-slider">
+        <span class="ts-sun-moon">
+          ${circle("ts-moon-dot ts-moon-dot-1")}
+          ${circle("ts-moon-dot ts-moon-dot-2")}
+          ${circle("ts-moon-dot ts-moon-dot-3")}
+          ${circle("ts-ray ts-ray-1")}
+          ${circle("ts-ray ts-ray-2")}
+          ${circle("ts-ray ts-ray-3")}
+          ${circle("ts-cloud ts-cloud-dark ts-cloud-1")}
+          ${circle("ts-cloud ts-cloud-dark ts-cloud-2")}
+          ${circle("ts-cloud ts-cloud-dark ts-cloud-3")}
+          ${circle("ts-cloud ts-cloud-light ts-cloud-4")}
+          ${circle("ts-cloud ts-cloud-light ts-cloud-5")}
+          ${circle("ts-cloud ts-cloud-light ts-cloud-6")}
+        </span>
+        <span class="ts-stars">${star(1)}${star(2)}${star(3)}${star(4)}</span>
+      </span>
+    </span>`;
+}
+
 function windowHTML(model, view) {
   const needs = model.targets.filter((t) => t.state === "adrift" || t.state === "snagged").length;
   const views = {
     shares: () => sharesView(model),
     timeline: () => timelineView(model),
     doctor: () => doctorView(model),
-    settings: () => settingsView(model)
+    settings: () => settingsView(model),
+    about: () => aboutView(model)
   };
   const current = view;
+  const dark = document.documentElement.dataset.theme === "dark";
   const nav = [
     ["shares", "共享", ICONS.shares, needs || ""],
     ["timeline", "时间线", ICONS.timeline, ""],
     ["doctor", "诊断", ICONS.doctor, ""],
-    ["settings", "设置", ICONS.settings, ""]
+    ["about", "关于", ICONS.about, ""]
   ];
   const mac = model.platform !== "windows";
-  const status = model.degraded ? "未在探测" : "探测中";
   const lights = mac
     ? `
       <div class="win-lights">
@@ -712,8 +873,18 @@ function windowHTML(model, view) {
       <header class="titlebar" data-tauri-drag-region="deep">
         <div class="tb-left">${lights}</div>
         <div class="tb-right">
-          <span class="tb-status">${status}</span>
-          <button class="tb-icon ${state.feedback.open ? "on" : ""}" data-act="tb-feedback" title="发送反馈" aria-label="发送反馈">${ICONS.feedback}</button>
+          <div class="tb-tools">
+            <button class="tb-tool" data-act="theme-toggle" role="switch" aria-checked="${dark}"
+              aria-label="深色模式" title="${dark ? "切换到亮色" : "切换到深色"}">
+              ${themeTrackHTML(dark)}
+            </button>
+            <button class="tb-tool ${view === "settings" ? "on" : ""}" data-act="tb-settings" title="设置" aria-label="设置">
+              ${ICONS["tb-gear"]}
+            </button>
+            <button class="tb-tool ${state.feedback.open ? "on" : ""}" data-act="tb-feedback" title="发送反馈" aria-label="发送反馈">
+              ${ICONS.feedback}
+            </button>
+          </div>
           ${caption}
         </div>
       </header>
@@ -731,9 +902,11 @@ function windowHTML(model, view) {
               .join("")}
           </nav>
           <div class="side-foot">
-            <span class="mark">${ICONS.mark}</span>
-            <span class="side-name">Mooring</span>
-            <span class="side-ver">${esc(model.version)}</span>
+            <div class="side-id">
+              <span class="mark">${ICONS.mark}</span>
+              <span class="side-name">Mooring</span>
+              <span class="side-ver">${esc(model.version)}</span>
+            </div>
           </div>
         </aside>
         <section class="content">${views[view]()}</section>

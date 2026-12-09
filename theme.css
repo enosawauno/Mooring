@@ -21,11 +21,11 @@
   --text-tertiary: #9a9a9a;
   --text-faint: #6e6e6e;
 
-  /* 强调 */
+  /* 强调。绿色只有一个值：状态、主按钮、选中态共用它，
+     再分出 fill / soft 两档之后，同一个"主按钮"在反馈页和主窗口会是两种绿。 */
   --accent-green: #1db954;
-  --accent-green-fill: #1e9e53;
+  --accent-green-fill: var(--accent-green);
   --accent-green-edge: #17803f;
-  --accent-green-soft: #41d484;
   --accent-blue: #519aff;
   --accent-orange: #f6a748;
   --accent-red: #d24747;
@@ -40,6 +40,18 @@
   --state-adrift: var(--accent-red);
   --state-hauling: var(--accent-blue);
   --state-snagged: var(--accent-orange);
+
+  /* 浮层与遮罩。亮色下同一组黑会把界面压脏，所以投影单独成套，不跟表面走。 */
+  --shadow-window: 0 24px 60px rgba(0, 0, 0, 0.55);
+  --shadow-panel: 0 18px 44px rgba(0, 0, 0, 0.5);
+  --shadow-toast: 0 10px 28px rgba(0, 0, 0, 0.45);
+  --shadow-menu: 0 12px 28px rgba(0, 0, 0, 0.45);
+  --scrim: rgba(0, 0, 0, 0.5);
+
+  /* 降级横幅的底衬与状态计数的轨道：跟着主题走，不单独写值。 */
+  --banner-warn-bg: color-mix(in srgb, var(--accent-orange) 14%, var(--bg-base));
+  --meter-track: var(--ui-track);
+  --text-count: var(--text-secondary);
 
   /* 形状 */
   /* 两端都用自绘窗壳：macOS 已去掉系统边框，半径才会真正露出来。 */
@@ -66,6 +78,57 @@
   --motion-fade: 140ms;
   --motion-pop: 190ms;
   --ease: cubic-bezier(0.2, 0, 0.2, 1);
+}
+
+/*
+ * 亮色是显式选择，默认仍是深色。整组换值，组件不写第二套规则。
+ * 浅底上品牌绿作文字只有约 2:1，所以压深到 #17803f；主按钮底仍用 #1e9e53，
+ * 配近黑字——白字在这个绿上同样不够。
+ */
+:root[data-theme="light"] {
+  /* 表面。整组压到 #e7e7eb 一带：纯白卡片加 #f4f4f6 底在长时间盯着时发刺，
+     卡片只比底亮一档，层次靠发丝线而不是亮度差。 */
+  --bg-base: #e7e7eb;
+  --bg-elevated: #e7e7eb;
+  --surface-card: #f2f2f5;
+  --surface-hover: #e0e0e6;
+  --surface-raised: #f7f7fa;
+  --border-subtle: #d9d9e0;
+  --border-strong: #cbcbd3;
+  --border-glow: #2f6fd0;
+
+  /* 文字 */
+  --text-primary: #1e1e23;
+  --text-secondary: #4f4f57;
+  --text-tertiary: #61616a;
+  --text-faint: #6e6e78;
+
+  /* 强调 */
+  --accent-green: #17803f;
+  --accent-green-fill: #1e9e53;
+  --accent-green-edge: #17803f;
+  --accent-blue: #2f6fd0;
+  --accent-orange: #b26a00;
+  --accent-red: #b03a3a;
+  --accent-red-deep: #8c2625;
+  --accent-cyan: #2b8f8f;
+  --track-grey: #d2d2da;
+  --button-grey: #e3e3ea;
+
+  /* 投影在浅底上要淡一档，遮罩也跟着收；横幅底衬换成暖白。 */
+  --shadow-window: 0 24px 60px rgba(20, 20, 24, 0.24);
+  --shadow-panel: 0 18px 44px rgba(20, 20, 24, 0.2);
+  --shadow-toast: 0 10px 28px rgba(20, 20, 24, 0.16);
+  --shadow-menu: 0 12px 28px rgba(20, 20, 24, 0.16);
+  --scrim: rgba(20, 20, 24, 0.3);
+  --banner-warn-bg: #fdf1e2;
+
+  /* 界面中性色。亮底上发丝线要比卡片深一档才看得见，浮层靠描边而不是明度分层。 */
+  --ui-line: #d5d5dc;
+  --ui-line-soft: #dfdfe6;
+  --ui-track: #d2d2da;
+  --ui-stage: #e0e0e5;
+  --ui-inset: #e9e9ee;
 }
 
 * {

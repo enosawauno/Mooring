@@ -39,8 +39,17 @@ const bridge = {
     return TAURI.core.invoke("reveal");
   },
 
+  async openRelease() {
+    return TAURI.core.invoke("open_release");
+  },
+
   async showMain(view) {
     return TAURI.core.invoke("show_main", { view: view || null });
+  },
+
+  /* 哪些服务器已经存了密码。只回主机名，不碰密码本身。 */
+  async passwordHosts() {
+    return LIVE ? TAURI.core.invoke("password_hosts") : [];
   },
 
   async loginState() {
@@ -63,6 +72,11 @@ const bridge = {
     return TAURI.core.invoke("update_share", { draft, password });
   },
 
+  /// 删掉一条挂载：配置与（无兄弟共享时的）密码。挂载本身不动，确认框里已写明。
+  async removeTarget(id) {
+    return TAURI.core.invoke("act", { id, action: "remove" });
+  },
+
   async setEnabled(id, on) {
     return TAURI.core.invoke("set_target_enabled", { id, on });
   },
@@ -70,6 +84,11 @@ const bridge = {
   /** 配置写完让引擎重来一遍，不重启进程。 */
   async reload() {
     return TAURI.core.invoke("reload");
+  },
+
+  /* 拖拽排序：按 id 顺序写回配置，后端顺带重载引擎让快照跟上。 */
+  async reorder(ids) {
+    return TAURI.core.invoke("reorder_targets", { ids });
   },
 
   async feedbackLoad() {
@@ -86,6 +105,11 @@ const bridge = {
 
   async feedbackAdd(path) {
     return TAURI.core.invoke("feedback_add_attachment", { path });
+  },
+
+  /* 粘贴进来的图没有路径，字节以 base64 交上去，由后端落进草稿目录。 */
+  async feedbackAddBytes(name, data) {
+    return TAURI.core.invoke("feedback_add_attachment_bytes", { name, data });
   },
 
   async feedbackRemove(fileName) {
@@ -160,23 +184,25 @@ function meterFor(target) {
   return Math.max(2, Math.min(100, Math.round(((interval - target.next) / interval) * 100)));
 }
 
+/* 副标题只写「这一行还能补充什么」，不重复右边那格状态字。
+   两处同时写「已挂载」，用户读到的是同一件事说两遍。 */
 function subFor(target) {
   const reason = REASON[target.last] || "尚未探过";
   switch (target.state) {
     case "moored":
       return target.last_ms === null || target.last_ms === undefined
-        ? "已挂载 · 等待下一次探测"
-        : `已挂载 · 延迟 ${target.last_ms} ms`;
+        ? "等待下一次探测"
+        : `延迟 ${target.last_ms} ms`;
     case "adrift":
       return target.next === null || target.next === undefined
-        ? `已断开 · ${reason} · 不会自动重试`
-        : `已断开 · ${reason} · ${target.next} 秒后重试`;
+        ? `${reason} · 不会自动重试`
+        : `${reason} · ${target.next} 秒后重试`;
     case "hauling":
-      return `正在挂载 · 上次：${reason}${target.next ? ` · ${target.next} 秒后继续` : ""}`;
+      return `上次：${reason}${target.next ? ` · ${target.next} 秒后继续` : ""}`;
     case "snagged":
       return `${reason} · 已停止自动重试`;
     case "unmoored":
-      return "你已卸载 · 不会自动挂回";
+      return "不会自动挂回";
     default:
       return "";
   }
@@ -185,7 +211,9 @@ function subFor(target) {
 function noteFor(target) {
   const reason = REASON[target.last] || "尚未探过";
   if (target.state === "moored") {
-    return target.mounted ? "挂载表里看得到这个路径" : "探测通过，但挂载表里没有这条路径";
+    // 正常挂载不写说明：右上那颗「已挂载」已经说完了，再来一条只是复读。
+    // 但「探测通过、挂载表里却没有这条路径」是真异常，留着。
+    return target.mounted ? "" : "探测通过，但挂载表里没有这条路径";
   }
   if (target.state === "snagged") {
     return target.last === "auth"
@@ -223,6 +251,11 @@ function liveModel(snap, selected) {
       sub: subFor(t),
       note: noteFor(t),
       meter: meterFor(t),
+      // 容量由核心里那份挂载表带出来。读不到就是 null，界面据此不画环。
+      capacity:
+        t.total_bytes === null || t.total_bytes === undefined || t.free_bytes === null || t.free_bytes === undefined
+          ? null
+          : { total: t.total_bytes, used: Math.max(0, t.total_bytes - t.free_bytes) },
       latency: t.last_ms,
       latencyText: latency.text,
       latencyUnit: latency.unit,
@@ -286,6 +319,7 @@ function demoModel(selected) {
     sub: t.sub || demoSub(t),
     note: t.note || "",
     meter: t.meter === undefined ? t.usage : t.meter,
+    capacity: demoCapacity(t),
     latency: t.latency,
     latencyText: t.latency === null ? "—" : String(t.latency),
     latencyUnit: t.latency === null ? "" : "ms",
@@ -317,18 +351,27 @@ function demoModel(selected) {
   };
 }
 
+/* 演示数据里的容量是「12.63」加单位这种写法，换成字节交给同一套格式化。 */
+function demoCapacity(t) {
+  const mult = t.unit === "TB" ? 1e12 : t.unit === "GB" ? 1e9 : null;
+  const total = parseFloat(t.total);
+  const used = parseFloat(t.used);
+  if (!mult || !Number.isFinite(total) || !Number.isFinite(used)) return null;
+  return { total: total * mult, used: used * mult };
+}
+
 function demoSub(t) {
   switch (t.state) {
     case "moored":
       return `${t.used} / ${t.total} ${t.unit} · 延迟 ${t.latency} ms`;
     case "adrift":
-      return `已断开 · ${t.reason} · ${t.next} 秒后重试`;
+      return `${t.reason} · ${t.next} 秒后重试`;
     case "hauling":
       return `${t.note} · ${t.next} 秒后继续`;
     case "snagged":
-      return `${t.note} · 需人工处理`;
+      return t.note;
     case "unmoored":
-      return `${t.note} · 不会自动挂回`;
+      return "不会自动挂回";
     default:
       return "";
   }

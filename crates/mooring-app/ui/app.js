@@ -6,18 +6,27 @@ const state = {
   view: "shares",
   selected: null,
   model: null,
+  /* 诊断结果按共享缓存：轮询每秒整体换一次模型，不留一份在这里就等于没做。 */
+  doctors: {},
   live: bridge.live,
   login: false,
   notify: true,
+  /* dark / light。默认深色，开关只做二态切换。 */
+  theme: "dark",
   signature: "",
+  /* 删除是两下：第一下把按钮换成「确认删除」，四秒不动就复位。
+     不做成弹窗，是因为这一排已经够长，再盖一层反而挡住要看的信息。 */
+  pendingDelete: null,
   add: {
     open: false,
     mode: "add",
     editId: null,
+    hasPassword: false,
     busy: false,
     error: "",
     values: { id: "", host: "", share: "", mount: "", user: "", pass: "", interval: 60 },
-    scan: { busy: false, items: [], error: "", open: false }
+    scan: { busy: false, items: [], error: "", open: false },
+    animate: false
   },
   feedback: {
     open: false,
@@ -38,14 +47,72 @@ const state = {
 
 const slot = () => document.getElementById("slot");
 
+/* 行拖拽的运行时状态。放这么前是因为 render() 要读 busy 标记，别让它落在暂时性死区里。 */
+let rowDrag = null;
+let rowDragBusy = false;
+let rowDragEndedAt = 0;
+
+/* 主题选择存在本机：它只是外观偏好，不进配置，也不跨机器同步。 */
+const THEME_KEY = "mooring.theme";
+
+function storedTheme() {
+  try {
+    return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
+  } catch (err) {
+    return "dark";
+  }
+}
+
+/* 把选择落到根元素上；具体颜色全在 theme.css 里，这里不碰任何色值。 */
+function applyTheme() {
+  document.documentElement.dataset.theme = state.theme === "light" ? "light" : "dark";
+}
+
+/* 开关是纯视觉状态：只换类名，不重建 DOM，否则 0.4 秒的滑动会被打断。
+   role=switch 挂在按钮上，aria-checked 与提示语也要落到按钮，只改内层图形会让读屏慢一拍。 */
+function syncThemeSwitches() {
+  const dark = document.documentElement.dataset.theme === "dark";
+  document.querySelectorAll(".theme-switch").forEach((node) => {
+    node.classList.toggle("is-dark", dark);
+    node.setAttribute("aria-checked", String(dark));
+    node.title = dark ? "切换到亮色" : "切换到深色";
+    const button = node.closest("button");
+    if (button) {
+      button.setAttribute("aria-checked", String(dark));
+      button.title = node.title;
+    }
+  });
+}
+
+function setTheme(choice) {
+  state.theme = choice === "light" ? "light" : "dark";
+  try {
+    localStorage.setItem(THEME_KEY, state.theme);
+  } catch (err) {
+    /* 存不进去就只影响这一次运行，不要因为外观把界面卡住。 */
+  }
+  applyTheme();
+  syncThemeSwitches();
+}
+
 /* 扫描是异步的；主机/用户/密码一改，旧请求的结果必须丢掉。 */
 let addScanSeq = 0;
+/* 「确认删除」这个临时态的自复位计时器。 */
+let deleteTimer = null;
+
+/* 每个窗口的角色由壳在页面脚本之前写死：面板窗口永远只画紧凑面板，主窗口永远画全界面。
+   只认 hash 是不够的——hash 一变，380 宽的面板就会把整个主界面塞进来。 */
+const WINDOW_STAGE =
+  window.__mooringWindowStage === "main" || window.__mooringWindowStage === "panel"
+    ? window.__mooringWindowStage
+    : location.hash.startsWith("#main")
+      ? "main"
+      : "panel";
 
 function stageFromHash() {
   const parts = location.hash.replace("#", "").split("/");
-  const stage = parts[0] === "main" ? "main" : "panel";
   const view = parts[1] || "shares";
-  return { stage, view };
+  return { stage: WINDOW_STAGE, view };
 }
 
 function focusKey() {
@@ -63,6 +130,8 @@ function focusKey() {
 }
 
 function render() {
+  // 拖拽与落位动画期间重建 DOM，会把正在拖的那一行和它的占位一起抹掉。
+  if (rowDragBusy) return;
   const el = slot();
   if (!state.model) return;
   const key = focusKey();
@@ -70,6 +139,10 @@ function render() {
 
   if (state.stage === "panel") el.innerHTML = panelHTML(model);
   else el.innerHTML = windowHTML(model, state.view);
+
+  if (state.add.animate) {
+    state.add.animate = false;
+  }
 
   document.querySelectorAll("#tabs button").forEach((button) => {
     button.classList.toggle("on", button.dataset.stage === state.stage);
@@ -129,6 +202,10 @@ async function pull() {
   }
   if (!state.selected && state.model.selected) state.selected = state.model.selected;
   state.model.selected = state.selected;
+  // 诊断结果只在「同一个共享、同一个状态」下还算数：状态变了就得重新诊断，
+  // 否则页面上会留着一份和当前事实对不上的结论。
+  const cached = state.doctors[state.selected];
+  state.model.doctor = cached && cached.state === stateOf(state.selected) ? cached.view : null;
   state.model.login = state.login;
   if (!state.live) {
     state.model.notify = state.notify;
@@ -225,18 +302,131 @@ async function addFeedbackAttachments() {
     toast(String(err));
     return;
   }
-  for (const path of paths) {
+  await ingestFeedbackPaths(paths);
+}
+
+/* 附件入库的两条来源：系统选择器与拖放给出真实路径；粘贴给的是内存里的字节。
+   两条都要过同一套上限，不然「拖进来 9 个」会绕过「最多 8 个」。 */
+const FEEDBACK_MAX_ATTACHMENTS = 8;
+const FEEDBACK_MAX_BYTES = 50 * 1024 * 1024;
+
+function feedbackSlots() {
+  return FEEDBACK_MAX_ATTACHMENTS - state.feedback.attachments.length;
+}
+
+function feedbackTook(added) {
+  if (!added) return;
+  saveFeedbackDraftNow();
+  render();
+}
+
+async function ingestFeedbackPaths(paths) {
+  if (!paths.length) return;
+  const slots = feedbackSlots();
+  if (slots <= 0) {
+    toast(`最多 ${FEEDBACK_MAX_ATTACHMENTS} 个附件`);
+    return;
+  }
+  let added = 0;
+  for (const path of paths.slice(0, slots)) {
     try {
-      const item = await bridge.feedbackAdd(path);
-      state.feedback.attachments.push(item);
+      state.feedback.attachments.push(await bridge.feedbackAdd(path));
+      added += 1;
     } catch (err) {
       toast(String(err));
     }
   }
-  if (paths.length) {
-    saveFeedbackDraftNow();
-    render();
+  feedbackTook(added);
+}
+
+/* 粘贴板上只有图时，网页拿不到路径；把字节交给后端落成草稿附件。 */
+const PASTE_IMAGE_TYPES = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/bmp": "bmp",
+  "image/heic": "heic"
+};
+
+function pastedFileName(file) {
+  const given = (file.name || "").trim();
+  const named = /^[^/\\]+\.([a-z0-9]{1,5})$/i.exec(given);
+  if (named && PASTE_IMAGE_TYPES[file.type]) return given;
+  const ext = PASTE_IMAGE_TYPES[file.type];
+  if (!ext) return null;
+  const now = new Date();
+  const two = (n) => String(n).padStart(2, "0");
+  const stamp =
+    `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}` +
+    `-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+  return `截图-${stamp}.${ext}`;
+}
+
+function fileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`读不到 ${file.name || "这张图"}`));
+    reader.onload = () => {
+      const url = String(reader.result || "");
+      const comma = url.indexOf(",");
+      if (comma < 0) reject(new Error("这张图读出来是空的"));
+      else resolve(url.slice(comma + 1));
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function ingestPastedFiles(files) {
+  if (!state.live) {
+    toast("演示模式：不会添加附件");
+    return;
   }
+  const slots = feedbackSlots();
+  if (slots <= 0) {
+    toast(`最多 ${FEEDBACK_MAX_ATTACHMENTS} 个附件`);
+    return;
+  }
+  let added = 0;
+  for (const file of files.slice(0, slots)) {
+    const name = pastedFileName(file);
+    if (!name) {
+      toast("这种格式贴不进来，另存成 PNG 再拖进来");
+      continue;
+    }
+    if (file.size === 0) {
+      toast(`${name} 是空文件`);
+      continue;
+    }
+    if (file.size > FEEDBACK_MAX_BYTES) {
+      toast(`${name} 超过单个附件上限`);
+      continue;
+    }
+    try {
+      const data = await fileAsBase64(file);
+      state.feedback.attachments.push(await bridge.feedbackAddBytes(name, data));
+      added += 1;
+    } catch (err) {
+      toast(String(err));
+    }
+  }
+  feedbackTook(added);
+}
+
+/* 粘贴板里既有文字又有图时，文字优先——从 Word 里选一段话常常连带一张位图。 */
+function pastedImages(data) {
+  const out = [];
+  if (data.files && data.files.length) {
+    for (const file of data.files) out.push(file);
+  } else if (data.items) {
+    for (const item of data.items) {
+      if (item.kind !== "file") continue;
+      const file = item.getAsFile();
+      if (file) out.push(file);
+    }
+  }
+  return out;
 }
 
 async function removeFeedbackAttachment(name) {
@@ -404,13 +594,16 @@ function resetAdd() {
   state.add.error = "";
   state.add.mode = "add";
   state.add.editId = null;
+  state.add.hasPassword = false;
   state.add.scan = { busy: false, items: [], error: "", open: false };
+  state.add.animate = false;
   state.add.values = { id: "", host: "", share: "", mount: "", user: "", pass: "", interval: 60 };
 }
 
 function openAdd() {
   resetAdd();
   state.add.open = true;
+  state.add.animate = true;
   render();
 }
 
@@ -422,6 +615,7 @@ function openEdit(id) {
   state.add.error = "";
   state.add.mode = "edit";
   state.add.editId = id;
+  state.add.hasPassword = false;
   addScanSeq += 1;
   state.add.scan = { busy: false, items: [], error: "", open: false };
   state.add.values = {
@@ -434,13 +628,37 @@ function openEdit(id) {
     interval: target.interval || 60
   };
   state.add.open = true;
+  state.add.animate = true;
   render();
+
+  // 演示态没有凭据库，假定都存过；应用里按凭据文件里的主机表判断。
+  if (!state.live) {
+    state.add.hasPassword = true;
+    state.add.values.pass = PASSWORD_MASK;
+    render();
+    return;
+  }
+
+  // 已存过密码就把掩码填回框里。明文从不下发，这串只是「已保存」的占位；
+  // 原样提交时按「留空」处理，不会把占位写成新密码。
+  bridge
+    .passwordHosts()
+    .then((hosts) => {
+      if (!state.add.open || state.add.editId !== id || state.add.mode !== "edit") return;
+      const saved = (hosts || []).some((host) => host.toLowerCase() === target.host.toLowerCase());
+      if (!saved) return;
+      state.add.hasPassword = true;
+      if (!state.add.values.pass) state.add.values.pass = PASSWORD_MASK;
+      render();
+    })
+    .catch(() => {});
 }
 
 function closeAdd() {
   if (state.add.busy) return;
   addScanSeq += 1;
   state.add.scan = { busy: false, items: [], error: "", open: false };
+  state.add.animate = false;
   state.add.open = false;
   render();
 }
@@ -450,7 +668,10 @@ async function scanShares() {
   const v = state.add.values;
   const host = v.host.trim();
   const user = v.user.trim();
-  if (!host || !user || !v.pass) {
+  // 扫描要真密码；掩码只是占位。存过密码时发空串，后端从凭据文件里取，
+  // 明文不必再回到界面。
+  const pass = v.pass === PASSWORD_MASK ? "" : v.pass;
+  if (!host || !user || (!pass && !state.add.hasPassword)) {
     state.add.scan = { busy: false, items: [], error: "先填主机、用户名和密码", open: true };
     render();
     return;
@@ -460,7 +681,7 @@ async function scanShares() {
   state.add.scan = { busy: true, items: [], error: "", open: true };
   render();
   try {
-    const items = await bridge.scanShares(host, user, v.pass);
+    const items = await bridge.scanShares(host, user, pass);
     if (seq !== addScanSeq) return;
     state.add.scan = { busy: false, items, error: "", open: true };
   } catch (err) {
@@ -503,13 +724,15 @@ async function submitAdd() {
   render();
 
   const editing = state.add.mode === "edit";
+  // 掩码只是占位：原样保存等于「不改密码」，不能把它当成新密码写进凭据。
+  const pass = editing && state.add.values.pass === PASSWORD_MASK ? "" : state.add.values.pass;
   const started = Date.now();
   try {
     let result = null;
     if (state.live) {
       result = editing
-        ? await bridge.updateShare(draft, state.add.values.pass)
-        : await bridge.connectShare(draft, state.add.values.pass);
+        ? await bridge.updateShare(draft, pass)
+        : await bridge.connectShare(draft, pass);
     } else {
       // 演示里也走满一个 QV 旋转周期，方便核对动画。
       await new Promise((resolve) => setTimeout(resolve, 1050));
@@ -671,7 +894,9 @@ function demoAct(action, id) {
       toast("演示模式：看设置页里的路径");
       break;
     case "main":
-      state.stage = "main";
+      // 演示态下不换 stage：面板窗口换成主界面就等于把整个应用塞进 380 宽的弹层。
+      if (WINDOW_STAGE === "main") state.stage = "main";
+      else toast("演示模式：主窗口在「主窗口」标签里");
       break;
     case "login":
       state.login = !state.login;
@@ -682,8 +907,13 @@ function demoAct(action, id) {
       toast(state.notify ? "会通知状态变化（演示）" : "已关掉状态变化通知（演示）");
       break;
     case "add-shared":
-      state.stage = "main";
-      openAdd();
+      // 演示态的面板也不换成主界面；真实应用里这一步走 show_main("add")。
+      if (WINDOW_STAGE === "main") {
+        state.stage = "main";
+        openAdd();
+      } else {
+        toast("演示模式：主窗口在「主窗口」标签里");
+      }
       break;
     case "add-form":
       openAdd();
@@ -693,6 +923,9 @@ function demoAct(action, id) {
       break;
     case "settings-back":
       state.view = "settings";
+      break;
+    case "delete-target":
+      toast("演示模式：不会删配置");
       break;
     case "disable-target":
     case "enable-target":
@@ -720,6 +953,16 @@ async function dispatch(action, id) {
     state.add.values.share = id;
     addScanSeq += 1;
     state.add.scan = { busy: false, items: [], error: "", open: false };
+    render();
+    return;
+  }
+  if (action === "theme-toggle") {
+    setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+    return;
+  }
+  if (action === "tb-settings") {
+    if (state.feedback.open) closeFeedback();
+    state.view = "settings";
     render();
     return;
   }
@@ -752,6 +995,31 @@ async function dispatch(action, id) {
         state.view = "settings";
         render();
         return;
+      case "delete-target": {
+        if (state.pendingDelete !== id) {
+          state.pendingDelete = id;
+          render();
+          clearTimeout(deleteTimer);
+          deleteTimer = setTimeout(() => {
+            state.pendingDelete = null;
+            render();
+          }, 4000);
+          return;
+        }
+        clearTimeout(deleteTimer);
+        state.pendingDelete = null;
+        // 单独走一遍：reloadAfterWrite 说的是「已保存」，删掉一条说这个不对。
+        await bridge.removeTarget(id);
+        try {
+          await bridge.reload();
+          toast("已删除这条挂载");
+        } catch (err) {
+          toast(`已删除，但没能重新加载：${err}`);
+        }
+        state.selected = null;
+        await pull();
+        return;
+      }
       case "disable-target":
         await bridge.setEnabled(id, false);
         await reloadAfterWrite();
@@ -801,10 +1069,18 @@ async function dispatch(action, id) {
         for (const target of state.model.targets) await bridge.act(target.id, "retry");
         toast("已全部排入探测");
         break;
-      case "diagnose":
-        state.model.doctor = await bridge.diagnose(id || state.selected);
+      case "diagnose": {
+        const forId = id || state.selected;
+        const view = await bridge.diagnose(forId);
+        state.doctors[forId] = { view, state: stateOf(forId) };
+        state.model.doctor = view;
         render();
         return;
+      }
+      case "open-release":
+        await bridge.openRelease();
+        toast("已在浏览器打开发布页");
+        break;
       case "config":
         await bridge.reveal();
         break;
@@ -824,6 +1100,286 @@ async function dispatch(action, id) {
   }
 }
 
+/* 反馈框里的粘贴：文字优先，只有「剪贴板里没有文字、却有图」才当附件。
+   拦掉默认行为，否则 WebView 会把这张图当成一段无法插入的内容，什么都不发生。 */
+document.addEventListener("paste", (event) => {
+  const box = event.target.closest && event.target.closest("#fb-text");
+  if (!box || !state.feedback.open) return;
+  const data = event.clipboardData;
+  if (!data || data.getData("text/plain")) return;
+  const files = pastedImages(data);
+  if (!files.length) return;
+  event.preventDefault();
+  ingestPastedFiles(files);
+});
+
+/* 拖放走 Tauri 的原生事件：它带真实路径，不受 WebView 拦下 HTML5 拖放的影响。
+   反馈浮层开着就认这一次拖入——弹层盖住整窗，落在哪里都是想放进反馈里。 */
+function watchFileDrops() {
+  const api = window.__TAURI__ && window.__TAURI__.webview;
+  if (!state.live || !api || !api.getCurrentWebview) return;
+  api
+    .getCurrentWebview()
+    .onDragDropEvent((event) => {
+      const payload = event.payload || {};
+      if (payload.type !== "drop" || !payload.paths || !payload.paths.length) return;
+      if (!state.feedback.open) return;
+      ingestFeedbackPaths(payload.paths);
+    })
+    .catch(() => {});
+}
+
+/* 共享行拖拽排序：只认左缘那颗六点手柄，按住它拖动才换位；点行本身仍是选中。
+   拖动时原行留在原位当占位（不可见、占着高度），克隆体跟着指针走；
+   指针越过某行中线时占位换位，其余行用 transform 补间滑过去，所以有弹性。
+   几何一律用"静止位置"：每换一次位按行高平移缓存的中点，不在每帧读布局。 */
+const ROW_DRAG_SLOP = 4;
+const ROW_DRAG_FOLLOW = 0.34;
+const ROW_SLIDE_MS = 190;
+const ROW_SLIDE_EASE = "cubic-bezier(.22,.9,.24,1.16)";
+
+function rowOrderNow() {
+  return [...document.querySelectorAll(".list .row-wrap .row")].map((row) => row.dataset.id);
+}
+
+function cancelRowDrag() {
+  if (!rowDrag) return;
+  window.clearTimeout(rowDrag.timer);
+  rowDrag = null;
+}
+
+function beginRowDrag() {
+  const drag = rowDrag;
+  if (!drag || drag.active) return;
+  // 按下手柄到真正拖动之间如果正好赶上一次重绘，手里这个行已经不在文档上了。
+  if (!drag.wrap.isConnected) {
+    rowDrag = null;
+    return;
+  }
+  const row = drag.wrap.querySelector(".row");
+  if (!row) return;
+
+  drag.active = true;
+  rowDragBusy = true;
+  drag.orderAtStart = rowOrderNow().join("|");
+  drag.wrap.classList.add("is-dragging");
+  if (window.getSelection) window.getSelection().removeAllRanges();
+
+  const rect = row.getBoundingClientRect();
+  const list = drag.wrap.parentNode;
+  drag.list = list;
+  drag.height = drag.wrap.offsetHeight;
+  drag.others = [...list.querySelectorAll(".row-wrap")].filter((wrap) => wrap !== drag.wrap);
+  drag.mids = drag.others.map((wrap) => wrap.getBoundingClientRect().top + wrap.offsetHeight / 2);
+  drag.slot = drag.mids.filter((mid) => mid < rect.top + rect.height / 2).length;
+
+  const ghost = row.cloneNode(true);
+  ghost.classList.add("row-drag-ghost");
+  ghost.style.width = `${rect.width}px`;
+  ghost.style.height = `${rect.height}px`;
+  ghost.style.transform = `translate3d(${rect.left}px, ${rect.top}px, 0)`;
+  document.body.appendChild(ghost);
+  drag.ghost = ghost;
+  drag.gx = rect.left;
+  drag.gy = rect.top;
+  drag.grabX = drag.x - rect.left;
+  drag.grabY = drag.y - rect.top;
+  document.body.classList.add("is-row-dragging");
+  drag.frame = window.requestAnimationFrame(dragFrame);
+}
+
+/* 每帧只做两件事：把克隆体往指针方向送一截，再判断该不该换位。
+   指针位置只记数值，布局只在"换位"那一刻读一次。 */
+function dragFrame() {
+  const drag = rowDrag;
+  if (!drag || !drag.active || !drag.ghost) return;
+
+  const tx = drag.x - drag.grabX;
+  const ty = drag.y - drag.grabY;
+  drag.gx += (tx - drag.gx) * ROW_DRAG_FOLLOW;
+  drag.gy += (ty - drag.gy) * ROW_DRAG_FOLLOW;
+  drag.ghost.style.transform = `translate3d(${drag.gx}px, ${drag.gy}px, 0) scale(1.02)`;
+
+  const slot = drag.mids.filter((mid) => mid < drag.y).length;
+  if (slot !== drag.slot) slideRowTo(slot);
+  drag.frame = window.requestAnimationFrame(dragFrame);
+}
+
+/* FLIP：换位前记下各行的位置，插入后把差值当起点、下一帧放回 0，
+   其余行于是"滑"到新位置，而不是瞬间跳过去。 */
+function slideRowTo(index) {
+  const drag = rowDrag;
+  if (!drag || index === drag.slot) return;
+  const wraps = drag.others;
+
+  // 上一轮补间可能还在跑，先归位，读到的才是静止几何。
+  for (const wrap of wraps) {
+    wrap.style.transition = "none";
+    wrap.style.transform = "";
+  }
+  const before = wraps.map((wrap) => wrap.getBoundingClientRect().top);
+  // 拖到最后一位时不能直接 append：.list 末尾还有停用行与「+」按钮，插过去就跑到它们下面了。
+  let ref = index >= wraps.length ? null : wraps[index];
+  if (!ref) {
+    ref = [...drag.list.children].find((child) => child !== drag.wrap && !wraps.includes(child)) || null;
+  }
+  drag.list.insertBefore(drag.wrap, ref);
+  const after = wraps.map((wrap) => wrap.getBoundingClientRect().top);
+
+  for (let i = 0; i < wraps.length; i += 1) {
+    const delta = before[i] - after[i];
+    if (delta) wraps[i].style.transform = `translate3d(0, ${delta}px, 0)`;
+  }
+
+  // 缓存的中点是静止位置：占位跨过的那几行整体移了一行高。
+  const step = index > drag.slot ? -drag.height : drag.height;
+  for (let i = Math.min(index, drag.slot); i < Math.max(index, drag.slot); i += 1) {
+    drag.mids[i] += step;
+  }
+  drag.slot = index;
+
+  window.requestAnimationFrame(() => {
+    if (rowDrag !== drag) return;
+    for (const wrap of wraps) {
+      if (!wrap.style.transform) continue;
+      wrap.style.transition = `transform ${ROW_SLIDE_MS}ms ${ROW_SLIDE_EASE}`;
+      wrap.style.transform = "";
+    }
+  });
+}
+
+function endRowDrag() {
+  const drag = rowDrag;
+  if (!drag) return;
+  window.clearTimeout(drag.timer);
+  rowDrag = null;
+  if (!drag.active) return;
+
+  window.cancelAnimationFrame(drag.frame);
+  document.body.classList.remove("is-row-dragging");
+  drag.wrap.classList.remove("is-dragging");
+
+  const finalIds = rowOrderNow();
+  if (finalIds.join("|") !== drag.orderAtStart) rowDragEndedAt = Date.now();
+  landGhost(drag, () => commitRowOrder(finalIds));
+}
+
+/* 松手时克隆体落到占位的位置上再消失：直接删掉会像"卡片凭空没了"。 */
+function landGhost(drag, done) {
+  const ghost = drag.ghost;
+  const row = drag.wrap.querySelector(".row");
+  if (!ghost || !row || !ghost.isConnected) {
+    if (ghost) ghost.remove();
+    done();
+    return;
+  }
+  const rect = row.getBoundingClientRect();
+  ghost.style.transition = `transform 150ms ${ROW_SLIDE_EASE}, opacity 150ms linear`;
+  ghost.style.transform = `translate3d(${rect.left}px, ${rect.top}px, 0) scale(1)`;
+  ghost.style.opacity = "0";
+  window.setTimeout(() => {
+    ghost.remove();
+    done();
+  }, 160);
+}
+
+/* 落盘的是 id 顺序，不是索引：配置里顺序一变，索引就会指到别人身上。
+   停用的行不参与拖拽，按原顺序接在末尾——它们在列表里本来就排最后。 */
+async function commitRowOrder(activeIds) {
+  const disabled = ((state.model && state.model.disabled) || []).map((t) => t.id);
+  const order = activeIds.concat(disabled);
+  const before = ((state.model && state.model.targets) || []).map((t) => t.id).concat(disabled);
+  const changed = order.join("|") !== before.join("|");
+  if (changed) {
+    const byId = new Map(((state.model && state.model.targets) || []).map((t) => [t.id, t]));
+    state.model.targets = activeIds.map((id) => byId.get(id)).filter(Boolean);
+  }
+  rowDragBusy = false;
+  render();
+  if (!changed) return;
+  if (!state.live) {
+    toast("演示模式：不会写配置");
+    return;
+  }
+  try {
+    await bridge.reorder(order);
+  } catch (err) {
+    toast(String(err));
+  }
+  await pull();
+  render();
+}
+
+document.addEventListener("pointerdown", (event) => {
+  if (state.stage !== "main" || event.button !== 0) return;
+  const grip = event.target.closest && event.target.closest(".row-grip");
+  const wrap = grip && grip.closest(".list .row-wrap");
+  if (!wrap) return;
+  cancelRowDrag();
+  rowDrag = {
+    wrap,
+    x: event.clientX,
+    y: event.clientY,
+    startX: event.clientX,
+    startY: event.clientY,
+    active: false,
+    ghost: null,
+    timer: 0
+  };
+});
+
+document.addEventListener("pointermove", (event) => {
+  const drag = rowDrag;
+  if (!drag) return;
+  drag.x = event.clientX;
+  drag.y = event.clientY;
+  if (!drag.active) {
+    // 按在手柄上但还没动，是准备拖；动过阈值才真把卡片拎起来。
+    if (Math.hypot(drag.x - drag.startX, drag.y - drag.startY) <= ROW_DRAG_SLOP) return;
+    beginRowDrag();
+    if (!rowDrag || !rowDrag.active) {
+      rowDrag = null;
+      return;
+    }
+  }
+  event.preventDefault();
+});
+
+/* 拖到一半按 Esc：撤掉这次拖拽，界面按原来的顺序重画。 */
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !rowDrag || !rowDrag.active) return;
+  const drag = rowDrag;
+  window.clearTimeout(drag.timer);
+  window.cancelAnimationFrame(drag.frame);
+  rowDrag = null;
+  if (drag.ghost) drag.ghost.remove();
+  document.body.classList.remove("is-row-dragging");
+  drag.wrap.classList.remove("is-dragging");
+  for (const wrap of drag.others) {
+    wrap.style.transition = "";
+    wrap.style.transform = "";
+  }
+  rowDragBusy = false;
+  rowDragEndedAt = Date.now();
+  render();
+});
+
+document.addEventListener("pointerup", endRowDrag);
+document.addEventListener("pointercancel", endRowDrag);
+
+/* 拖完松手，浏览器还会补一次 click；不拦掉就会顺手把那一行选中。
+   窗口只留 300 毫秒：真实点击总在松手后几十毫秒内到达，留太久会吃掉下一次正常换行。 */
+document.addEventListener(
+  "click",
+  (event) => {
+    if (!rowDragEndedAt || Date.now() - rowDragEndedAt > 300) return;
+    rowDragEndedAt = 0;
+    event.preventDefault();
+    event.stopPropagation();
+  },
+  true
+);
+
 document.addEventListener("click", (event) => {
   const tab = event.target.closest("#tabs button");
   if (tab) {
@@ -835,7 +1391,7 @@ document.addEventListener("click", (event) => {
   const nav = event.target.closest("[data-view]");
   if (nav) {
     state.view = nav.dataset.view;
-    if (state.view === "doctor" && state.live && !state.model.doctor) {
+    if (state.view === "doctor" && state.live && !state.doctors[state.selected]) {
       dispatch("diagnose", state.selected);
     }
     if (state.view === "feedback" && !state.feedback.loaded) {
@@ -930,7 +1486,17 @@ document.addEventListener("input", (event) => {
   const addField = target && target.closest("[data-add-field]");
   if (addField) {
     const field = addField.dataset.addField;
-    state.add.values[field] = addField.value;
+    let value = addField.value;
+    // 掩码可能被接着输入：去掉占位前缀，只留用户新敲的部分。
+    if (field === "pass" && value.length > PASSWORD_MASK.length && value.startsWith(PASSWORD_MASK)) {
+      value = value.slice(PASSWORD_MASK.length);
+      addField.value = value;
+    }
+    // 只剩一串星号说明用户只是在删占位，按「没改」处理，避免把星号当密码。
+    if (field === "pass" && /^\*+$/.test(value) && value.length <= PASSWORD_MASK.length) {
+      value = PASSWORD_MASK;
+    }
+    state.add.values[field] = value;
     if (["host", "user", "pass", "share"].includes(field)) {
       addScanSeq += 1;
       state.add.scan = { busy: false, items: [], error: "", open: false };
@@ -954,14 +1520,45 @@ document.addEventListener("change", (event) => {
   }
 });
 
+/* 掩码框：聚焦时全选，直接输入就是替换；清空后离开又把占位放回去。
+   清空本来也等于「不改密码」，恢复占位只是让界面别显示成没存过。 */
+document.addEventListener("focusin", (event) => {
+  const field = event.target.closest && event.target.closest("[data-add-field='pass']");
+  if (field && field.value === PASSWORD_MASK) field.select();
+});
+
+/* 点进掩码框时再全选一次：focusin 之后鼠标抬起会把选区收成一个光标，
+   那时再输入就会把新密码插在星号中间，存下来是一串带星号的错密码。 */
+document.addEventListener("click", (event) => {
+  const field = event.target.closest && event.target.closest("[data-add-field='pass']");
+  if (field && field.value === PASSWORD_MASK) field.select();
+});
+
+document.addEventListener("focusout", (event) => {
+  const field = event.target.closest && event.target.closest("[data-add-field='pass']");
+  if (field && !field.value && state.add.hasPassword && state.add.mode === "edit") {
+    field.value = PASSWORD_MASK;
+    state.add.values.pass = PASSWORD_MASK;
+  }
+});
+
 function selectTarget(id) {
+  // 面板没有详情区：点行不切页，弹层不能变成主界面。
+  if (state.stage === "panel") return;
   state.selected = id;
-  if (state.stage === "panel") state.stage = "main";
   if (state.model) {
     state.model.selected = id;
-    state.model.doctor = null;
+    const cached = state.doctors[id];
+    state.model.doctor = cached && cached.state === stateOf(id) ? cached.view : null;
   }
   render();
+}
+
+/* 当前模型里这个共享停在哪个状态。取不到就给空串，诊断缓存据此失效。 */
+function stateOf(id) {
+  const targets = (state.model && state.model.targets) || [];
+  const hit = targets.find((x) => x.id === id);
+  return hit ? hit.state : "";
 }
 
 /* 面板让主窗口跳到某一页时改的是 hash，这里跟上。 */
@@ -972,6 +1569,7 @@ window.addEventListener("hashchange", () => {
   if (state.view === "add") {
     state.view = "shares";
     state.add.open = true;
+    state.add.animate = true;
   }
   if (state.view === "password") state.view = "shares";
   if (state.view === "feedback") {
@@ -986,12 +1584,15 @@ window.addEventListener("hashchange", () => {
 });
 
 async function boot() {
+  state.theme = storedTheme();
+  applyTheme();
   const route = stageFromHash();
   state.stage = route.stage;
   state.view = route.view;
   if (state.view === "add") {
     state.view = "shares";
     state.add.open = true;
+    state.add.animate = true;
   }
   if (state.view === "password") state.view = "shares";
   if (state.view === "feedback") {
@@ -1023,9 +1624,19 @@ async function boot() {
       toast(String(err));
     }
   }, 1000);
+
+  watchFileDrops();
 }
 
 // 托盘面板的「添加共享」跳到主窗口后要能直接把浮层叫出来，见 show_main。
 window.__mooringOpenAdd = openAdd;
+
+/* 两个窗口共用一份 localStorage：在任意一边拨开关，另一边要一起换。 */
+window.addEventListener("storage", (event) => {
+  if (event.key !== THEME_KEY) return;
+  state.theme = storedTheme();
+  applyTheme();
+  syncThemeSwitches();
+});
 
 boot();
