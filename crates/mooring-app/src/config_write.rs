@@ -84,7 +84,8 @@ fn interval_of(secs: u64) -> Result<Interval, String> {
     match secs {
         15 => Ok(Interval::Secs15),
         30 => Ok(Interval::Secs30),
-        other => Err(format!("巡检间隔只有 15 与 30 两档，收到 {other}")),
+        10..=3600 => Ok(Interval::Custom(secs)),
+        other => Err(format!("探测间隔要在 10 到 3600 秒之间，收到 {other}")),
     }
 }
 
@@ -126,6 +127,7 @@ fn render(config: &mooring_cli::Config) -> String {
             match target.interval {
                 Interval::Secs15 => 15,
                 Interval::Secs30 => 30,
+                Interval::Custom(secs) => secs,
             }
         ));
         out.push_str(&format!("      \"enabled\": {},\n", target.enabled));
@@ -223,14 +225,19 @@ mod tests {
     }
 
     #[test]
-    fn an_interval_outside_the_two_steps_is_refused() {
+    fn a_custom_interval_round_trips_and_out_of_range_is_refused() {
         let dir = workspace("interval");
         let path = dir.join("mooring.json");
         std::fs::write(&path, SAMPLE).unwrap();
 
-        let mut bad = draft("c");
-        bad.interval_secs = 45;
-        assert!(add(&path, &bad).unwrap_err().contains("两档"));
+        let mut custom = draft("c");
+        custom.interval_secs = 45;
+        add(&path, &custom).unwrap();
+        assert_eq!(load(&path).unwrap().targets[1].interval, Interval::Custom(45));
+
+        let mut too_small = draft("d");
+        too_small.interval_secs = 9;
+        assert!(add(&path, &too_small).unwrap_err().contains("10 到 3600"));
     }
 
     #[test]

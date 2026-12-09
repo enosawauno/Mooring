@@ -186,15 +186,23 @@ fn an_empty_string_is_not_a_value() {
 }
 
 #[test]
-fn interval_only_accepts_two_values() {
-    let err = parse(
+fn interval_accepts_positive_integer_seconds() {
+    let target = one_target(
         r#"{"targets":[{"id":"a","host":"h","share":"s","mountpoint":"/mnt/a","interval":10}]}"#,
-    )
-    .expect_err("应当报错");
-    assert!(err.contains("15 或 30"), "{err}");
-    // 写成字符串也算错：那说明人以为它是个标签而不是数字。
+    );
+    assert_eq!(target.interval, Interval::Custom(10));
+    // 写成字符串仍算错：那说明人以为它是个标签而不是数字。
     assert!(parse(
         r#"{"targets":[{"id":"a","host":"h","share":"s","mountpoint":"/mnt/a","interval":"30"}]}"#
+    )
+    .is_err());
+    // 0 与小数不是合法的秒数。
+    assert!(parse(
+        r#"{"targets":[{"id":"a","host":"h","share":"s","mountpoint":"/mnt/a","interval":0}]}"#
+    )
+    .is_err());
+    assert!(parse(
+        r#"{"targets":[{"id":"a","host":"h","share":"s","mountpoint":"/mnt/a","interval":1.5}]}"#
     )
     .is_err());
 }

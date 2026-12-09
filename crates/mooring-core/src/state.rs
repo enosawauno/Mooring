@@ -32,11 +32,13 @@ impl State {
     }
 }
 
-/// 巡检间隔，只允许两档。放开档位会让退避的墙钟位置失去参照。
+/// 巡检间隔。15/30 秒保留为具名档位，其余按用户填的秒数走；
+/// 退避始终以实际秒数为基准，不依赖档位数量。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Interval {
     Secs15,
     Secs30,
+    Custom(u64),
 }
 
 impl Interval {
@@ -44,6 +46,7 @@ impl Interval {
         match self {
             Interval::Secs15 => 15,
             Interval::Secs30 => 30,
+            Interval::Custom(secs) => secs,
         }
     }
 }

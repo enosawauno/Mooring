@@ -573,6 +573,7 @@ fn interval_secs(interval: mooring_core::Interval) -> u64 {
     match interval {
         mooring_core::Interval::Secs15 => 15,
         mooring_core::Interval::Secs30 => 30,
+        mooring_core::Interval::Custom(secs) => secs,
     }
 }
 

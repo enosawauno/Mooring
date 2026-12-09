@@ -146,14 +146,15 @@ fn flag(value: &Value, name: &str) -> Result<bool, String> {
         .ok_or_else(|| format!("`{name}` 应该是 true 或 false，实际是{}", value.kind()))
 }
 
-/// 只允许两档。放开档位会让退避的墙钟位置失去参照。
+/// 间隔按秒数读。15/30 仍是具名档位，其余正整数走自定义。
 fn interval_of(value: &Value) -> Result<Interval, String> {
     match value.as_num() {
         Some(15.0) => Ok(Interval::Secs15),
         Some(30.0) => Ok(Interval::Secs30),
-        Some(other) => Err(format!("`interval` 只能是 15 或 30，实际是 {other}")),
+        Some(n) if n >= 1.0 && n.fract() == 0.0 => Ok(Interval::Custom(n as u64)),
+        Some(other) => Err(format!("`interval` 应该是正整数秒数，实际是 {other}")),
         None => Err(format!(
-            "`interval` 应该是数字 15 或 30，实际是{}",
+            "`interval` 应该是正整数秒数，实际是{}",
             value.kind()
         )),
     }
