@@ -47,6 +47,9 @@ function stageFromHash() {
 function focusKey() {
   const active = document.activeElement;
   if (!active || active === document.body) return null;
+  if (active.dataset && active.dataset.addField) {
+    return `[data-add-field="${active.dataset.addField}"]`;
+  }
   if (active.dataset && active.dataset.act) {
     return `[data-act="${active.dataset.act}"]${active.dataset.id ? `[data-id="${active.dataset.id}"]` : ""}`;
   }
@@ -77,12 +80,13 @@ function render() {
 
 /* 结构没变就别重绘：每秒重建一次 DOM 会把悬停和过渡一起打断。 */
 function signatureOf(model) {
-  // 表单类页面与反馈浮层里有正在输入的内容，每秒重绘会把光标和文字一起冲掉。
-  if (state.feedback.open || ["add", "password"].includes(state.view)) {
+  // 表单类页面、添加/编辑弹窗与反馈浮层里有正在输入的内容，每秒重绘会把光标和文字一起冲掉。
+  if (state.feedback.open || state.add.open || ["add", "password"].includes(state.view)) {
     return JSON.stringify({
       view: state.view,
       stage: state.stage,
       selected: state.selected,
+      addOpen: state.add.open,
       feedbackOpen: state.feedback.open
     });
   }
