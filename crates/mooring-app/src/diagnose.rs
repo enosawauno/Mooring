@@ -1,10 +1,10 @@
 //! 诊断：名字、端口、共享名、凭据四步。
 //!
-//! 前三步现测，第四步只能回答「服务器有没有拒」——探针不提交密码，问不出「密码对不对」。
+//! 前三步现测，第四步只能回答「服务器有没有拒」——探测不提交密码，问不出「密码对不对」。
 //! 这句话必须原样出现在界面上，否则用户会去改一个本来正确的密码。
 //!
-//! 单独一个模块，是因为它和「巡检」不是一件事：这里是用户点出来的、一次性、可等待的
-//! 检查；巡检是后台常驻、每秒都在跑的。混在一起，两条路径的超时与失败处理会互相污染。
+//! 单独一个模块，是因为它和「探测」不是一件事：这里是用户点出来的、一次性、可等待的
+//! 检查；探测是后台常驻、每秒都在跑的。混在一起，两条路径的超时与失败处理会互相污染。
 
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
@@ -19,10 +19,10 @@ use crate::host::HostPlatform;
 
 /// 名字解析最多等多久。DNS 不设上限时能挂几分钟，界面不能跟着等。
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(2);
-/// 端口探测的超时。与探针同量级，不另造一个数。
+/// 端口探测的超时。与探测同量级，不另造一个数。
 const PORT_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// 按配置里的值与最近一次探针的结论给一份诊断。
+/// 按配置里的值与最近一次探测的结论给一份诊断。
 pub fn report(share: &str, host: &str, last: Option<ProbeOutcome>) -> DoctorView {
     let mut steps = Vec::new();
     let (resolved, cost) = resolve(host);
@@ -73,7 +73,7 @@ pub fn report(share: &str, host: &str, last: Option<ProbeOutcome>) -> DoctorView
                 name: "共享列表".into(),
                 result: result.into(),
                 detail,
-                cost: "上一次探针".into(),
+                cost: "上一次探测".into(),
             });
             steps.push(Step {
                 name: "凭据".into(),
@@ -82,7 +82,7 @@ pub fn report(share: &str, host: &str, last: Option<ProbeOutcome>) -> DoctorView
                 } else {
                     "skip".into()
                 },
-                detail: "探针不提交密码，只能回答服务器有没有拒".into(),
+                detail: "探测不提交密码，只能回答服务器有没有拒".into(),
                 cost: "—".into(),
             });
         }
@@ -91,7 +91,7 @@ pub fn report(share: &str, host: &str, last: Option<ProbeOutcome>) -> DoctorView
                 steps.push(Step {
                     name: name.into(),
                     result: "skip".into(),
-                    detail: "还没有探针结果".into(),
+                    detail: "还没有探测结果".into(),
                     cost: "—".into(),
                 });
             }
@@ -108,7 +108,7 @@ pub fn report(share: &str, host: &str, last: Option<ProbeOutcome>) -> DoctorView
     }
 }
 
-/// 用真实探针验一组还没写进配置的值：添加共享时的「测试连接」走这条。
+/// 用真实探测验一组还没写进配置的值：添加共享时的「测试连接」走这条。
 pub fn steps(host: &str, share: &str, username: &str) -> Vec<Step> {
     let mut steps = Vec::new();
     let (resolved, cost) = resolve(host);
@@ -174,7 +174,7 @@ pub fn steps(host: &str, share: &str, username: &str) -> Vec<Step> {
         } else {
             "skip".into()
         },
-        detail: "探针不提交密码，只能回答服务器有没有拒".into(),
+        detail: "探测不提交密码，只能回答服务器有没有拒".into(),
         cost: "—".into(),
     });
     steps
@@ -198,7 +198,7 @@ fn verdict_of(steps: &[Step]) -> (&'static str, String) {
             format!("{} 没有返回。这一项超过时限，不能当作「没问题」。", hung.name),
         );
     }
-    ("ok", "四步都过了。剩下的交给巡检。".into())
+    ("ok", "四步都过了。剩下的交给探测。".into())
 }
 
 fn resolve(host: &str) -> (Option<Vec<String>>, String) {
@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn credentials_are_never_reported_as_verified() {
-        // 探针不提交密码，所以除了「服务器拒了」，凭据一步只能是「未验证」。
+        // 探测不提交密码，所以除了「服务器拒了」，凭据一步只能是「未验证」。
         let view = report("media", "127.0.0.1", Some(ProbeOutcome::Ok));
         assert_eq!(view.steps[3].name, "凭据");
         assert_eq!(view.steps[3].result, "skip");

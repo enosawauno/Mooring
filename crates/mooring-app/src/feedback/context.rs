@@ -1,6 +1,6 @@
 //! 反馈随包的诊断信息：程序、平台、目标状态、时间线尾部。
 //!
-//! 采集只发生在用户点开反馈页或提交时，不在巡检热路径上：读一次时间线、
+//! 采集只发生在用户点开反馈页或提交时，不在探测热路径上：读一次时间线、
 //! 起两个短命令取系统版本，代价可以忽略，但不能每秒都做。
 //!
 //! 脱敏在打包前完成：家目录、账户名、主机名、状态目录一律换成占位符。
@@ -75,7 +75,7 @@ impl Context {
             format!("系统: {} {}", self.platform, self.os_version),
             format!("架构: {}", self.arch),
             format!(
-                "目标: {} 个（启用 {}，停用 {}），巡检间隔 {} 秒",
+                "目标: {} 个（启用 {}，停用 {}），探测间隔 {} 秒",
                 self.targets_total, self.targets_enabled, self.targets_disabled, self.interval_secs
             ),
         ];
@@ -222,7 +222,7 @@ mod tests {
             targets_enabled: 1,
             targets_disabled: 1,
             interval_secs: 15,
-            target_lines: vec!["nas.lan media -> /Volumes/media · moored · 失败 0 · 探针 9".into()],
+            target_lines: vec!["nas.lan media -> /Volumes/media · moored · 失败 0 · 探测 9".into()],
             timeline_tail: "{\"at\":1}\n{\"at\":2}".into(),
         }
     }

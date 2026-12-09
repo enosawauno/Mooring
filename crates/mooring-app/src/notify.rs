@@ -1,9 +1,9 @@
 //! 状态变化的系统通知。
 //!
-//! 只报三种事：掉线、卡住、回来。每次探针成功不是新闻——那是常态，按巡检间隔弹一次
+//! 只报三种事：掉线、需处理、回来。每次探测成功不是新闻——那是常态，按探测间隔弹一次
 //! 等于把通知功能关掉。这条判断写在 `describe` 里，界面上的文案也照它说。
 //!
-//! 观察在后台线程里做，不靠界面轮询：窗口被关掉（只关闭不退出）或者前端卡住时，
+//! 观察在后台线程里做，不靠界面轮询：窗口被关掉（只关闭不退出）或者前端需处理时，
 //! 掉线仍然该被说出来。
 
 use std::collections::BTreeMap;
@@ -16,7 +16,7 @@ use tauri_plugin_notification::NotificationExt;
 use crate::dto::{SnapshotView, TargetView};
 use crate::host::Host;
 
-/// 每秒看一次。巡检最短间隔是十五秒，比这更密没有意义，但代价也只是读一次快照。
+/// 每秒看一次。探测最短间隔是十五秒，比这更密没有意义，但代价也只是读一次快照。
 const POLL: Duration = Duration::from_secs(1);
 
 /// 一条该发出去的通知。
@@ -74,7 +74,7 @@ pub fn probe(app: &tauri::AppHandle) {
 
 /// 比对一次快照，返回这次该弹的通知。
 ///
-/// 第一次看到某个目标是只记账不报：进程刚起来时本来就在脱缆的目标，不是「刚刚掉了」，
+/// 第一次看到某个目标是只记账不报：进程刚起来时本来就在已断开的目标，不是「刚刚掉了」，
 /// 报了会让人以为是这次启动造成的。
 pub fn observe(seen: &mut BTreeMap<String, String>, snapshot: &SnapshotView) -> Vec<Notice> {
     let mut out = Vec::new();
@@ -98,32 +98,32 @@ fn describe(target: &TargetView, previous: &str) -> Option<Notice> {
     let name = &target.label;
     let (title, body) = match target.state.as_str() {
         "adrift" => (
-            format!("{name} 掉线了"),
+            format!("{name} 已断开"),
             format!("{}，正在按间隔重试", reason(target.last.as_deref())),
         ),
         "snagged" => (
-            format!("{name} 停手等你处理"),
-            "凭据被连续拒绝，不再自动重试，免得把账号锁上".to_string(),
+            format!("{name} 需处理"),
+            "已暂停自动重试。请检查挂载点或凭据后重试。".to_string(),
         ),
-        // 自动恢复一定经过 hauling，从它到 moored 才算「刚回来」；手动系泊走同一条路。
+        // 自动恢复一定经过 hauling，从它到 moored 才算「刚回来」；手动挂载走同一条路。
         "moored" if matches!(previous, "adrift" | "hauling" | "snagged") => (
-            format!("{name} 接回来了"),
-            "探针恢复通过，已经挂上".to_string(),
+            format!("{name} 已恢复挂载"),
+            "探测通过，已经挂载".to_string(),
         ),
         _ => return None,
     };
     Some(Notice { title, body })
 }
 
-/// 探针结论的白话。界面上的「为什么」也用它，两处说的是同一件事。
+/// 探测结论的白话。界面上的「为什么」也用它，两处说的是同一件事。
 fn reason(last: Option<&str>) -> &'static str {
     match last {
-        Some("hang") => "探针没有响应",
+        Some("hang") => "探测无响应",
         Some("host") => "主机不可达",
         Some("share") => "服务器上没有这个共享",
         Some("auth") => "凭据被拒",
-        Some("ok") => "上一次探针还是通的",
-        _ => "探针没通过",
+        Some("ok") => "上一次探测还是通的",
+        _ => "探测未通过",
     }
 }
 
@@ -172,7 +172,7 @@ mod tests {
 
     #[test]
     fn the_first_look_never_speaks() {
-        // 启动时就已经脱缆：那是现状，不是刚发生的事。
+        // 启动时就已经已断开：那是现状，不是刚发生的事。
         let mut seen = BTreeMap::new();
         let first = snapshot(vec![target("a", "adrift", Some("host"))]);
         assert!(observe(&mut seen, &first).is_empty());
@@ -185,10 +185,10 @@ mod tests {
 
         let off = observe(&mut seen, &snapshot(vec![target("a", "adrift", Some("host"))]));
         assert_eq!(off.len(), 1);
-        assert!(off[0].title.contains("掉线"), "标题该说掉线：{}", off[0].title);
+        assert!(off[0].title.contains("已断开"), "标题该说断开：{}", off[0].title);
         assert!(off[0].body.contains("主机不可达"), "正文该给原因：{}", off[0].body);
 
-        // 还是脱缆：不能每次比对都弹一遍。
+        // 还是已断开：不能每次比对都弹一遍。
         let again = observe(&mut seen, &snapshot(vec![target("a", "adrift", Some("host"))]));
         assert!(again.is_empty(), "同一个状态不该重复通知");
     }
@@ -208,7 +208,7 @@ mod tests {
         observe(&mut seen, &snapshot(vec![target("a", "hauling", Some("ok"))]));
         let back = observe(&mut seen, &snapshot(vec![target("a", "moored", Some("ok"))]));
         assert_eq!(back.len(), 1);
-        assert!(back[0].title.contains("接回来了"), "标题该说回来：{}", back[0].title);
+        assert!(back[0].title.contains("已恢复挂载"), "标题该说回来：{}", back[0].title);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! 界面背后的那一份东西：一个引擎、一份配置、一段探针历史。
+//! 界面背后的那一份东西：一个引擎、一份配置、一段探测历史。
 //!
 //! 这一层不出现窗口、不出现 Tauri：它可以被测试直接调，也能在没有图形界面的情况下
 //! 回答「现在是什么状态」。窗口只是它的一个读者。
@@ -25,12 +25,12 @@ pub use mooring_platform_win::platform_name;
 #[cfg(windows)]
 pub use mooring_platform_win::WindowsPlatform as HostPlatform;
 
-/// 探针历史留多少点。界面上的折线只画这么多，多了也看不出差别。
+/// 探测历史留多少点。界面上的折线只画这么多，多了也看不出差别。
 const SERIES_LEN: usize = 12;
 
 /// 会被热重载整体替换的那一组状态。
 ///
-/// 一次配置变更要让引擎、目标表、意图、探针历史一起换。只换一半会出现「界面里有这个
+/// 一次配置变更要让引擎、目标表、意图、探测历史一起换。只换一半会出现「界面里有这个
 /// 共享、引擎里没有」这种对不上的状态，比不热重载更难查。
 /// 凭据文件的懒句柄。
 ///
@@ -108,7 +108,7 @@ impl Live {
 }
 
 /// 从配置算出来、还没起引擎的那一半。拆开是为了热重载：先把配置读通再动旧引擎，
-/// 配置写坏了就保持原样继续跑，而不是把正在巡检的引擎先停掉再失败。
+/// 配置写坏了就保持原样继续跑，而不是把正在探测的引擎先停掉再失败。
 struct Prepared {
     metas: Vec<TargetMeta>,
     disabled: Vec<TargetMeta>,
@@ -124,7 +124,7 @@ struct Prepared {
 /// 读配置、算目标表与意图，不起引擎。
 ///
 /// 拆成两步是为了热重载：配置没读通之前不要碰正在跑的引擎，否则改错一个逗号就会
-/// 让巡检停摆，而界面上只会看到一片空白。
+/// 让探测停摆，而界面上只会看到一片空白。
 fn prepare(config_path: &Path, state_dir: &Path) -> Result<Prepared, String> {
     let text = std::fs::read_to_string(config_path)
         .map_err(|err| format!("读不到配置 {}：{err}", config_path.display()))?;
@@ -183,7 +183,7 @@ fn start(prepared: Prepared, recorder: Arc<FileRecorder>, vault: Arc<VaultRef>) 
         metas: prepared.metas,
         disabled: prepared.disabled,
         intents: prepared.marks,
-        // 换了引擎就是新的一轮：折线与探针计数从头开始，别把上一个引擎的点接在后头。
+        // 换了引擎就是新的一轮：折线与探测计数从头开始，别把上一个引擎的点接在后头。
         history: vec![Vec::new(); count],
         seen: vec![0; count],
         degraded: None,
@@ -191,7 +191,7 @@ fn start(prepared: Prepared, recorder: Arc<FileRecorder>, vault: Arc<VaultRef>) 
     }
 }
 
-/// 记一条探针耗时。只在「探针次数涨了」的时候记：一秒一次的快照读的是同一份结论，
+/// 记一条探测耗时。只在「探测次数涨了」的时候记：一秒一次的快照读的是同一份结论，
 /// 每次都记会把折线压成一条直线，看上去像延迟稳定，其实只是我们在重复采样。
 fn remember(live: &mut Live, entries: &[Entry]) {
     for (index, entry) in entries.iter().enumerate() {
@@ -201,7 +201,7 @@ fn remember(live: &mut Live, entries: &[Entry]) {
         if entry.probes == last_seen {
             continue;
         }
-        // 探针发出时次数就涨了，结论却还没回来。这时不能推进 `seen`：推进了，
+        // 探测发出时次数就涨了，结论却还没回来。这时不能推进 `seen`：推进了，
         // 等结果回来时次数没变，这个点就永远记不上，折线一直是空的。
         let Some(ms) = entry.last_ms else { continue };
         live.seen[index] = entry.probes;
@@ -295,8 +295,8 @@ impl Host {
 
     /// 配置改完之后重来一遍，不重启进程。
     ///
-    /// 顺序是刻意的：先把新配置读通，通了才动旧引擎。配置写坏了就保留原来那个继续巡检，
-    /// 只在界面上说清楚哪里不对——热重载不该成为「改错一个逗号，巡检全停」的入口。
+    /// 顺序是刻意的：先把新配置读通，通了才动旧引擎。配置写坏了就保留原来那个继续探测，
+    /// 只在界面上说清楚哪里不对——热重载不该成为「改错一个逗号，探测全停」的入口。
     pub fn reload(&self) -> Result<(), String> {
         let prepared = match prepare(&self.config_path, &self.state_dir) {
             Ok(prepared) => prepared,
@@ -306,7 +306,7 @@ impl Host {
             }
         };
 
-        // 旧引擎先摘下来，在锁外 join：它的探针可能正卡在几秒超时里，抱着锁等会把
+        // 旧引擎先摘下来，在锁外 join：它的探测可能正卡在几秒超时里，抱着锁等会把
         // 每秒一次的界面快照一起冻住。
         let old_engine = {
             let mut live = lock(&self.live);
@@ -394,7 +394,7 @@ impl Host {
 
     /// 诊断：名字、端口、共享、凭据四步。
     ///
-    /// 前三步现测，第四步用最近一次探针的结论——探针本来就不提交密码，所以「凭据」
+    /// 前三步现测，第四步用最近一次探测的结论——探测本来就不提交密码，所以「凭据」
     /// 一步只能回答「服务器有没有拒」，不能回答「密码对不对」。这一点必须写清楚，
     /// 否则用户会去改一个本来正确的密码。
     pub fn diagnose(&self, id: &str) -> Result<DoctorView, String> {
@@ -414,7 +414,7 @@ impl Host {
         Ok(crate::diagnose::report(&meta.share, &meta.host, last))
     }
 
-    /// 用真实探针验一组还没写进配置的值：向导里的「测试连接」走这条。
+    /// 用真实探测验一组还没写进配置的值：向导里的「测试连接」走这条。
     pub fn check(&self, host: &str, share: &str, username: &str) -> Vec<Step> {
         crate::diagnose::steps(host, share, username)
     }
@@ -472,7 +472,7 @@ impl Host {
             .iter()
             .map(|target| {
                 format!(
-                    "{} {} -> {} · {} · 失败 {} · 探针 {}",
+                    "{} {} -> {} · {} · 失败 {} · 探测 {}",
                     target.host, target.share, target.mount, target.state, target.fails, target.probes
                 )
             })
@@ -654,7 +654,7 @@ mod tests {
         }
     }
 
-    /// 只带目标表、不起引擎的宿主：探针历史这类纯记账行为不需要真引擎。
+    /// 只带目标表、不起引擎的宿主：探测历史这类纯记账行为不需要真引擎。
     fn scratch_host(metas: Vec<TargetMeta>) -> Host {
         let dir = std::env::temp_dir().join(format!("mooring-host-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
@@ -698,7 +698,7 @@ mod tests {
 
     #[test]
     fn a_snagged_target_does_not_claim_a_countdown() {
-        // 停手的目标没有下一次探针：写 0 秒会被读成「马上就好」。
+        // 停手的目标没有下一次探测：写 0 秒会被读成「马上就好」。
         let mut entry = entry(State::Snagged, Some(ProbeOutcome::AuthRejected), None);
         entry.next_probe = None;
         let view = target_view(&entry, &meta(), &[], Tick::ZERO, Intent::Mounted);
@@ -730,7 +730,7 @@ mod tests {
 
     #[test]
     fn a_probe_that_has_not_returned_yet_does_not_swallow_the_sample() {
-        // 探针发出时次数已经涨了，结论还没回来。若这时推进记号，等结果回来时次数没变，
+        // 探测发出时次数已经涨了，结论还没回来。若这时推进记号，等结果回来时次数没变，
         // 这个点就永远进不了折线——界面上会一直显示「还没攒够样本」。
         let host = scratch_host(vec![meta()]);
 
@@ -803,7 +803,7 @@ mod tests {
     }
 
     /// 真的起一个引擎，用一个保留的不可达地址（RFC 5737 的 TEST-NET-1），确认
-    /// 「探针 → 状态机 → 快照」这条链在真平台上能走通。
+    /// 「探测 → 状态机 → 快照」这条链在真平台上能走通。
     ///
     /// 手动跑：`cargo test -p mooring-app -- --ignored`。它会真的发一次网络请求，
     /// 所以不进默认测试集；地址是保留段，不会碰到任何真实共享。
@@ -837,10 +837,10 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
-        assert!(last.is_some(), "探针结果没有进快照");
+        assert!(last.is_some(), "探测结果没有进快照");
         assert_ne!(last.as_deref(), Some("ok"), "保留地址不该探通");
 
-        // 诊断走的是另一条路：现解析、现连端口，再叠上最近一次探针的结论。
+        // 诊断走的是另一条路：现解析、现连端口，再叠上最近一次探测的结论。
         let doctor = host.diagnose("probe").expect("诊断应当给出结果");
         assert_eq!(doctor.steps.len(), 4);
         assert_eq!(doctor.steps[0].name, "名字解析");
@@ -907,7 +907,7 @@ mod reload_tests {
         let host = host_at(path, &dir);
         assert_eq!(host.snapshot().targets.len(), 1);
 
-        // 手写配置少了一个括号：不能因为一次改错就把巡检停掉。
+        // 手写配置少了一个括号：不能因为一次改错就把探测停掉。
         write_config(&dir, r#"{"targets":[{"id":"nas""#);
         assert!(host.reload().is_err(), "坏配置应当报错");
         let snapshot = host.snapshot();
