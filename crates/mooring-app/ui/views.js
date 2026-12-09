@@ -68,7 +68,7 @@ function emptyBlock(model) {
       <div class="empty-title">还没有共享</div>
       <p class="empty-text">${
         model.degraded
-          ? "先建一份配置，再回来重启面板。配置文件里不含密码，凭据存在系统钥匙串。"
+          ? "先建一份配置，保存后立刻开始巡检。配置文件里不含密码，凭据存在系统钥匙串。"
           : "加一个 SMB 共享，每 15 秒巡检一次。断了自动接回来，卡住了会告诉你卡在哪。"
       }</p>
       <button class="btn primary wide" data-act="add-shared">添加共享</button>
@@ -335,7 +335,7 @@ function settingsView(model) {
     <div class="page">
       <div class="page-head">
         <h1>设置</h1>
-        <p>配置是唯一来源：改完保存，重启面板生效。巡检不读界面里的任何东西。</p>
+        <p>配置是唯一来源：改完保存立刻生效。巡检不读界面里的任何东西。</p>
       </div>
 
       <div class="set-group">
@@ -369,11 +369,11 @@ function settingsView(model) {
         ${
           model.targets.length || (model.disabled || []).length
             ? ""
-            : setRowHTML("还没有共享", "添加一条，重启面板后才会开始巡检", "")
+            : setRowHTML("还没有共享", "添加一条，保存后立刻开始巡检", "")
         }
         ${setRowHTML(
           "添加共享",
-          "写进配置文件 mooring.json，重启面板后开始巡检。",
+          "写进配置文件 mooring.json，保存后立刻开始巡检。",
           '<button class="btn small primary" data-act="add-form">添加</button>'
         )}
       </div>
@@ -406,7 +406,7 @@ function addView(model) {
     <div class="page">
       <div class="page-head">
         <h1>添加共享</h1>
-        <p>保存后写进配置文件，重启面板才会开始巡检。密码不进配置，挂载时走钥匙串。</p>
+        <p>保存后写进配置文件并立刻开始巡检。密码不进配置，挂载时走钥匙串。</p>
       </div>
 
       <div class="form">

@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use mooring_cli::{parse, plan};
 use mooring_core::store::FileRecorder;
-use mooring_core::{Engine, Entry, Intent, TargetId, Tick, UserAction};
+use mooring_core::{Engine, Entry, Goal, Intent, Policy, TargetId, Tick, UserAction};
 
 use crate::dto::{target_view, DoctorView, SnapshotView, Step, TargetMeta, TimelineRow};
 
@@ -27,16 +27,140 @@ pub use mooring_platform_win::WindowsPlatform as HostPlatform;
 /// 探针历史留多少点。界面上的折线只画这么多，多了也看不出差别。
 const SERIES_LEN: usize = 12;
 
-pub struct Host {
+/// 会被热重载整体替换的那一组状态。
+///
+/// 一次配置变更要让引擎、目标表、意图、探针历史一起换。只换一半会出现「界面里有这个
+/// 共享、引擎里没有」这种对不上的状态，比不热重载更难查。
+struct Live {
     engine: Option<Engine<HostPlatform>>,
     metas: Vec<TargetMeta>,
     disabled: Vec<TargetMeta>,
     intents: Vec<Intent>,
-    recorder: Option<Arc<FileRecorder>>,
-    history: Mutex<Vec<Vec<u64>>>,
-    seen: Mutex<Vec<u32>>,
+    history: Vec<Vec<u64>>,
+    seen: Vec<u32>,
+    degraded: Option<String>,
+}
+
+impl Live {
+    fn empty(reason: Option<String>) -> Live {
+        Live {
+            engine: None,
+            metas: Vec::new(),
+            disabled: Vec::new(),
+            intents: Vec::new(),
+            history: Vec::new(),
+            seen: Vec::new(),
+            degraded: reason,
+        }
+    }
+}
+
+/// 从配置算出来、还没起引擎的那一半。拆开是为了热重载：先把配置读通再动旧引擎，
+/// 配置写坏了就保持原样继续跑，而不是把正在巡检的引擎先停掉再失败。
+struct Prepared {
+    metas: Vec<TargetMeta>,
+    disabled: Vec<TargetMeta>,
+    /// 播种给引擎的意图表（沿用上次落盘的选择）。
+    seeded: mooring_core::store::Intents,
+    /// 界面要显示的那一列意图，顺序与 `metas` 一致。
+    marks: Vec<Intent>,
+    goals: Vec<Goal>,
+    policies: Vec<Policy>,
+}
+
+/// 读配置、算目标表与意图，不起引擎。
+///
+/// 拆成两步是为了热重载：配置没读通之前不要碰正在跑的引擎，否则改错一个逗号就会
+/// 让巡检停摆，而界面上只会看到一片空白。
+fn prepare(config_path: &Path, state_dir: &Path) -> Result<Prepared, String> {
+    let text = std::fs::read_to_string(config_path)
+        .map_err(|err| format!("读不到配置 {}：{err}", config_path.display()))?;
+    let config = parse(&text).map_err(|err| format!("配置文件有问题：{err}"))?;
+    let plan = plan(&config, state_dir).map_err(|err| format!("配置里没有可用的目标：{err}"))?;
+
+    let meta_of = |target: &mooring_cli::TargetConfig| TargetMeta {
+        id: target.id.clone(),
+        host: target.host.clone(),
+        share: target.share.clone(),
+        mount: target.mountpoint.display().to_string(),
+        interval: interval_secs(target.interval),
+        auto_mount: target.auto_mount,
+    };
+
+    // 顺序必须与 plan 一致：核心只认序号，界面只认 id，两边靠这个顺序对齐。
+    let metas: Vec<TargetMeta> = config
+        .targets
+        .iter()
+        .filter(|target| target.enabled)
+        .map(meta_of)
+        .collect();
+    let disabled: Vec<TargetMeta> = config
+        .targets
+        .iter()
+        .filter(|target| !target.enabled)
+        .map(meta_of)
+        .collect();
+    let marks: Vec<Intent> = plan.goals.iter().map(|goal| plan.intents.of(goal)).collect();
+
+    Ok(Prepared {
+        metas,
+        disabled,
+        seeded: plan.intents,
+        marks,
+        goals: plan.goals,
+        policies: plan.policies,
+    })
+}
+
+/// 照 `Prepared` 起一个引擎，包成一整份可替换的状态。
+fn start(prepared: Prepared, recorder: Arc<FileRecorder>) -> Live {
+    let count = prepared.goals.len();
+    let engine = Engine::start_with(
+        HostPlatform,
+        prepared.goals,
+        prepared.policies,
+        recorder,
+        &prepared.seeded,
+    );
+
+    Live {
+        engine: Some(engine),
+        metas: prepared.metas,
+        disabled: prepared.disabled,
+        intents: prepared.marks,
+        // 换了引擎就是新的一轮：折线与探针计数从头开始，别把上一个引擎的点接在后头。
+        history: vec![Vec::new(); count],
+        seen: vec![0; count],
+        degraded: None,
+    }
+}
+
+/// 记一条探针耗时。只在「探针次数涨了」的时候记：一秒一次的快照读的是同一份结论，
+/// 每次都记会把折线压成一条直线，看上去像延迟稳定，其实只是我们在重复采样。
+fn remember(live: &mut Live, entries: &[Entry]) {
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(last_seen) = live.seen.get(index).copied() else {
+            continue;
+        };
+        if entry.probes == last_seen {
+            continue;
+        }
+        // 探针发出时次数就涨了，结论却还没回来。这时不能推进 `seen`：推进了，
+        // 等结果回来时次数没变，这个点就永远记不上，折线一直是空的。
+        let Some(ms) = entry.last_ms else { continue };
+        live.seen[index] = entry.probes;
+        let slot = &mut live.history[index];
+        slot.push(ms);
+        if slot.len() > SERIES_LEN {
+            slot.remove(0);
+        }
+    }
+}
+
+pub struct Host {
+    live: Mutex<Live>,
+    recorder: Arc<FileRecorder>,
     started: Instant,
-    pub degraded: Option<String>,
     pub config_path: PathBuf,
     pub state_dir: PathBuf,
 }
@@ -56,92 +180,50 @@ impl Host {
         let config_path = std::env::var_os("MOORING_CONFIG")
             .map(PathBuf::from)
             .unwrap_or_else(|| state_dir.join("mooring.json"));
+        Host::open(config_path, state_dir)
+    }
 
-        let mut host = Host {
-            engine: None,
-            metas: Vec::new(),
-            disabled: Vec::new(),
-            intents: Vec::new(),
-            recorder: None,
-            history: Mutex::new(Vec::new()),
-            seen: Mutex::new(Vec::new()),
+    /// 路径由调用方给：测试里同一进程跑多条用例，环境变量会互相踩。
+    pub fn open(config_path: PathBuf, state_dir: PathBuf) -> Host {
+        let recorder = Arc::new(FileRecorder::open(&state_dir));
+        let live = match prepare(&config_path, &state_dir) {
+            Ok(prepared) => start(prepared, recorder.clone()),
+            Err(reason) => Live::empty(Some(reason)),
+        };
+
+        Host {
+            live: Mutex::new(live),
+            recorder,
             started: Instant::now(),
-            degraded: None,
             config_path,
             state_dir,
-        };
+        }
+    }
 
-        let text = match std::fs::read_to_string(&host.config_path) {
-            Ok(text) => text,
-            Err(err) => {
-                host.degraded = Some(format!(
-                    "读不到配置 {}：{err}",
-                    host.config_path.display()
-                ));
-                return host;
-            }
-        };
-        let config = match parse(&text) {
-            Ok(config) => config,
-            Err(err) => {
-                host.degraded = Some(format!("配置文件有问题：{err}"));
-                return host;
-            }
-        };
-        let plan = match plan(&config, &host.state_dir) {
-            Ok(plan) => plan,
-            Err(err) => {
-                host.degraded = Some(format!("配置里没有可用的目标：{err}"));
-                return host;
+    /// 配置改完之后重来一遍，不重启进程。
+    ///
+    /// 顺序是刻意的：先把新配置读通，通了才动旧引擎。配置写坏了就保留原来那个继续巡检，
+    /// 只在界面上说清楚哪里不对——热重载不该成为「改错一个逗号，巡检全停」的入口。
+    pub fn reload(&self) -> Result<(), String> {
+        let prepared = match prepare(&self.config_path, &self.state_dir) {
+            Ok(prepared) => prepared,
+            Err(reason) => {
+                lock(&self.live).degraded = Some(reason.clone());
+                return Err(reason);
             }
         };
 
-        // 顺序必须与 plan 一致：核心只认序号，界面只认 id，两边靠这个顺序对齐。
-        let enabled: Vec<_> = config.targets.iter().filter(|target| target.enabled).collect();
-        host.disabled = config
-            .targets
-            .iter()
-            .filter(|target| !target.enabled)
-            .map(|target| TargetMeta {
-                id: target.id.clone(),
-                host: target.host.clone(),
-                share: target.share.clone(),
-                mount: target.mountpoint.display().to_string(),
-                interval: interval_secs(target.interval),
-                auto_mount: target.auto_mount,
-            })
-            .collect();
-        host.metas = enabled
-            .iter()
-            .map(|target| TargetMeta {
-                id: target.id.clone(),
-                host: target.host.clone(),
-                share: target.share.clone(),
-                mount: target.mountpoint.display().to_string(),
-                interval: interval_secs(target.interval),
-                auto_mount: target.auto_mount,
-            })
-            .collect();
-        host.intents = plan
-            .goals
-            .iter()
-            .map(|goal| plan.intents.of(goal))
-            .collect();
-        host.history = Mutex::new(vec![Vec::new(); plan.goals.len()]);
-        host.seen = Mutex::new(vec![0; plan.goals.len()]);
+        // 旧引擎先摘下来，在锁外 join：它的探针可能正卡在几秒超时里，抱着锁等会把
+        // 每秒一次的界面快照一起冻住。
+        let old_engine = {
+            let mut live = lock(&self.live);
+            std::mem::replace(&mut *live, Live::empty(None)).engine
+        };
+        drop(old_engine);
 
-        let recorder = Arc::new(FileRecorder::open(&host.state_dir));
-        let engine = Engine::start_with(
-            HostPlatform,
-            plan.goals,
-            plan.policies,
-            recorder.clone(),
-            &plan.intents,
-        );
-        host.recorder = Some(recorder);
-        host.engine = Some(engine);
-        host.started = Instant::now();
-        host
+        let fresh = start(prepared, Arc::clone(&self.recorder));
+        *lock(&self.live) = fresh;
+        Ok(())
     }
 
     fn now(&self) -> Tick {
@@ -149,61 +231,47 @@ impl Host {
     }
 
     pub fn snapshot(&self) -> SnapshotView {
-        let entries = self.engine.as_ref().map(|engine| engine.snapshot()).unwrap_or_default();
+        let mut live = lock(&self.live);
+        let entries = live
+            .engine
+            .as_ref()
+            .map(|engine| engine.snapshot())
+            .unwrap_or_default();
         let now = self.now();
-        self.remember(&entries);
+        remember(&mut live, &entries);
 
-        let history = lock(&self.history);
-        let targets = entries
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entry)| {
-                let meta = self.metas.get(index)?;
-                let intent = self.intents.get(index).copied().unwrap_or(Intent::Mounted);
-                let series = history.get(index).map(Vec::as_slice).unwrap_or(&[]);
-                Some(target_view(entry, meta, series, now, intent))
-            })
-            .collect();
+        let mut targets = Vec::with_capacity(entries.len());
+        for (index, entry) in entries.iter().enumerate() {
+            let Some(meta) = live.metas.get(index) else {
+                continue;
+            };
+            let intent = live.intents.get(index).copied().unwrap_or(Intent::Mounted);
+            let series = live.history.get(index).map(Vec::as_slice).unwrap_or(&[]);
+            targets.push(target_view(entry, meta, series, now, intent));
+        }
 
         SnapshotView {
             version: mooring_core::version().to_string(),
             platform: platform_name().to_string(),
-            degraded: self.degraded.clone(),
+            degraded: live.degraded.clone(),
             config_path: self.config_path.display().to_string(),
             state_dir: self.state_dir.display().to_string(),
             uptime: self.started.elapsed().as_secs(),
             targets,
-            disabled: self.disabled.clone(),
+            disabled: live.disabled.clone(),
         }
     }
 
     /// 记一条探针耗时。只在「探针次数涨了」的时候记：一秒一次的快照读的是同一份结论，
     /// 每次都记会把折线压成一条直线，看上去像延迟稳定，其实只是我们在重复采样。
     fn remember(&self, entries: &[Entry]) {
-        let mut history = lock(&self.history);
-        let mut seen = lock(&self.seen);
-        for (index, entry) in entries.iter().enumerate() {
-            let Some(last_seen) = seen.get(index).copied() else {
-                continue;
-            };
-            if entry.probes == last_seen {
-                continue;
-            }
-            // 探针发出时次数就涨了，结论却还没回来。这时不能推进 `seen`：推进了，
-            // 等结果回来时次数没变，这个点就永远记不上，折线一直是空的。
-            let Some(ms) = entry.last_ms else { continue };
-            seen[index] = entry.probes;
-            let slot = &mut history[index];
-            slot.push(ms);
-            if slot.len() > SERIES_LEN {
-                slot.remove(0);
-            }
-        }
+        remember(&mut lock(&self.live), entries);
     }
 
     /// 用户动作。找不到 id 就明确报错：界面点了没反应比报错更难查。
     pub fn act(&self, id: &str, action: &str) -> Result<(), String> {
-        let index = self
+        let live = lock(&self.live);
+        let index = live
             .metas
             .iter()
             .position(|meta| meta.id == id)
@@ -217,7 +285,7 @@ impl Host {
             "resolve" => UserAction::Resolve,
             other => return Err(format!("不认识的动作：{other}")),
         };
-        let engine = self.engine.as_ref().ok_or("引擎没有起来")?;
+        let engine = live.engine.as_ref().ok_or("引擎没有起来")?;
         engine.user(TargetId(index), action);
         Ok(())
     }
@@ -242,13 +310,14 @@ impl Host {
     /// 一步只能回答「服务器有没有拒」，不能回答「密码对不对」。这一点必须写清楚，
     /// 否则用户会去改一个本来正确的密码。
     pub fn diagnose(&self, id: &str) -> Result<DoctorView, String> {
-        let index = self
+        let live = lock(&self.live);
+        let index = live
             .metas
             .iter()
             .position(|meta| meta.id == id)
             .ok_or_else(|| format!("没有这个共享：{id}"))?;
-        let meta = &self.metas[index];
-        let last = self
+        let meta = &live.metas[index];
+        let last = live
             .engine
             .as_ref()
             .map(|engine| engine.snapshot())
@@ -264,14 +333,18 @@ impl Host {
 
     /// 在访达里打开挂载点。路径来自配置，不接受前端传任意路径。
     pub fn open_target(&self, id: &str) -> Result<(), String> {
-        let meta = self
-            .metas
-            .iter()
-            .find(|meta| meta.id == id)
-            .ok_or_else(|| format!("没有这个共享：{id}"))?;
-        let path = Path::new(&meta.mount);
+        let mount = {
+            let live = lock(&self.live);
+            let meta = live
+                .metas
+                .iter()
+                .find(|meta| meta.id == id)
+                .ok_or_else(|| format!("没有这个共享：{id}"))?;
+            meta.mount.clone()
+        };
+        let path = Path::new(&mount);
         if !path.exists() {
-            return Err(format!("{} 现在不在", meta.mount));
+            return Err(format!("{mount} 现在不在"));
         }
         open_path(path)
     }
@@ -368,6 +441,28 @@ mod tests {
         }
     }
 
+    /// 只带目标表、不起引擎的宿主：探针历史这类纯记账行为不需要真引擎。
+    fn scratch_host(metas: Vec<TargetMeta>) -> Host {
+        let dir = std::env::temp_dir().join(format!("mooring-host-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let count = metas.len();
+        Host {
+            live: Mutex::new(Live {
+                engine: None,
+                metas,
+                disabled: Vec::new(),
+                intents: Vec::new(),
+                history: vec![Vec::new(); count],
+                seen: vec![0; count],
+                degraded: None,
+            }),
+            recorder: Arc::new(FileRecorder::open(&dir)),
+            started: Instant::now(),
+            config_path: dir.join("mooring.json"),
+            state_dir: dir,
+        }
+    }
+
     #[test]
     fn a_view_carries_the_reason_and_the_seconds_left() {
         let view = target_view(
@@ -422,19 +517,7 @@ mod tests {
     fn a_probe_that_has_not_returned_yet_does_not_swallow_the_sample() {
         // 探针发出时次数已经涨了，结论还没回来。若这时推进记号，等结果回来时次数没变，
         // 这个点就永远进不了折线——界面上会一直显示「还没攒够样本」。
-        let host = Host {
-            engine: None,
-            metas: vec![meta()],
-            disabled: Vec::new(),
-            intents: vec![],
-            recorder: None,
-            history: Mutex::new(vec![Vec::new()]),
-            seen: Mutex::new(vec![0]),
-            started: Instant::now(),
-            degraded: None,
-            config_path: PathBuf::new(),
-            state_dir: PathBuf::new(),
-        };
+        let host = scratch_host(vec![meta()]);
 
         let mut pending = entry(State::Adrift, None, None);
         pending.probes = 1;
@@ -444,24 +527,12 @@ mod tests {
         settled.probes = 1;
         host.remember(&[settled]);
 
-        assert_eq!(*lock(&host.history)[0], vec![12]);
+        assert_eq!(lock(&host.live).history[0], vec![12]);
     }
 
     #[test]
     fn the_history_keeps_only_the_last_dozen_samples() {
-        let host = Host {
-            engine: None,
-            metas: vec![meta()],
-            disabled: Vec::new(),
-            intents: vec![],
-            recorder: None,
-            history: Mutex::new(vec![Vec::new()]),
-            seen: Mutex::new(vec![0]),
-            started: Instant::now(),
-            degraded: None,
-            config_path: PathBuf::new(),
-            state_dir: PathBuf::new(),
-        };
+        let host = scratch_host(vec![meta()]);
 
         for probes in 1..=20u32 {
             let mut sample = entry(State::Moored, Some(ProbeOutcome::Ok), Some(probes as u64));
@@ -469,9 +540,9 @@ mod tests {
             host.remember(&[sample]);
         }
 
-        let history = lock(&host.history);
-        assert_eq!(history[0].len(), SERIES_LEN);
-        assert_eq!(history[0].last().copied(), Some(20));
+        let history = lock(&host.live);
+        assert_eq!(history.history[0].len(), SERIES_LEN);
+        assert_eq!(history.history[0].last().copied(), Some(20));
     }
 
     #[test]
@@ -484,15 +555,17 @@ mod tests {
         let _ = std::fs::remove_file(&path);
 
         let host = Host {
-            engine: None,
-            metas: vec![],
-            disabled: vec![],
-            intents: vec![],
-            recorder: None,
-            history: Mutex::new(vec![]),
-            seen: Mutex::new(vec![]),
+            live: Mutex::new(Live {
+                engine: None,
+                metas: Vec::new(),
+                disabled: Vec::new(),
+                intents: Vec::new(),
+                history: Vec::new(),
+                seen: Vec::new(),
+                degraded: None,
+            }),
+            recorder: Arc::new(FileRecorder::open(&dir)),
             started: Instant::now(),
-            degraded: None,
             config_path: path.clone(),
             state_dir: dir.clone(),
         };
@@ -533,7 +606,8 @@ mod tests {
         std::env::set_var("MOORING_STATE_DIR", &dir);
 
         let host = Host::boot();
-        assert!(host.degraded.is_none(), "不该降级：{:?}", host.degraded);
+        let degraded = host.snapshot().degraded;
+        assert!(degraded.is_none(), "不该降级：{degraded:?}");
 
         let mut last = None;
         for _ in 0..40 {
@@ -556,5 +630,86 @@ mod tests {
         assert_eq!(doctor.steps[0].name, "名字解析");
         assert_eq!(doctor.steps[0].result, "ok", "字面地址应当解析得出来");
         assert_ne!(doctor.tone, "ok", "探不通就不该报通过");
+    }
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use std::path::PathBuf;
+
+    use super::Host;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mooring-reload-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("建不出临时目录");
+        dir
+    }
+
+    fn write_config(dir: &std::path::Path, body: &str) -> PathBuf {
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, body).expect("写不进配置");
+        path
+    }
+
+    fn target(id: &str, share: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","host":"nas.lan","share":"{share}","mountpoint":"/Volumes/{share}","username":"u","interval":15,"enabled":true,"intent":"mounted","auto_mount":false}}"#
+        )
+    }
+
+    /// 起宿主时不走环境变量：同一进程里跑多条用例，环境变量会互相踩。
+    fn host_at(path: PathBuf, dir: &std::path::Path) -> Host {
+        Host::open(path, dir.to_path_buf())
+    }
+
+    #[test]
+    fn reloading_picks_up_a_target_added_to_the_file() {
+        let dir = scratch("add");
+        let path = write_config(&dir, &format!(r#"{{"targets":[{}]}}"#, target("nas", "media")));
+        let host = host_at(path.clone(), &dir);
+        assert_eq!(host.snapshot().targets.len(), 1);
+
+        // 用户在设置页加了一个共享，落盘后调 reload——界面不必重启进程就能看到它。
+        write_config(
+            &dir,
+            &format!(
+                r#"{{"targets":[{},{}]}}"#,
+                target("nas", "media"),
+                target("bk", "backup")
+            ),
+        );
+        host.reload().expect("改完的配置应当能重载");
+        assert_eq!(host.snapshot().targets.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_broken_config_keeps_the_running_targets() {
+        let dir = scratch("broken");
+        let path = write_config(&dir, &format!(r#"{{"targets":[{}]}}"#, target("nas", "media")));
+        let host = host_at(path, &dir);
+        assert_eq!(host.snapshot().targets.len(), 1);
+
+        // 手写配置少了一个括号：不能因为一次改错就把巡检停掉。
+        write_config(&dir, r#"{"targets":[{"id":"nas""#);
+        assert!(host.reload().is_err(), "坏配置应当报错");
+        let snapshot = host.snapshot();
+        assert_eq!(snapshot.targets.len(), 1, "旧引擎该继续跑");
+        assert!(snapshot.degraded.is_some(), "要让界面知道配置有问题");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reloading_resets_the_probe_history() {
+        let dir = scratch("history");
+        let path = write_config(&dir, &format!(r#"{{"targets":[{}]}}"#, target("nas", "media")));
+        let host = host_at(path, &dir);
+        // 换引擎就是新的一轮：折线不该把上一个引擎的采样接在后头。
+        let before = host.snapshot();
+        assert_eq!(before.targets.len(), 1);
+        host.reload().expect("重载应当成功");
+        assert!(host.snapshot().targets[0].series.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

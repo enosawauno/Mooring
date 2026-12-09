@@ -93,6 +93,27 @@ async function pull() {
   else patchLive();
 }
 
+/**
+ * 写完配置立刻让引擎重来一遍。
+ *
+ * 不这么做，用户每改一个开关都要重启面板——那句话写在界面上已经很久了，而它一直
+ * 只是「没做」的托词。重载失败时配置是写进去的，只是没生效，提示必须说清这一点。
+ */
+async function reloadAfterWrite() {
+  if (!state.live) {
+    toast("已保存（演示数据不会重载引擎）");
+    await pull();
+    return;
+  }
+  try {
+    await bridge.reload();
+    toast("已保存并生效");
+  } catch (err) {
+    toast(`已保存，但没能重新加载：${err}`);
+  }
+  await pull();
+}
+
 let toastEl = null;
 
 function toast(text) {
@@ -240,20 +261,18 @@ async function dispatch(action, id) {
           return;
         }
         await bridge.addTarget(draft);
+        await reloadAfterWrite();
         state.view = "settings";
-        toast("已写入配置，重启面板后开始巡检");
         render();
         return;
       }
       case "disable-target":
         await bridge.setEnabled(id, false);
-        toast("已停用，重启面板后生效");
-        await pull();
+        await reloadAfterWrite();
         return;
       case "enable-target":
         await bridge.setEnabled(id, true);
-        toast("已启用，重启面板后开始巡检");
-        await pull();
+        await reloadAfterWrite();
         return;
       case "login": {
         const next = !state.login;

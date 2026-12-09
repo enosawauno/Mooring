@@ -53,6 +53,11 @@ const bridge = {
 
   async setEnabled(id, on) {
     return TAURI.core.invoke("set_target_enabled", { id, on });
+  },
+
+  /** 配置写完让引擎重来一遍，不重启进程。 */
+  async reload() {
+    return TAURI.core.invoke("reload");
   }
 };
 

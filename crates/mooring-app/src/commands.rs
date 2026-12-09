@@ -104,3 +104,9 @@ pub fn add_target(host: State<'_, Arc<Host>>, draft: DraftInput) -> Result<(), S
 pub fn set_target_enabled(host: State<'_, Arc<Host>>, id: String, on: bool) -> Result<(), String> {
     host.set_target_enabled(&id, on)
 }
+
+/// 配置写完让引擎按新配置重来一遍，不重启进程。
+#[tauri::command]
+pub fn reload(host: State<'_, Arc<Host>>) -> Result<(), String> {
+    host.reload()
+}

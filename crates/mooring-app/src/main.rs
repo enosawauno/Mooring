@@ -126,7 +126,8 @@ fn main() {
             commands::login_state,
             commands::set_login,
             commands::add_target,
-            commands::set_target_enabled
+            commands::set_target_enabled,
+            commands::reload
         ])
         .setup(move |app| {
             // 只在菜单栏里待着，不进 Dock / 任务栏：挂载工具常驻，不该占一个图标位。
@@ -360,7 +361,7 @@ fn rect_in_physical(rect: Option<tauri::Rect>) -> Option<(f64, f64, f64, f64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{panel_origin, show_request_path, take_show_request, write_show_request};
+    use super::panel_origin;
 
     // 一台 1080p、任务栏 40 px 的 Windows：工作区 1920×1040，图标落在工作区下方。
     const WORK_WIN: (f64, f64, f64, f64) = (0.0, 0.0, 1920.0, 1040.0);
