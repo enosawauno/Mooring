@@ -441,6 +441,15 @@ pub fn window_resize(app: tauri::AppHandle, direction: String) {
     crate::resize::begin(&app, &direction);
 }
 
+/// 菜单栏面板：鼠标移开就收。只收面板，不影响主窗口与巡检。
+#[tauri::command]
+pub fn hide_panel(app: tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(panel) = app.get_webview_window("panel") {
+        let _ = panel.hide();
+    }
+}
+
 /// 关闭按钮只收窗口，不退出进程：退出在托盘菜单里，巡检要继续跑。
 #[tauri::command]
 pub fn window_close(app: tauri::AppHandle) {

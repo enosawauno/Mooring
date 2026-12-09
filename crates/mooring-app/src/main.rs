@@ -196,6 +196,7 @@ fn main() {
             commands::feedback_submit,
             commands::feedback_recover,
             commands::feedback_reveal,
+            commands::hide_panel,
             commands::window_minimize,
             commands::window_close,
             commands::window_resize

@@ -822,6 +822,27 @@ document.addEventListener("click", (event) => {
   if (row) selectTarget(row.dataset.id);
 });
 
+/* 菜单栏面板：鼠标移开就收。失焦只在点了别处时才发生，鼠标只是移开不会失焦。 */
+let panelHideTimer = 0;
+
+function cancelPanelHide() {
+  if (panelHideTimer) {
+    clearTimeout(panelHideTimer);
+    panelHideTimer = 0;
+  }
+}
+
+document.documentElement.addEventListener("mouseleave", (event) => {
+  if (!state.live || state.stage !== "panel" || event.relatedTarget) return;
+  cancelPanelHide();
+  panelHideTimer = setTimeout(() => {
+    panelHideTimer = 0;
+    if (state.stage === "panel") bridge.hidePanel().catch(() => {});
+  }, 300);
+});
+
+document.documentElement.addEventListener("mouseenter", cancelPanelHide);
+
 document.addEventListener("mousedown", (event) => {
   if (!state.live || event.button !== 0) return;
   const zone = event.target.closest(".rz");

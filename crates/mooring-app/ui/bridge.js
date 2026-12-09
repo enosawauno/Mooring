@@ -108,6 +108,10 @@ const bridge = {
     return TAURI.core.invoke("feedback_reveal");
   },
 
+  async hidePanel() {
+    return TAURI.core.invoke("hide_panel");
+  },
+
   async windowMinimize() {
     return TAURI.core.invoke("window_minimize");
   },
