@@ -141,7 +141,7 @@
 
 /* 停在设置页、或反馈浮层已打开。提亮前景 + 一层极淡的底，不引入第二种颜色。 */
 .tb-tool.on {
-  background: var(--surface-hover);
+  background: color-mix(in srgb, var(--border-glow) 16%, transparent);
   color: var(--text-primary);
 }
 
@@ -321,11 +321,13 @@
 
 /* 选中态是一块浅灰，不是实心绿。左侧那条 2px 的竖条只负责「你在哪」，
    不参与配色——旁边已经有一个绿色计数徽标，再加绿色就吵了。 */
+/* 选中态用唯一那个冷调高光：14% 的蓝当底，左侧 2px 蓝条指位置。
+   之前是纯灰底 + 白条，等于把高光让给了「添加共享」一个按钮，整屏没有落点。 */
 .nav.on {
-  background: var(--surface-hover);
+  background: color-mix(in srgb, var(--border-glow) 16%, transparent);
   color: var(--text-primary);
   font-weight: 500;
-  box-shadow: inset 2px 0 0 var(--text-primary);
+  box-shadow: inset 2px 0 0 var(--border-glow);
 }
 
 .nav-badge {
@@ -493,7 +495,7 @@
 }
 
 .row-wrap.on .row {
-  background: var(--surface-hover);
+  background: color-mix(in srgb, var(--border-glow) 10%, transparent);
 }
 
 .detail {
@@ -580,12 +582,14 @@
   stroke-linecap: round;
 }
 
+/* 环里「已用」跟主按钮同色相，但混一点卡片底色柔化 18%：
+   6px 宽的弧如果满饱和，视觉重量会压过主按钮——数据该退在操作后面。 */
 .ring-arc.r-used {
-  stroke: var(--accent-blue);
+  stroke: color-mix(in srgb, var(--border-glow) 82%, var(--surface-card));
 }
 
 .ring-arc.r-free {
-  stroke: var(--accent-green);
+  stroke: color-mix(in srgb, var(--accent-green) 82%, var(--surface-card));
 }
 
 /* 总容量画满一圈，用最淡的一档灰：它是基准，不是数值。 */
@@ -646,7 +650,7 @@
 }
 
 .dot.r-used {
-  background: var(--accent-blue);
+  background: var(--border-glow);
 }
 
 .dot.r-free {

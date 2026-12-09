@@ -11,40 +11,40 @@
 
 :root {
   /* 表面。深色不是纯黑：底色略低于卡片，卡片靠明度差而不是描边浮起。 */
-  --bg-base: #121214;
-  --bg-elevated: #16161a;
-  --surface-card: #1a1a1e;
-  --surface-hover: #232328;
-  --surface-raised: #202025;
-  --border-subtle: #2b2b31;
-  --border-strong: #38383f;
-  --border-glow: #6e90c0;
+  --bg-base: #0e0f11;
+  --bg-elevated: #131417;
+  --surface-card: #191a1e;
+  --surface-hover: #202226;
+  --surface-raised: #1d1e22;
+  --border-subtle: #26282d;
+  --border-strong: #32353b;
+  --border-glow: #4c8df6;
 
   /* 文字。三层足够：主、次、辅助；不用纯白，长盯不刺眼。 */
-  --text-primary: #ededef;
-  --text-secondary: #a0a0a8;
-  --text-tertiary: #78787f;
-  --text-faint: #5c5c63;
+  --text-primary: #ecedef;
+  --text-secondary: #9a9fa8;
+  --text-tertiary: #6e7278;
+  --text-faint: #565a60;
 
   /* 状态色。都退到苔绿 / 灰蓝 / 陶土 / 砖红这一档：能认出来，但不抢画面。
      它们只用在状态点、行首细条与关键数值上，不用作按钮底色。 */
-  --accent-green: #4f9e77;
+  --accent-green: #3fbf7f;
   --accent-green-fill: var(--accent-green);
-  --accent-green-edge: #3c7e5e;
-  --accent-blue: #6e90c0;
-  --accent-orange: #c08a4e;
-  --accent-red: #be6a6a;
-  --accent-red-deep: #9a4d4d;
+  --accent-green-edge: #2f9d66;
+  --accent-blue: #3fa9c9;
+  --accent-orange: #d9963f;
+  --accent-red: #d25757;
+  --accent-red-deep: #a83f3f;
   --accent-cyan: #5fa3a3;
-  --track-grey: #33333a;
-  --button-grey: #232328;
+  --track-grey: #2c2f35;
+  --button-grey: #202226;
 
   /* 主按钮：中性高对比（近白底 + 近黑字）。绿色退出按钮，只留在状态里。 */
-  --btn-solid-bg: #e7e7ea;
-  --btn-solid-fg: #121214;
-  --btn-solid-edge: #e7e7ea;
-  --btn-solid-hover: #f4f4f6;
-  --on-accent: #121214;
+  --btn-solid-bg: #4c8df6;
+  --btn-solid-fg: #08111f;
+  --btn-solid-edge: #4c8df6;
+  --btn-solid-hover: #6aa1f8;
+  --on-accent: #08111f;
 
   /* 挂载状态 */
   --state-moored: var(--accent-green);
@@ -57,7 +57,7 @@
   --shadow-panel: 0 12px 32px rgba(0, 0, 0, 0.45);
   --shadow-toast: 0 8px 24px rgba(0, 0, 0, 0.4);
   --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.4);
-  --scrim: rgba(0, 0, 0, 0.52);
+  --scrim: rgba(6, 7, 9, 0.6);
 
   /* 降级横幅的底衬与状态计数的轨道：跟着主题走，不单独写值。 */
   --banner-warn-bg: color-mix(in srgb, var(--accent-orange) 14%, var(--bg-base));
@@ -101,36 +101,36 @@
  * 浅底用 #ebebed 而不是纯白：白卡片长期盯会发刺，层次改由一档明度差加发丝线承担。
  */
 :root[data-theme="light"] {
-  --bg-base: #ebebed;
-  --bg-elevated: #f3f3f4;
-  --surface-card: #f8f8f9;
-  --surface-hover: #e2e2e5;
+  --bg-base: #f6f6f7;
+  --bg-elevated: #ffffff;
+  --surface-card: #ffffff;
+  --surface-hover: #ececf0;
   --surface-raised: #ffffff;
-  --border-subtle: #dedee2;
-  --border-strong: #c6c6cc;
-  --border-glow: #3f6690;
+  --border-subtle: #e3e3e7;
+  --border-strong: #d0d0d7;
+  --border-glow: #2563eb;
 
-  --text-primary: #1a1a1d;
-  --text-secondary: #55555c;
-  --text-tertiary: #6b6b72;
-  --text-faint: #8a8a91;
+  --text-primary: #16171a;
+  --text-secondary: #5b5f66;
+  --text-tertiary: #70747b;
+  --text-faint: #8d9198;
 
-  --accent-green: #2e7a55;
+  --accent-green: #1f7a4d;
   --accent-green-fill: var(--accent-green);
-  --accent-green-edge: #26664a;
-  --accent-blue: #3f6690;
-  --accent-orange: #8a5a22;
-  --accent-red: #9e4646;
-  --accent-red-deep: #7d3535;
+  --accent-green-edge: #1a6640;
+  --accent-blue: #1f6e86;
+  --accent-orange: #a35f1f;
+  --accent-red: #a63a3a;
+  --accent-red-deep: #853030;
   --accent-cyan: #2e7a7a;
-  --track-grey: #cfcfd5;
-  --button-grey: #e6e6ea;
+  --track-grey: #d5d5db;
+  --button-grey: #ececf0;
 
   /* 浅底上的主按钮反过来：近黑底 + 白字。 */
-  --btn-solid-bg: #1f1f23;
+  --btn-solid-bg: #2563eb;
   --btn-solid-fg: #ffffff;
-  --btn-solid-edge: #1f1f23;
-  --btn-solid-hover: #33333a;
+  --btn-solid-edge: #2563eb;
+  --btn-solid-hover: #1d4ed8;
   --on-accent: #ffffff;
 
   /* 投影在浅底上淡两档，遮罩也跟着收。 */
@@ -142,11 +142,11 @@
   --banner-warn-bg: #f7efe3;
 
   /* 界面中性色。浅底上发丝线要比卡片深一档才看得见。 */
-  --ui-line: #d8d8dd;
-  --ui-line-soft: #e2e2e6;
-  --ui-track: #cfcfd5;
-  --ui-stage: #e6e6e9;
-  --ui-inset: #ededf0;
+  --ui-line: #dcdce1;
+  --ui-line-soft: #e8e8ec;
+  --ui-track: #d5d5db;
+  --ui-stage: #efeff1;
+  --ui-inset: #f1f1f4;
 }
 
 * {

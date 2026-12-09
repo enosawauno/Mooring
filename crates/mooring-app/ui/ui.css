@@ -6,11 +6,13 @@
  */
 
 :root {
-  --ui-line: #2c2c2c;
-  --ui-line-soft: #262626;
-  --ui-track: #3a3a3a;
-  --ui-stage: #101010;
-  --ui-inset: #202020;
+  --ui-line: #2b2d33;
+  --ui-line-soft: #222429;
+  --ui-track: #2c2f35;
+  /* 侧栏底：深色下比页面亮一档，亮色下比页面深一档。
+     两个方向都是「侧栏是独立的一块」，而不是在内容区边上挖了个更黑的洞。 */
+  --ui-stage: #131417;
+  --ui-inset: #202226;
   --ui-chip: 7px;
 }
 
@@ -413,7 +415,7 @@ body.is-row-dragging {
   height: 2px;
   border-radius: 999px;
   background: currentColor;
-  opacity: 0.5;
+  opacity: 0.35;
 }
 
 .row.s-moored .meter i {
