@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from _support import ROOT, expect_code, expect_hit, gen_secrets, mg, read_cases, write
+from _support import ROOT, bad, expect_code, expect_hit, gen_secrets, mg, ok, read_cases, write
 
 
 def run_comment(work: Path) -> None:
@@ -161,3 +161,19 @@ def run_repo(work: Path) -> None:
     lf = work / "lf.rs"
     lf.write_bytes(b"fn a() {}\n")
     expect_code("纯 LF 通过", 0, mg.gate_repo, ROOT, "paths", [str(lf)])
+
+    # 产物目录整目录不进全仓扫描：里面是几十 MB 的安装包，扫不出问题，只会把 repo 判红。
+    # 但这不能变成「强行暂存也放行」——那条由 deny 规则单独管，两条一起才成立。
+    skip_root = work / "skipdirs"
+    for name in ("release", "build", "target", "out"):
+        (skip_root / name).mkdir(parents=True, exist_ok=True)
+        (skip_root / name / "artifact.bin").write_bytes(b"x\n")
+    (skip_root / "keep.rs").write_text("fn ok() {}\n", encoding="utf-8")
+    walked = mg.walk_files(skip_root)
+    if walked == ["keep.rs"]:
+        ok("产物目录整目录跳过，源码仍在扫描范围")
+    else:
+        bad("产物目录整目录跳过", f"实际扫到 {walked}")
+
+    staged = skip_root / "release" / "artifact.bin"
+    expect_code("强行暂存的产物仍被拦", 1, mg.gate_repo, ROOT, "paths", [str(staged)])

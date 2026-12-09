@@ -7,9 +7,9 @@
 
 用法：
   python3 scripts/release_manifest.py --version 0.2.0 \
-    --asset macos:arm64:dist/Mooring-0.2.0-arm64.dmg \
-    --asset windows:x64:dist/Mooring-0.2.0-x64.exe \
-    --notes dist/notes.txt --out dist --sign-key ~/.mooring/release-key.pem
+    --asset macos:arm64:release/Mooring-0.2.0-arm64.dmg \
+    --asset windows:x64:release/Mooring-0.2.0-x64.exe \
+    --notes release/notes.txt --out release --sign-key ~/.mooring/release-key.pem
 """
 
 from __future__ import annotations
@@ -187,7 +187,7 @@ def parse_args(argv):
     parser.add_argument("--note", action="append", default=[], help="一条更新说明，可重复")
     parser.add_argument("--notes", help="更新说明文件，一行一条")
     parser.add_argument("--released-at", default=None, help="ISO 时间，默认取当前 UTC")
-    parser.add_argument("--out", default="dist", help="输出目录")
+    parser.add_argument("--out", default="release", help="输出目录")
     parser.add_argument("--sign-key", default=None, help="Ed25519 私钥（PEM）")
     parser.add_argument("--allow-unsigned", action="store_true", help="只在本地试跑时使用")
     parser.add_argument("--allow-missing-platforms", action="store_true")

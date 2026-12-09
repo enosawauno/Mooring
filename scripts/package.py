@@ -12,7 +12,7 @@
 用法：
   python3 scripts/package.py                 # 构建 + 签名 + 打 dmg
   python3 scripts/package.py --skip-build    # 复用已有的 .app
-  python3 scripts/package.py --out dist      # 产物落点，默认 dist/
+  python3 scripts/package.py --out release   # 产物落点，默认 release/
   APPLE_SIGNING_IDENTITY="Developer ID Application: …" python3 scripts/package.py
 """
 
@@ -152,7 +152,7 @@ def sign_dmg(dmg: Path, identity: str) -> tuple[bool, str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="打 macOS 产物（app + dmg）")
     parser.add_argument("--skip-build", action="store_true", help="复用已有的 .app")
-    parser.add_argument("--out", default="dist", help="产物目录，默认 dist/")
+    parser.add_argument("--out", default="release", help="产物目录，默认 release/")
     parser.add_argument("--allow-unsigned", action="store_true", help="只在本地试跑时使用")
     args = parser.parse_args(argv)
 

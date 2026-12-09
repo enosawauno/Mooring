@@ -115,7 +115,7 @@ def _git(root: Path, args: list[str]) -> list[str]:
 
 
 C_SKIP_DIRS = {".git", "target", "node_modules", ".vs", "files", "spikes",
-               "build", "dist", "__pycache__"}
+               "build", "dist", "out", "release", "__pycache__"}
 
 
 def norm(path: str) -> str:

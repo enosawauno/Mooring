@@ -13,7 +13,7 @@ AGENTS.md
 target/
 node_modules/
 build/
-dist/
+release/
 __pycache__/
 *.pyc
 
