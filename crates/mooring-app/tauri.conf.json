@@ -14,8 +14,13 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
     "targets": "all",
+    "publisher": "Mooring",
+    "category": "Utility",
+    "shortDescription": "把网络共享系在系统上，断了自动接回来",
+    "longDescription": "双端 SMB 挂载管理器：定期巡检，掉线自恢复，凭据被拒时停手等你处理。",
+    "copyright": "© Mooring",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

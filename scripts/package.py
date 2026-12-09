@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""打 macOS 产物：`.app` → 签名 → `.dmg` → 签名 → 校验。
+
+为什么不用 `cargo tauri build` 自带的 dmg 步骤：它调 `bundle_dmg.sh`，那个脚本在本机
+把挂载后的设备名（`/dev/disk6s1`）直接塞进 `grep`，`s` 被当成量词，报
+`bad regex ... brackets ([ ]) not balanced`，最后抛出「interstitial disk image 找不到」，
+还留下一个挂着没人清的镜像。dmg 本身用 `hdiutil` 一行就能做，索性自己做。
+
+签名的口径与 FileOops 一致（见 files/internal/20261208-signing.md §10.1）：
+没有身份就用 ad-hoc；**签不出来默认失败**，只有显式给 `--allow-unsigned` 才放行。
+
+用法：
+  python3 scripts/package.py                 # 构建 + 签名 + 打 dmg
+  python3 scripts/package.py --skip-build    # 复用已有的 .app
+  python3 scripts/package.py --out dist      # 产物落点，默认 dist/
+  APPLE_SIGNING_IDENTITY="Developer ID Application: …" python3 scripts/package.py
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+APP_DIR = ROOT / "crates" / "mooring-app"
+CONFIG = APP_DIR / "tauri.conf.json"
+ENTITLEMENTS = APP_DIR / "entitlements.plist"
+BUNDLE = ROOT / "target" / "release" / "bundle" / "macos"
+
+# ad-hoc 签名标识。没有开发者证书时用这个，不是"跳过签名"。
+ADHOC = "-"
+
+
+class PackageError(Exception):
+    """产物不成立的原因。退出码靠它区分「用法错」与「打不出来」。"""
+
+
+def run(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+    return subprocess.run(args, check=False, text=True, capture_output=True, **kwargs)
+
+
+def product_version(config: Path = CONFIG) -> str:
+    data = json.loads(config.read_text(encoding="utf-8"))
+    version = str(data.get("version", "")).strip()
+    if not version:
+        raise PackageError(f"{config} 里没有 version")
+    return version
+
+
+def product_name(config: Path = CONFIG) -> str:
+    data = json.loads(config.read_text(encoding="utf-8"))
+    return str(data.get("productName") or "Mooring")
+
+
+def arch_label(machine: str | None = None) -> str:
+    """产物名里的架构。与发布清单里的 platform:arch 对齐（arm64 / x64）。"""
+    raw = (machine or platform.machine()).lower()
+    return "arm64" if raw in ("arm64", "aarch64") else "x64"
+
+
+def artifact_name(name: str, version: str, arch: str) -> str:
+    return f"{name}-{version}-{arch}.dmg"
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def signature_block_reason(verified: bool, detail: str, allow_unsigned: bool) -> str | None:
+    """返回 None 表示放行，返回字符串表示拒绝原因。
+
+    与 FileOops 的同名函数同一条判据：**静默跳过比报错更坏**——包照样打出来、
+    照样发出去，用户那边却是坏的。
+    """
+    if allow_unsigned:
+        return None
+    if not verified:
+        return f"签名没有成立，拒绝出包：{detail}"
+    return None
+
+
+def build_app() -> None:
+    result = run(["cargo", "tauri", "build", "--bundles", "app"], cwd=APP_DIR)
+    if result.returncode != 0:
+        raise PackageError(f"构建失败：\n{result.stdout}\n{result.stderr}")
+
+
+def sign_app(app: Path, identity: str) -> tuple[bool, str]:
+    args = [
+        "codesign",
+        "--force",
+        "--deep",
+        "--options",
+        "runtime",
+        "--entitlements",
+        str(ENTITLEMENTS),
+        "--sign",
+        identity,
+        str(app),
+    ]
+    result = run(args)
+    if result.returncode != 0:
+        return False, result.stderr.strip()
+    return verify_app(app)
+
+
+def verify_app(app: Path) -> tuple[bool, str]:
+    result = run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)])
+    return result.returncode == 0, (result.stderr or result.stdout).strip()
+
+
+def make_dmg(app: Path, target: Path, volume_name: str) -> None:
+    if target.exists():
+        target.unlink()
+    result = run(
+        [
+            "hdiutil",
+            "create",
+            "-volname",
+            volume_name,
+            "-srcfolder",
+            str(app),
+            "-ov",
+            "-format",
+            "UDZO",
+            str(target),
+        ]
+    )
+    if result.returncode != 0:
+        raise PackageError(f"打 dmg 失败：{result.stderr.strip()}")
+
+
+def sign_dmg(dmg: Path, identity: str) -> tuple[bool, str]:
+    result = run(["codesign", "--force", "--sign", identity, str(dmg)])
+    if result.returncode != 0:
+        return False, result.stderr.strip()
+    check = run(["codesign", "--verify", "--verbose=2", str(dmg)])
+    return check.returncode == 0, (check.stderr or check.stdout).strip()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="打 macOS 产物（app + dmg）")
+    parser.add_argument("--skip-build", action="store_true", help="复用已有的 .app")
+    parser.add_argument("--out", default="dist", help="产物目录，默认 dist/")
+    parser.add_argument("--allow-unsigned", action="store_true", help="只在本地试跑时使用")
+    args = parser.parse_args(argv)
+
+    if sys.platform != "darwin":
+        print("[package] 这个脚本只打 macOS 产物；Windows 用 cargo tauri build", file=sys.stderr)
+        return 2
+
+    version = product_version()
+    name = product_name()
+    identity = os.environ.get("APPLE_SIGNING_IDENTITY", ADHOC)
+
+    try:
+        if not args.skip_build:
+            print(f"[package] 构建 {name} {version} …")
+            build_app()
+
+        app = BUNDLE / f"{name}.app"
+        if not app.is_dir():
+            raise PackageError(f"找不到 {app}，先跑一次不带 --skip-build 的")
+
+        print(f"[package] 签名 app（{identity}）")
+        ok, detail = sign_app(app, identity)
+        reason = signature_block_reason(ok, detail, args.allow_unsigned)
+        if reason:
+            raise PackageError(reason + "\n（确需出无签名包时加 --allow-unsigned，并在发布说明里写明）")
+        if not ok:
+            print(f"[package] 警告：出的是无签名包 —— {detail}", file=sys.stderr)
+
+        out_dir = (ROOT / args.out).resolve()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        dmg = out_dir / artifact_name(name, version, arch_label())
+        print(f"[package] 打 dmg → {dmg}")
+        make_dmg(app, dmg, name)
+
+        ok, detail = sign_dmg(dmg, identity)
+        reason = signature_block_reason(ok, detail, args.allow_unsigned)
+        if reason:
+            raise PackageError(reason)
+    except PackageError as err:
+        print(f"[package] 失败：{err}", file=sys.stderr)
+        return 1
+
+    size = dmg.stat().st_size
+    digest = sha256_of(dmg)
+    print("[package] 完成")
+    print(f"  dmg     : {dmg}")
+    print(f"  size    : {size}")
+    print(f"  sha256  : {digest}")
+    print("  下一步  : python3 scripts/release_manifest.py --version %s --asset macos:%s:%s" % (
+        version,
+        arch_label(),
+        dmg,
+    ))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  故意是空的。
+
+  FileOops 那三条（allow-jit、allow-unsigned-executable-memory、disable-library-validation）
+  是 Electron 与 Node 需要的：V8 要 JIT，原生模块要绕过库校验。Mooring 是纯 Rust + Tauri，
+  既不解释 JavaScript 也不加载第三方动态库，多给一条就多开一个口子。
+
+  真要加之前先问：这条 entitlement 解决了哪一个具体失败？答不出来就不要加。
+-->
+<plist version="1.0">
+<dict/>
+</plist>
