@@ -96,7 +96,9 @@ function lockHTML(lock) {
   const boxes = Array.from(
     { length: lock.length },
     (_, index) =>
-      `<span class="lock-box ${index < lock.digits.length ? "is-filled" : ""}"><i></i></span>`
+      `<span class="lock-box ${index < lock.digits.length ? "is-filled" : ""}${
+        index === lock.digits.length ? " is-next" : ""
+      }"><i></i></span>`
   ).join("");
   const ready = lock.digits.length === lock.length && !lock.busy;
   const body = `

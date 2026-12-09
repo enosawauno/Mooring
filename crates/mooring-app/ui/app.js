@@ -986,6 +986,8 @@ function paintLockBoxes() {
   const lock = state.lock;
   document.querySelectorAll(".lock-box").forEach((box, index) => {
     box.classList.toggle("is-filled", index < lock.digits.length);
+    // 输入框是透明的，没有可见光标；「下一位」这一格把边框提亮一档当光标用。
+    box.classList.toggle("is-next", index === lock.digits.length);
   });
   const submit = document.querySelector('[data-act="lock-submit"]');
   if (submit) submit.disabled = lock.busy || lock.digits.length !== lock.length;
@@ -1110,10 +1112,13 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-/* 点哪里都把焦点还给输入框：锁屏上没有别处可点。 */
+/* 点哪里都把焦点还给输入框：锁屏上没有别处可点。
+   preventDefault 不能省——点击的默认行为会把焦点移到 body，同一帧里又把刚给
+   出去的焦点抢走，用户看到的就是「点了没反应、打不了字」。 */
 document.addEventListener("pointerdown", (event) => {
   if (state.lock.phase === "open") return;
   if (event.target.closest && event.target.closest("[data-act]")) return;
+  event.preventDefault();
   lockFocus();
 });
 

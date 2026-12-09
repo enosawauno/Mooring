@@ -1287,8 +1287,10 @@ body.is-row-dragging {
 }
 
 /* 卡片里的块都从同一条左边线起：主标题贴左上角，副标题紧跟其下。
-   密码框与按钮各自居中 / 靠右，不再受这条影响。 */
+   密码框与按钮各自居中 / 靠右，不再受这条影响。
+   relative 是给铺满卡片的那只透明输入框当坐标原点。 */
 .lock-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -1343,12 +1345,21 @@ body.is-row-dragging {
   transition: opacity var(--motion-fade) var(--ease);
 }
 
+/* 下一位：描边走深/走亮一档，替代看不见的文本光标。
+   刻意不用强调色——已填的绿色描边刚去掉，不该再拿颜色表示状态。 */
+.lock-box.is-next {
+  box-shadow: inset 0 0 0 1px var(--text-faint);
+}
+
 /* 已填只靠中间的圆点表示。绿色描边会和「选中」混在一起看，反而更吵。 */
 .lock-box.is-filled i {
   opacity: 1;
 }
 
+/* 按钮那排浮在透明输入框之上，否则点「解锁」会被输入框吃掉。 */
 .lock-foot {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1363,17 +1374,29 @@ body.is-row-dragging {
   color: var(--accent-red);
 }
 
-/* 看不见的输入框：键盘、粘贴、输入法都走它，格子只负责显示几位。 */
+/* 透明的输入框铺满整张卡片：点哪里都算点它，焦点不会被点击的默认行为抢到 body。
+   它盖住了格子与标题，所以按钮那排要浮上来，否则点「解锁」会点在它身上。
+   宽高必须写 100%：input 是替换元素，`inset: 0` 配 `width: auto` 只会得到它
+   一个字符的内在小宽度，铺不开。
+   不用 opacity: 0 —— WebKit 里完全透明的输入框在部分版本上点不进去、也拿不到
+   焦点；改成背景与文字都透明，元素仍算可见，命中测试与聚焦都可靠。 */
 .lock-input {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   padding: 0;
   border: 0;
-  opacity: 0;
-  pointer-events: none;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  cursor: text;
 }
 
+.lock-foot > * {
+  position: relative;
+  z-index: 1;
+}
 .lock.is-wrong .lock-boxes {
   animation: lock-shake 240ms var(--ease);
 }
