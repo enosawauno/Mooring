@@ -188,6 +188,7 @@ function detailHTML(t, model) {
 
       <div class="detail-actions">
         <button class="btn primary" data-act="${m.act}" data-id="${t.id}">${m.actText}</button>
+        <button class="btn" data-act="password" data-id="${t.id}">${hasPassword(model, t) ? "改密码" : "设密码"}</button>
         <button class="btn" data-act="${t.intent === "mounted" ? "unmount" : "mount"}" data-id="${t.id}">
           ${t.intent === "mounted" ? "解缆" : "系泊"}
         </button>
@@ -352,7 +353,7 @@ function settingsView(model) {
               setRowHTML(
                 esc(t.label),
                 `${esc(t.host)}/${esc(t.share)} → ${esc(t.mount)} · 每 ${t.interval} 秒`,
-                `<button class="btn small" data-act="disable-target" data-id="${esc(t.id)}">停用</button>`
+                `<span class="set-state ${hasPassword(model, t) ? "" : "off"}">${hasPassword(model, t) ? "密码已存" : "未存密码"}</span><button class="btn small" data-act="password" data-id="${esc(t.id)}">密码</button><button class="btn small" data-act="disable-target" data-id="${esc(t.id)}">停用</button>`
               )
             )
             .join("") +
@@ -399,8 +400,8 @@ function settingsView(model) {
 
       <div class="set-group">
         <div class="set-label">凭据</div>
-        ${setRowHTML("只在真正挂载时读取", "启动路径不碰钥匙串，避免每次开机弹授权框。", '<span class="set-state">已启用</span>')}
-        ${setRowHTML("密码不写进配置", "配置里只有引用名，真密码在钥匙串里。", "")}
+        ${setRowHTML("只在真正挂载时读取", "启动路径不碰凭据，避免每次开机弹授权框。", '<span class="set-state">已启用</span>')}
+        ${setRowHTML("密码不写进配置", "配置里只有引用名。密码存在本机加密文件里，跟着这台机器，换机器解不开。", "")}
       </div>
 
       <div class="set-group">
@@ -415,7 +416,7 @@ function addView(model) {
     <div class="page">
       <div class="page-head">
         <h1>添加共享</h1>
-        <p>保存后写进配置文件并立刻开始巡检。密码不进配置，挂载时走钥匙串。</p>
+        <p>保存后写进配置文件并立刻开始巡检。密码存本机加密文件，不进配置。</p>
       </div>
 
       <div class="form">
@@ -424,6 +425,7 @@ function addView(model) {
         <label class="field"><span>共享名</span><input id="f-share" placeholder="media" spellcheck="false"></label>
         <label class="field"><span>挂载点</span><input id="f-mount" placeholder="/Volumes/media" spellcheck="false"></label>
         <label class="field"><span>用户名</span><input id="f-user" placeholder="账户名，不含密码" spellcheck="false"></label>
+        <label class="field"><span>密码</span><input id="f-pass" type="password" placeholder="只存本机，不写进配置" spellcheck="false"></label>
         <label class="field"><span>巡检间隔</span>
           <div class="seg" id="f-interval">
             <button type="button" data-v="15" class="on">15 秒</button>
@@ -441,6 +443,36 @@ function addView(model) {
     </div>`;
 }
 
+/// 这台服务器的密码存过没有。快照里不带这个字段：它要解密凭据文件，
+/// 而快照每秒读一次；改由界面在需要时单独问一次。
+function hasPassword(model, target) {
+  return (model.passwordHosts || []).includes(target.host);
+}
+
+function passwordView(model) {
+  const target = model.targets.find((t) => t.id === model.passwordFor) || {};
+  const label = target.label || target.host || "这个共享";
+  return `
+    <div class="page">
+      <div class="page-head">
+        <h1>密码</h1>
+        <p>给「${esc(label)}」设一次密码。密码只写本机加密文件，不写配置、不进日志；换机器或重装系统后要重设。</p>
+      </div>
+
+      <div class="form">
+        <label class="field"><span>用户名</span><input id="p-user" value="${esc(target.user || "")}" placeholder="账户名" spellcheck="false"></label>
+        <label class="field"><span>密码</span><input id="p-pass" type="password" placeholder="留空表示清除这台机器的密码" spellcheck="false"></label>
+      </div>
+
+      <p class="form-note">按服务器存：同一台机器上的其它共享共用这一条。清除之后挂载会退回系统里已有的凭据。</p>
+
+      <div class="form-actions">
+        <button class="btn" data-act="settings-back">返回</button>
+        <button class="btn primary" data-act="save-password" data-id="${esc(target.id || "")}">保存</button>
+      </div>
+    </div>`;
+}
+
 function windowHTML(model, view) {
   const needs = model.targets.filter((t) => t.state === "adrift" || t.state === "snagged").length;
   const views = {
@@ -448,9 +480,10 @@ function windowHTML(model, view) {
     timeline: () => timelineView(model),
     doctor: () => doctorView(model),
     settings: () => settingsView(model),
-    add: () => addView(model)
+    add: () => addView(model),
+    password: () => passwordView(model)
   };
-  const current = view === "add" ? "settings" : view;
+  const current = view === "add" || view === "password" ? "settings" : view;
   const nav = [
     ["shares", "共享", ICONS.shares, needs || ""],
     ["timeline", "时间线", ICONS.timeline, ""],

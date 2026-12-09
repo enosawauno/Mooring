@@ -11,11 +11,13 @@
 //! 退化成纯轮询，比假装能收到事件安全。
 
 pub mod connect;
+pub mod identity;
 pub mod mappings;
 pub mod watch;
 pub mod negotiate;
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use mooring_core::{
@@ -27,8 +29,37 @@ pub fn platform_name() -> &'static str {
     "windows"
 }
 
+/// 按主机查用户名与密码。应用把凭据文件包成这个形状递进来，平台层不知道它存在哪儿。
+pub type CredentialLookup = Arc<dyn Fn(&str) -> Option<(String, String)> + Send + Sync>;
+
 /// Windows 实现。
-pub struct WindowsPlatform;
+///
+/// 没有凭据来源时行为与从前一致：交给系统用当前身份的凭据。
+pub struct WindowsPlatform {
+    credentials: Option<CredentialLookup>,
+}
+
+impl WindowsPlatform {
+    pub fn new() -> Self {
+        Self { credentials: None }
+    }
+
+    pub fn with_credentials(lookup: CredentialLookup) -> Self {
+        Self {
+            credentials: Some(lookup),
+        }
+    }
+
+    fn credentials_for(&self, host: &str) -> Option<(String, String)> {
+        self.credentials.as_ref().and_then(|lookup| lookup(host))
+    }
+}
+
+impl Default for WindowsPlatform {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Platform for WindowsPlatform {
     /// 在 TCP 上完成一次 SMB2 协商，只问「服务在不在答」。
@@ -44,7 +75,13 @@ impl Platform for WindowsPlatform {
         let Some(letter) = connect::letter_of(target.mountpoint) else {
             return MountOutcome::Other;
         };
-        connect::mount_at(letter, target.host, target.share, timeout)
+        connect::mount_at(
+            letter,
+            target.host,
+            target.share,
+            self.credentials_for(target.host),
+            timeout,
+        )
     }
 
     /// 断掉该盘符上的连接。只剩记住项的不动——那不是挂载。

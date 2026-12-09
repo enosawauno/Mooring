@@ -70,6 +70,63 @@ pub fn run_with_deadline(cmd: &mut Command, timeout: Duration) -> RunResult {
     }
 }
 
+/// 与 [`run_with_deadline`] 相同，但先把 `input` 写进子进程的标准输入再关掉它。
+///
+/// 用标准输入而不是命令行传东西：密码拼进 argv 会被 `ps` 与进程审计日志看见。
+pub fn run_with_input(cmd: &mut Command, input: &[u8], timeout: Duration) -> RunResult {
+    cmd.stdin(Stdio::piped());
+    let cmd = cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            return RunResult::Done {
+                code: -1,
+                stdout: String::new(),
+                stderr: format!("无法启动子进程：{err}"),
+            }
+        }
+    };
+
+    if let Some(mut pipe) = child.stdin.take() {
+        let payload = input.to_vec();
+        // 单独一个线程写：写满缓冲区时主线程还要负责判超时与收尸。
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = pipe.write_all(&payload);
+        });
+    }
+
+    let out = drain(child.stdout.take());
+    let errs = drain(child.stderr.take());
+    let deadline = Instant::now() + timeout;
+    let mut status = None;
+    loop {
+        match child.try_wait() {
+            Ok(Some(done)) => {
+                status = Some(done);
+                break;
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(15)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+        }
+    }
+
+    let stdout = out.join().unwrap_or_default();
+    let stderr = errs.join().unwrap_or_default();
+    match status {
+        Some(done) => RunResult::Done {
+            code: done.code().unwrap_or(-1),
+            stdout,
+            stderr,
+        },
+        None => RunResult::Hung,
+    }
+}
+
 fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<String> {
     let mut pipe = pipe;
     std::thread::spawn(move || {

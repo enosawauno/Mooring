@@ -148,7 +148,7 @@ pub fn steps(host: &str, share: &str, username: &str) -> Vec<Step> {
         mountpoint: &mountpoint,
     };
     let started = Instant::now();
-    let outcome = HostPlatform.probe(&target, mooring_core::platform::timeout::PROBE);
+    let outcome = HostPlatform::new().probe(&target, mooring_core::platform::timeout::PROBE);
     let ms = started.elapsed().as_millis();
 
     steps.push(Step {

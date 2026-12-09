@@ -47,3 +47,7 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `hooks/tests/test_static.py` | repo 门禁 8 例；全仓扫描不区分源码与产物目录 | 10 例，新增 `产物目录整目录跳过` 与 `强行暂存的产物仍被拦` | 安装包改落根目录 `release/`，全仓巡检必须跳过它（一个 dmg 就会把 repo 判红）；这两例成对存在——只做跳过的部分，强行暂存就漏了。既有 8 例的断言与期望值未改
 `hooks/tests/test_git.py` | cross/push/testlock/oracleack/commitmsg 四组用例；没有镜像门禁的任何用例 | 新增 `run_mirror` 一组 8 例：没配目标跳过、从未同步、记录后一致、改文件被拦、新增文件被拦、两处点名 | 新增 `gate mirror`（本机与 PC 的拷贝必须一致），来源是 `scripts/pc_mirror.py` 的清单与 `~/.mooring/mirror-state.json`；既有四组的断言与期望值未改
 `crates/mooring-cli/tests/config.rs` | 23 例；配置顶层只有 `targets` 一个键 | 26 例，新增 `a_missing_notify_key_means_on`、`notify_can_be_turned_off_explicitly`、`notify_must_be_a_boolean` | 配置新增顶层 `notify`：缺省为真（老文件里没有这一项，不该因为少一个键就把提醒静音），写成字符串要报错而不是当真值。既有二十三例的断言与期望值未改，新增用例全部是新写的
+`crates/mooring-platform-mac/tests/mount.rs` | 11 例；`mount()` 只有两个参数，没有「凭据」这个概念 | 15 例，新增 `the_helper_handoff_survives_awkward_passwords`、`a_truncated_handoff_is_rejected`，并把两处调用改成三参数（第三参数传 `None`） | 挂载新增可选凭据：给了凭据走辅助进程（NetFS，密码只走标准输入），没给仍走系统条目。既有 11 例的断言与期望值未改，两处调用只是补了一个 `None`
+`crates/mooring-platform-mac/tests/probe.rs` | 平台是单元结构体，`MacPlatform.probe(...)` | 改成 `MacPlatform::new().probe(...)` | 平台结构体多了一个可选的凭据来源字段，单元结构体变成有字段的 struct。断言未改
+`crates/mooring-platform-mac/tests/watch.rs` | `let platform = MacPlatform;`（单元结构体，无字段） | `let platform = MacPlatform::new();` | 平台结构体新增一个可选的凭据来源字段，不再是单元结构体；用例的断言与期望值一处未改，只是换了构造方式
+`crates/mooring-platform-win/tests/connect.rs` | `let platform = WindowsPlatform;`（单元结构体，无字段） | `let platform = WindowsPlatform::new();` | 同上，两端平台结构体一起加了凭据来源字段；用例的断言与期望值一处未改

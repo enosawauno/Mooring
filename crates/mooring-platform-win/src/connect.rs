@@ -240,7 +240,13 @@ pub fn free_letters() -> Vec<char> {
 }
 
 /// 在指定盘符上建连接。
-pub fn mount_at(letter: char, host: &str, share: &str, timeout: Duration) -> MountOutcome {
+pub fn mount_at(
+    letter: char,
+    host: &str,
+    share: &str,
+    creds: Option<(String, String)>,
+    timeout: Duration,
+) -> MountOutcome {
     let Some(want) = unc(host, share) else {
         return MountOutcome::Other;
     };
@@ -252,7 +258,12 @@ pub fn mount_at(letter: char, host: &str, share: &str, timeout: Duration) -> Mou
     }
 
     let target = want.clone();
-    match within(timeout, move || sys::add_connection(letter, &target)) {
+    match within(timeout, move || {
+        let pair = creds
+            .as_ref()
+            .map(|(user, secret)| (user.as_str(), secret.as_str()));
+        sys::add_connection(letter, &target, pair)
+    }) {
         // 到点没回来：连接建没建成不知道，当成失败让上层去读表。单独记成超时，
         // 日志里才分得清是服务器不回还是别的错。
         None => MountOutcome::Timeout,
@@ -347,12 +358,17 @@ mod sys {
         (rc, from_wide(&buf))
     }
 
-    /// 建连接。用户名与密码都传空，交给系统用当前身份的凭据。
+    /// 建连接。
+    ///
+    /// 给了凭据就用它，没给就传空、交给系统用当前身份的凭据。密码走 `WNetAddConnection2W`
+    /// 的入参，**不经过命令行**——拼进 argv 会把它写进 `ps` 与进程审计日志。
     ///
     /// 不带交互标志：需要凭据时由系统直接拒绝，不会弹出账号密码对话框把调用挂在那里。
-    pub fn add_connection(letter: char, remote: &str) -> u32 {
+    pub fn add_connection(letter: char, remote: &str, creds: Option<(&str, &str)>) -> u32 {
         let local = wide(&format!("{}:", letter));
         let target = wide(remote);
+        let user = creds.map(|(name, _)| wide(name));
+        let pass = creds.map(|(_, secret)| wide(secret));
         let resource = NetResourceW {
             scope: 0,
             kind: RESOURCETYPE_DISK,
@@ -363,14 +379,9 @@ mod sys {
             comment: std::ptr::null(),
             provider: std::ptr::null(),
         };
-        unsafe {
-            WNetAddConnection2W(
-                &resource,
-                std::ptr::null(),
-                std::ptr::null(),
-                NO_PERSIST,
-            )
-        }
+        let user_ptr = user.as_ref().map_or(std::ptr::null(), |w| w.as_ptr());
+        let pass_ptr = pass.as_ref().map_or(std::ptr::null(), |w| w.as_ptr());
+        unsafe { WNetAddConnection2W(&resource, pass_ptr, user_ptr, NO_PERSIST) }
     }
 
     pub fn cancel_connection(letter: char) -> u32 {
@@ -394,7 +405,7 @@ mod sys {
         (NOT_CONNECTED, String::new())
     }
 
-    pub fn add_connection(_letter: char, _remote: &str) -> u32 {
+    pub fn add_connection(_letter: char, _remote: &str, _creds: Option<(&str, &str)>) -> u32 {
         NOT_SUPPORTED
     }
 

@@ -1,7 +1,8 @@
-﻿# 启动路径凭据访问门禁：白名单
+# 启动路径凭据访问门禁：白名单
 # 列：路径 <TAB> 函数名 <TAB> 规则ID <TAB> 理由（不少于 8 字）
 # 只允许写「这里确实读了凭据、且发生在用户点挂载之后」这一类事实；
 # 写「暂时放过」不算理由，门禁不认。
 #
 # 例：
 # crates/mooring-platform-mac/src/mount.rs	mount_share	sk-wrap-get	在用户点挂载之后才读
+crates/mooring-app/src/host.rs	get	sk-wrap-get	只被挂载闭包与设置页命令调用，启动路径只构造句柄、不执行它

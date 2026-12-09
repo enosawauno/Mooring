@@ -16,6 +16,8 @@ pub struct TargetView {
     pub host: String,
     pub share: String,
     pub mount: String,
+    /// 配置里的账户名。密码页拿它做默认值，免得用户再敲一遍。
+    pub user: String,
     pub state: String,
     pub fails: u32,
     pub auths: u32,
@@ -91,6 +93,7 @@ pub struct TargetMeta {
     pub host: String,
     pub share: String,
     pub mount: String,
+    pub user: String,
     pub interval: u64,
     pub auto_mount: bool,
 }
@@ -149,6 +152,7 @@ pub fn target_view(
         host: meta.host.clone(),
         share: meta.share.clone(),
         mount: meta.mount.clone(),
+        user: meta.user.clone(),
         state: state_name(entry.state).to_string(),
         fails: entry.fails,
         auths: entry.auths,

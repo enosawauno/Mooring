@@ -13,6 +13,7 @@ mod host;
 mod instance;
 mod login;
 mod notify;
+mod secrets;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -89,6 +90,40 @@ fn spawn_show_watcher(app: AppHandle, dir: PathBuf) {
     });
 }
 
+/// 辅助进程的主体：从标准输入读四段，调 NetFS，按约定返回退出码。
+///
+/// 退出码：0 挂上了，3 凭据被拒，1 其它。父进程照它分类，不做文本解析。
+#[cfg(target_os = "macos")]
+fn smb_helper() -> i32 {
+    use std::io::Read;
+
+    let mut raw = Vec::new();
+    if std::io::stdin().read_to_end(&mut raw).is_err() {
+        eprintln!("辅助进程读不到标准输入");
+        return 1;
+    }
+    let Some((url, user, password, mountpoint)) =
+        mooring_platform_mac::mount::parse_payload(&raw)
+    else {
+        eprintln!("辅助进程收到的参数不完整");
+        return 1;
+    };
+
+    match mooring_platform_mac::netfs::mount_with_credentials(
+        &url,
+        std::path::Path::new(&mountpoint),
+        &user,
+        &password,
+    ) {
+        mooring_platform_mac::netfs::Mounted::Ok => 0,
+        mooring_platform_mac::netfs::Mounted::AuthRejected => 3,
+        mooring_platform_mac::netfs::Mounted::Failed(code) => {
+            eprintln!("NetFS 返回 {code}");
+            1
+        }
+    }
+}
+
 /// 拿单实例锁。锁文件放在状态目录里，和意图表同一处，用户找得到也清得掉。
 fn single_instance(dir: &Path) -> Option<instance::Guard> {
     let _ = std::fs::create_dir_all(dir);
@@ -96,10 +131,23 @@ fn single_instance(dir: &Path) -> Option<instance::Guard> {
 }
 
 fn main() {
+    // 带凭据挂载的辅助进程：平台层 spawn 的就是这个二进制，凭据从标准输入进来。
+    // 必须在拿锁、建窗口之前分流，否则会去抢单实例锁，还会弹出一个界面。
+    #[cfg(target_os = "macos")]
+    if std::env::args().any(|arg| arg == mooring_platform_mac::mount::HELPER_FLAG) {
+        std::process::exit(smb_helper());
+    }
+
     // 登录项带 --hidden：开机只驻留托盘。手动启动（快捷方式、安装器的「打开」）不带参数，
     // 直接把主窗口亮出来——启动一个什么都没有的进程是说不通的。
     let hidden = std::env::args().any(|arg| arg == "--hidden");
     let dir = state_dir();
+
+    // 平台层要 spawn「自己」去带凭据挂载，但它不知道自己装在哪儿。由这里告诉它。
+    #[cfg(target_os = "macos")]
+    if let Ok(exe) = std::env::current_exe() {
+        std::env::set_var("MOORING_HELPER", exe);
+    }
 
     // 锁要在引擎之前拿：第二个实例连启动都不该启动，否则两边会互相覆盖意图表。
     let Some(_single) = single_instance(&dir) else {
@@ -130,7 +178,10 @@ fn main() {
             commands::add_target,
             commands::set_target_enabled,
             commands::reload,
-            commands::set_notify
+            commands::set_notify,
+            commands::save_password,
+            commands::forget_password,
+            commands::password_hosts
         ])
         .setup(move |app| {
             // 只在菜单栏里待着，不进 Dock / 任务栏：挂载工具常驻，不该占一个图标位。

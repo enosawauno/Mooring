@@ -168,13 +168,13 @@ fn real_probe_returns_ok_for_a_live_share() {
         username: &username,
         mountpoint: Path::new("/Volumes/media"),
     };
-    let outcome = MacPlatform.probe(&target, timeout::PROBE);
+    let outcome = MacPlatform::new().probe(&target, timeout::PROBE);
     assert_eq!(outcome, ProbeOutcome::Ok, "活着的共享应判为 Ok");
 
     // 同一个主机换一个不存在的共享名：服务器答了，但清单里没有它。
     let missing = Target { share: "mooring-no-such-share", ..target };
     assert_eq!(
-        MacPlatform.probe(&missing, timeout::PROBE),
+        MacPlatform::new().probe(&missing, timeout::PROBE),
         ProbeOutcome::ShareMissing
     );
 }

@@ -8,13 +8,16 @@
 //! 事件源并非系统事件，而是定期取接口快照做差分——理由见 `watch`。它能报网络变化，
 //! 报不出系统唤醒与卷被外部卸载，这两类仍靠巡检兜住。
 
+pub mod identity;
 pub mod mount;
 pub mod mounts;
+pub mod netfs;
 pub mod proc;
 pub mod smbutil;
 pub mod watch;
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use mooring_core::{
@@ -26,8 +29,37 @@ pub fn platform_name() -> &'static str {
     "macos"
 }
 
+/// 按主机查用户名与密码。应用把凭据文件包成这个形状递进来，平台层不知道它存在哪儿。
+pub type CredentialLookup = Arc<dyn Fn(&str) -> Option<(String, String)> + Send + Sync>;
+
 /// macOS 实现。
-pub struct MacPlatform;
+///
+/// 没有凭据来源时行为与从前一致：走系统里已有的条目（用户以前用访达连过的那次）。
+pub struct MacPlatform {
+    credentials: Option<CredentialLookup>,
+}
+
+impl MacPlatform {
+    pub fn new() -> Self {
+        Self { credentials: None }
+    }
+
+    pub fn with_credentials(lookup: CredentialLookup) -> Self {
+        Self {
+            credentials: Some(lookup),
+        }
+    }
+
+    fn credentials_for(&self, host: &str) -> Option<(String, String)> {
+        self.credentials.as_ref().and_then(|lookup| lookup(host))
+    }
+}
+
+impl Default for MacPlatform {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Platform for MacPlatform {
     fn probe(&self, target: &Target<'_>, timeout: Duration) -> ProbeOutcome {
@@ -35,7 +67,7 @@ impl Platform for MacPlatform {
     }
 
     fn mount(&self, target: &Target<'_>, timeout: Duration) -> MountOutcome {
-        crate::mount::mount(target, timeout)
+        crate::mount::mount(target, timeout, self.credentials_for(target.host))
     }
 
     fn unmount(&self, mountpoint: &Path, timeout: Duration) -> UnmountOutcome {

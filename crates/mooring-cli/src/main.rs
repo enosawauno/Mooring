@@ -111,10 +111,10 @@ fn take(args: &[String], index: &mut usize) -> Result<String, Failure> {
 /// 按平台挑实现。两台之外的平台没有实现，连编都编不过——这比运行时给一个「不支持」更早暴露。
 #[cfg(target_os = "macos")]
 fn platform() -> mooring_platform_mac::MacPlatform {
-    mooring_platform_mac::MacPlatform
+    mooring_platform_mac::MacPlatform::new()
 }
 
 #[cfg(windows)]
 fn platform() -> mooring_platform_win::WindowsPlatform {
-    mooring_platform_win::WindowsPlatform
+    mooring_platform_win::WindowsPlatform::new()
 }

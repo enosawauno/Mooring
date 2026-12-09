@@ -316,7 +316,7 @@ fn real_mount_roundtrip() {
     );
 
     let mountpoint = std::path::PathBuf::from(format!("{}:", letter));
-    let platform = WindowsPlatform;
+    let platform = WindowsPlatform::new();
     let target = Target {
         host: &host,
         share: &share,
@@ -378,7 +378,7 @@ fn refuses_a_letter_that_already_holds_another_share() {
     );
 
     let mountpoint = std::path::PathBuf::from(format!("{}:", letter));
-    let platform = WindowsPlatform;
+    let platform = WindowsPlatform::new();
     let original = unc(&host, &share).expect("目标应当有效");
     let first = Target {
         host: &host,

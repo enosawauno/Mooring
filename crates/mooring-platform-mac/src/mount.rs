@@ -12,11 +12,45 @@ use std::time::Duration;
 
 use mooring_core::{MountOutcome, Target, UnmountOutcome};
 
-use crate::proc::{run_with_deadline, RunResult};
+use crate::proc::{run_with_deadline, run_with_input, RunResult};
 
 /// 绝对路径：PATH 里出现同名程序就会换掉判据。
 const MOUNT_SMBFS: &str = "/sbin/mount_smbfs";
 const UMOUNT: &str = "/sbin/umount";
+
+/// 辅助进程的位置，由应用启动时写进环境变量——平台层不去猜自己被装在哪。
+const HELPER_ENV: &str = "MOORING_HELPER";
+/// 辅助进程的开关。它在那里调 NetFS：凭据走内存，不经过命令行。
+pub const HELPER_FLAG: &str = "--smb-mount-helper";
+/// 辅助进程约定的退出码：0 挂上了，3 凭据被拒，其余算别的错。
+const HELPER_AUTH: i32 = 3;
+
+/// 交给辅助进程的四段，用 NUL 分隔：URL、用户名、密码、挂载点。
+///
+/// 不用命令行也不用 JSON：前者会把密码写进 `ps`，后者要么引第三方库、要么自己写转义。
+/// NUL 在四个字段里都不可能出现（密码框也打不进去），所以切分不会有歧义。
+pub fn helper_payload(url: &str, user: &str, password: &str, mountpoint: &std::path::Path) -> Vec<u8> {
+    let mut out = Vec::new();
+    for part in [url, user, password, &mountpoint.display().to_string()] {
+        out.extend_from_slice(part.as_bytes());
+        out.push(0);
+    }
+    out
+}
+
+/// 把辅助进程写回来的四段读成元组。
+pub fn parse_payload(raw: &[u8]) -> Option<(String, String, String, String)> {
+    let text = std::str::from_utf8(raw).ok()?;
+    let mut parts = text.split('\0');
+    let url = parts.next()?.to_string();
+    let user = parts.next()?.to_string();
+    let password = parts.next()?.to_string();
+    let mountpoint = parts.next()?.to_string();
+    if url.is_empty() || mountpoint.is_empty() {
+        return None;
+    }
+    Some((url, user, password, mountpoint))
+}
 
 /// 挂载点当前的样子。
 #[derive(Debug, PartialEq, Eq)]
@@ -47,7 +81,14 @@ pub fn inspect_mountpoint(path: &Path) -> std::io::Result<MountpointState> {
 }
 
 /// 挂载。
-pub fn mount(target: &Target<'_>, timeout: Duration) -> MountOutcome {
+///
+/// 给了凭据就走辅助进程（NetFS，密码只走标准输入）；没给就走系统已有的条目——
+/// 那是老用户用访达连过一次之后的样子，回退保留，免得升级之后突然挂不上。
+pub fn mount(
+    target: &Target<'_>,
+    timeout: Duration,
+    creds: Option<(String, String)>,
+) -> MountOutcome {
     match inspect_mountpoint(target.mountpoint) {
         // 挂载点非空就停手，绝不自行清理：那里面可能是用户放的本地文件。
         Ok(MountpointState::Dirty) => return MountOutcome::MountpointDirty,
@@ -60,6 +101,22 @@ pub fn mount(target: &Target<'_>, timeout: Duration) -> MountOutcome {
         Err(_) => return MountOutcome::Other,
     }
 
+    if let Some((user, password)) = creds {
+        match std::env::var_os(HELPER_ENV) {
+            Some(helper) => {
+                return mount_with_helper(
+                    std::path::Path::new(&helper),
+                    target,
+                    &user,
+                    &password,
+                    timeout,
+                )
+            }
+            // 没有辅助进程就没法既不暴露 argv 又带密码。宁可退回系统凭据，也不拼 URL。
+            None => eprintln!("没有配置 MOORING_HELPER，退回系统凭据挂载"),
+        }
+    }
+
     // `-N` 不弹密码框，走钥匙串里的条目；无人值守时不会挂在那里等输入。
     let url = format!("//{}@{}/{}", target.username, target.host, target.share);
     let mut cmd = Command::new(MOUNT_SMBFS);
@@ -70,6 +127,36 @@ pub fn mount(target: &Target<'_>, timeout: Duration) -> MountOutcome {
         // 比在这里猜一个结论安全。单独记成超时，日志里才分得清是服务器不回还是别的错。
         RunResult::Hung => MountOutcome::Timeout,
         RunResult::Done { code, stderr, .. } => classify_mount(code, &stderr),
+    }
+}
+
+/// 让辅助进程去挂：它调 NetFS，密码只经过管道。
+///
+/// 辅助进程可以被杀掉，所以这条路同样有硬超时——NetFS 自己不会返回，杀进程是唯一出路。
+fn mount_with_helper(
+    helper: &Path,
+    target: &Target<'_>,
+    user: &str,
+    password: &str,
+    timeout: Duration,
+) -> MountOutcome {
+    let url = format!("smb://{}/{}", target.host, target.share);
+    let payload = helper_payload(&url, user, password, target.mountpoint);
+
+    let mut cmd = Command::new(helper);
+    cmd.arg(HELPER_FLAG);
+    match run_with_input(&mut cmd, &payload, timeout) {
+        RunResult::Hung => MountOutcome::Timeout,
+        RunResult::Done { code, stderr, .. } => match code {
+            0 => MountOutcome::Ok,
+            HELPER_AUTH => MountOutcome::AuthRejected,
+            _ => {
+                if !stderr.trim().is_empty() {
+                    eprintln!("带凭据挂载失败：{}", stderr.trim());
+                }
+                MountOutcome::Other
+            }
+        },
     }
 }
 

@@ -111,7 +111,7 @@ fn poll_returns_within_the_requested_wait() {
 #[cfg(target_os = "macos")]
 #[test]
 fn the_platform_hands_out_a_working_source() {
-    let platform = MacPlatform;
+    let platform = MacPlatform::new();
     let source = platform.watch();
     assert!(
         !matches!(source.poll(Duration::from_millis(1)), EventPoll::Closed),

@@ -9,6 +9,8 @@ const state = {
   live: bridge.live,
   login: false,
   notify: true,
+  passwordFor: null,
+  passwordsDirty: true,
   signature: ""
 };
 
@@ -90,7 +92,15 @@ async function pull() {
   if (!state.selected && state.model.selected) state.selected = state.model.selected;
   state.model.selected = state.selected;
   state.model.login = state.login;
-  if (!state.live) state.model.notify = state.notify;
+  if (!state.live) {
+    state.model.notify = state.notify;
+    state.model.passwordHosts = state.model.targets.map((t) => t.host);
+  } else if (state.passwordsDirty) {
+    // 只在需要时问一次：这条命令会解密凭据文件，不该每秒跑。
+    state.model.passwordHosts = await bridge.passwordHosts().catch(() => []);
+    state.passwordsDirty = false;
+  }
+  state.model.passwordFor = state.passwordFor;
 
   if (signatureOf(state.model) !== state.signature) render();
   else patchLive();
@@ -229,6 +239,15 @@ function demoAct(action, id) {
     case "add-form":
       state.view = "add";
       break;
+    case "password":
+      state.passwordFor = id;
+      state.view = "password";
+      break;
+    case "save-password":
+      state.view = "settings";
+      state.passwordFor = null;
+      toast("演示模式：不会写凭据文件");
+      break;
     case "settings-back":
       state.view = "settings";
       break;
@@ -268,6 +287,11 @@ async function dispatch(action, id) {
           return;
         }
         await bridge.addTarget(draft);
+        const password = (document.getElementById("f-pass") || {}).value || "";
+        if (password) {
+          await bridge.savePassword(draft.host, draft.user, password);
+          state.passwordsDirty = true;
+        }
         await reloadAfterWrite();
         state.view = "settings";
         render();
@@ -287,6 +311,37 @@ async function dispatch(action, id) {
         state.login = next;
         toast(next ? "已设为登录时启动" : "已取消登录时启动");
         break;
+      }
+      case "password":
+        state.passwordFor = id;
+        state.view = "password";
+        render();
+        return;
+      case "save-password": {
+        const target = state.model.targets.find((t) => t.id === id);
+        const user = (document.getElementById("p-user") || {}).value || "";
+        const password = (document.getElementById("p-pass") || {}).value || "";
+        if (!target) {
+          toast("找不到这个共享");
+          return;
+        }
+        if (!user.trim()) {
+          toast("用户名要填");
+          return;
+        }
+        if (password) {
+          await bridge.savePassword(target.host, user.trim(), password);
+          state.passwordsDirty = true;
+          toast(`已保存「${target.label}」的密码`);
+        } else {
+          await bridge.forgetPassword(target.host);
+          state.passwordsDirty = true;
+          toast(`已清除「${target.label}」的密码`);
+        }
+        state.view = "settings";
+        state.passwordFor = null;
+        await pull();
+        return;
       }
       case "notify": {
         const next = !state.model.notify;

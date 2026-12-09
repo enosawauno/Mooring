@@ -116,3 +116,26 @@ pub fn reload(host: State<'_, Arc<Host>>) -> Result<(), String> {
 pub fn set_notify(host: State<'_, Arc<Host>>, on: bool) -> Result<(), String> {
     host.set_notify(on)
 }
+
+/// 记一条凭据。密码走内存，不落配置、不进日志。
+#[tauri::command]
+pub fn save_password(
+    host: State<'_, Arc<Host>>,
+    host_name: String,
+    user: String,
+    password: String,
+) -> Result<(), String> {
+    host.save_password(&host_name, &user, &password)
+}
+
+/// 哪些主机已经存过密码。界面打开设置页时才问，启动路径不问。
+#[tauri::command]
+pub fn password_hosts(host: State<'_, Arc<Host>>) -> Vec<String> {
+    host.password_hosts()
+}
+
+/// 清掉某台服务器的凭据。
+#[tauri::command]
+pub fn forget_password(host: State<'_, Arc<Host>>, host_name: String) -> Result<(), String> {
+    host.forget_password(&host_name)
+}

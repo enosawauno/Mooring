@@ -139,6 +139,7 @@ mod tests {
             host: "nas.lan".into(),
             share: format!("Share-{id}"),
             mount: "/Volumes/share".into(),
+            user: "someone".into(),
             state: state.into(),
             fails: 0,
             auths: 0,

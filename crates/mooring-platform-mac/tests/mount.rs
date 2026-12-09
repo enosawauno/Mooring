@@ -10,6 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use mooring_platform_mac::mount::{helper_payload, parse_payload};
+
 use mooring_core::{MountOutcome, Target, UnmountOutcome};
 use mooring_platform_mac::mount::{
     classify_mount, classify_umount, inspect_mountpoint, mount, unmount, MountpointState,
@@ -175,7 +177,7 @@ fn real_mount_roundtrip() {
         mountpoint: &mountpoint,
     };
 
-    let mounted = mount(&target, Duration::from_secs(30));
+    let mounted = mount(&target, Duration::from_secs(30), None);
     assert_eq!(mounted, MountOutcome::Ok, "挂载应当成功，实际 {mounted:?}");
 
     // 挂上了不等于能用：先确认挂载表真的多了这条路径，否则后面卸的是空气。
@@ -218,7 +220,7 @@ fn real_mount_that_never_answers_times_out_and_leaves_nothing() {
     };
 
     let started = std::time::Instant::now();
-    let outcome = mount(&target, Duration::from_secs(2));
+    let outcome = mount(&target, Duration::from_secs(2), None);
     let took = started.elapsed();
 
     assert_eq!(
@@ -237,4 +239,29 @@ fn real_mount_that_never_answers_times_out_and_leaves_nothing() {
         "超时返回后不该留下半条挂载：{} 在表里",
         mountpoint.display()
     );
+}
+
+// ── 带凭据挂载：交给辅助进程的那四段 ────────────────────────────────
+
+#[test]
+fn the_helper_handoff_survives_awkward_passwords() {
+    // 密码里出现空格、引号、反斜杠都得原样过去：转义一多就会有人写错。
+    let raw = helper_payload(
+        "smb://nas.lan/media",
+        "dom\\someone",
+        "pa ss\"wo\\rd",
+        Path::new("/Volumes/media"),
+    );
+    let (url, user, password, mountpoint) = parse_payload(&raw).expect("应当解得回来");
+    assert_eq!(url, "smb://nas.lan/media");
+    assert_eq!(user, "dom\\someone");
+    assert_eq!(password, "pa ss\"wo\\rd");
+    assert_eq!(mountpoint, "/Volumes/media");
+}
+
+#[test]
+fn a_truncated_handoff_is_rejected() {
+    // 少一段就不猜：宁可拒绝，也不要拿半个包去挂载。
+    assert!(parse_payload(b"smb://nas.lan/media\0user\0").is_none());
+    assert!(parse_payload(b"").is_none());
 }

@@ -5,13 +5,14 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use mooring_cli::{parse, plan};
 use mooring_core::store::FileRecorder;
 use mooring_core::{Engine, Entry, Goal, Intent, Policy, TargetId, Tick, UserAction};
 
+use crate::secrets::Vault;
 use crate::dto::{target_view, DoctorView, SnapshotView, Step, TargetMeta, TimelineRow};
 
 #[cfg(target_os = "macos")]
@@ -31,6 +32,53 @@ const SERIES_LEN: usize = 12;
 ///
 /// 一次配置变更要让引擎、目标表、意图、探针历史一起换。只换一半会出现「界面里有这个
 /// 共享、引擎里没有」这种对不上的状态，比不热重载更难查。
+/// 凭据文件的懒句柄。
+///
+/// 启动时只记住路径，第一次真正要用（挂载、记密码、打开设置页）才打开。
+/// 打开会跑一次 `ioreg`/`reg` 取机器标识——那是子进程，不该留在启动路径上。
+struct VaultRef {
+    dir: PathBuf,
+    opened: OnceLock<Option<Arc<Vault>>>,
+}
+
+impl VaultRef {
+    fn new(dir: PathBuf) -> Arc<VaultRef> {
+        Arc::new(VaultRef {
+            dir,
+            opened: OnceLock::new(),
+        })
+    }
+
+    fn get(&self) -> Option<Arc<Vault>> {
+        self.opened
+            .get_or_init(|| match Vault::open(&self.dir, None) {
+                Ok(vault) => Some(Arc::new(vault)),
+                Err(reason) => {
+                    eprintln!("凭据没法加密保存：{reason}");
+                    None
+                }
+            })
+            .clone()
+    }
+}
+
+/// 把凭据文件包成平台层要的那个查表函数。
+///
+/// 解不开时返回 `None`（当作没录过），同时把原因打到终端：挂载会失败成 `AuthRejected`，
+/// 界面据此提示"重新输入密码"，与"从来没录过"走同一条路。
+fn platform_with(vault: Arc<VaultRef>) -> HostPlatform {
+    HostPlatform::with_credentials(Arc::new(move |host: &str| match vault.get() {
+        Some(vault) => match vault.get(host) {
+            Ok(secret) => secret.map(|s| (s.user, s.password)),
+            Err(reason) => {
+                eprintln!("凭据取不出来：{reason}");
+                None
+            }
+        },
+        None => None,
+    }))
+}
+
 struct Live {
     engine: Option<Engine<HostPlatform>>,
     metas: Vec<TargetMeta>,
@@ -88,6 +136,7 @@ fn prepare(config_path: &Path, state_dir: &Path) -> Result<Prepared, String> {
         host: target.host.clone(),
         share: target.share.clone(),
         mount: target.mountpoint.display().to_string(),
+        user: target.username.clone(),
         interval: interval_secs(target.interval),
         auto_mount: target.auto_mount,
     };
@@ -119,10 +168,10 @@ fn prepare(config_path: &Path, state_dir: &Path) -> Result<Prepared, String> {
 }
 
 /// 照 `Prepared` 起一个引擎，包成一整份可替换的状态。
-fn start(prepared: Prepared, recorder: Arc<FileRecorder>) -> Live {
+fn start(prepared: Prepared, recorder: Arc<FileRecorder>, vault: Arc<VaultRef>) -> Live {
     let count = prepared.goals.len();
     let engine = Engine::start_with(
-        HostPlatform,
+        platform_with(vault),
         prepared.goals,
         prepared.policies,
         recorder,
@@ -167,6 +216,8 @@ fn remember(live: &mut Live, entries: &[Entry]) {
 pub struct Host {
     live: Mutex<Live>,
     recorder: Arc<FileRecorder>,
+    /// 凭据文件。启动时只是个句柄，第一次要用才打开。
+    vault: Arc<VaultRef>,
     started: Instant,
     pub config_path: PathBuf,
     pub state_dir: PathBuf,
@@ -193,14 +244,16 @@ impl Host {
     /// 路径由调用方给：测试里同一进程跑多条用例，环境变量会互相踩。
     pub fn open(config_path: PathBuf, state_dir: PathBuf) -> Host {
         let recorder = Arc::new(FileRecorder::open(&state_dir));
+        let vault = VaultRef::new(state_dir.clone());
         let live = match prepare(&config_path, &state_dir) {
-            Ok(prepared) => start(prepared, recorder.clone()),
+            Ok(prepared) => start(prepared, recorder.clone(), vault.clone()),
             Err(reason) => Live::empty(Some(reason)),
         };
 
         Host {
             live: Mutex::new(live),
             recorder,
+            vault,
             started: Instant::now(),
             config_path,
             state_dir,
@@ -212,6 +265,32 @@ impl Host {
     pub fn set_notify(&self, on: bool) -> Result<(), String> {
         crate::config_write::set_notify(&self.config_path, on)?;
         self.reload()
+    }
+
+    /// 记一条凭据。按主机存：同一台服务器换共享不用重录。
+    pub fn save_password(&self, host: &str, user: &str, password: &str) -> Result<(), String> {
+        let vault = self
+            .vault
+            .get()
+            .ok_or("这台机器上取不到标识，密码没法加密保存")?;
+        vault.put(host, user, password)
+    }
+
+    /// 删掉某台服务器的凭据。界面上的「清除密码」走这里。
+    pub fn forget_password(&self, host: &str) -> Result<(), String> {
+        let Some(vault) = self.vault.get() else {
+            return Ok(());
+        };
+        vault.remove(host)
+    }
+
+    /// 存过密码的主机。**不在快照里**：快照每秒读一次，而打开凭据文件要解密；
+    /// 更重要的是启动路径不该碰凭据——只在用户打开设置或密码页时才问一次。
+    pub fn password_hosts(&self) -> Vec<String> {
+        self.vault
+            .get()
+            .and_then(|vault| vault.hosts().ok())
+            .unwrap_or_default()
     }
 
     /// 配置改完之后重来一遍，不重启进程。
@@ -235,7 +314,7 @@ impl Host {
         };
         drop(old_engine);
 
-        let fresh = start(prepared, Arc::clone(&self.recorder));
+        let fresh = start(prepared, Arc::clone(&self.recorder), self.vault.clone());
         *lock(&self.live) = fresh;
         Ok(())
     }
@@ -445,6 +524,7 @@ mod tests {
             host: "nas.lan".into(),
             share: "media".into(),
             mount: "/Volumes/media".into(),
+            user: "someone".into(),
             interval: 15,
             auto_mount: true,
         }
@@ -467,6 +547,7 @@ mod tests {
                 notify: true,
             }),
             recorder: Arc::new(FileRecorder::open(&dir)),
+            vault: VaultRef::new(dir.clone()),
             started: Instant::now(),
             config_path: dir.join("mooring.json"),
             state_dir: dir,
@@ -576,6 +657,7 @@ mod tests {
                 notify: true,
             }),
             recorder: Arc::new(FileRecorder::open(&dir)),
+            vault: VaultRef::new(dir.clone()),
             started: Instant::now(),
             config_path: path.clone(),
             state_dir: dir.clone(),

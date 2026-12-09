@@ -51,6 +51,18 @@ const bridge = {
     return TAURI.core.invoke("set_notify", { on });
   },
 
+  async savePassword(host, user, password) {
+    return TAURI.core.invoke("save_password", { hostName: host, user, password });
+  },
+
+  async passwordHosts() {
+    return TAURI.core.invoke("password_hosts");
+  },
+
+  async forgetPassword(host) {
+    return TAURI.core.invoke("forget_password", { hostName: host });
+  },
+
   async addTarget(draft) {
     return TAURI.core.invoke("add_target", { draft });
   },
@@ -212,6 +224,7 @@ function demoModel(selected) {
     host: t.host,
     share: t.share,
     mount: t.mount,
+    user: t.user || "",
     state: t.state,
     sub: t.sub || demoSub(t),
     note: t.note || "",
