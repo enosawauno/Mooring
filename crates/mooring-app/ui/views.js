@@ -230,12 +230,20 @@ function sharesView(model) {
   return `
     <div class="page split">
       <div class="list-col">
-        <div class="page-head compact">
-          <h1>共享</h1>
-          <p>每 ${t.interval} 秒碰一次，读不动才动手。</p>
+        <div class="page-head compact list-head">
+          <div>
+            <h1>共享</h1>
+            <p>每 ${t.interval} 秒碰一次，读不动才动手。</p>
+          </div>
+          <button class="btn small primary" data-act="add-shared">添加共享</button>
         </div>
         <div class="list">
           ${model.targets.map((x) => `<div class="row-wrap ${x.id === t.id ? "on" : ""}">${rowHTML(x)}</div>`).join("")}
+          <button class="row-add" data-act="add-shared" title="添加共享" aria-label="添加共享">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </button>
         </div>
       </div>
       ${detailHTML(t, model)}
@@ -371,13 +379,8 @@ function settingsView(model) {
         ${
           model.targets.length || (model.disabled || []).length
             ? ""
-            : setRowHTML("还没有共享", "添加一条，保存后立刻开始巡检", "")
+            : setRowHTML("还没有共享", "到「共享」页添加一条，保存后立刻开始探测", "")
         }
-        ${setRowHTML(
-          "添加共享",
-          "写进配置文件 mooring.json，保存后立刻开始巡检。",
-          '<button class="btn small primary" data-act="add-form">添加</button>'
-        )}
       </div>
 
       <div class="set-group">
