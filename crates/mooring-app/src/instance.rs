@@ -75,8 +75,13 @@ mod platform {
         if handle.is_null() {
             return None;
         }
-        // 名字已存在说明另一个实例正拿着它；句柄要一直留到进程退出。
+        // 名字已存在说明另一个实例正拿着它。**这一次打开的句柄要关掉再走**：
+        // 不关的话，每拒绝一次就多一个活着的句柄，名字永远摘不掉，退出之后重开
+        // 会被自己上一次的拒绝挡在门外。
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            unsafe {
+                CloseHandle(handle);
+            }
             return None;
         }
         Some(Guard { handle })
