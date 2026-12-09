@@ -11,6 +11,8 @@
 pub mod identity;
 pub mod mount;
 pub mod mounts;
+// 只有 macOS 有 NetFS；别的平台上这个模块连编译都不该参与。
+#[cfg(target_os = "macos")]
 pub mod netfs;
 pub mod proc;
 pub mod smbutil;
