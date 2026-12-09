@@ -76,49 +76,44 @@ function bannerHTML(model) {
   return `<div class="banner"><b>没有在探测</b><span>${esc(model.degraded)}</span></div>`;
 }
 
-/* 锁屏：压在整窗上的一层。四个阶段——选位数、设密码、确认、解锁。
+/* 锁屏：压在整窗上的一层。三个阶段——设密码、确认、解锁。
+   启动时只走「解锁」，没设过密码就直接进；设密码从设置页进来。
    格子只表达「输了几位」，真正的输入在一个看不见的 input 里，键盘与粘贴都走它。 */
 function lockHTML(lock) {
   const title =
-    lock.phase === "choose"
-      ? "开启锁屏密码"
-      : lock.phase === "confirm"
-        ? "再输入一次"
-        : lock.phase === "unlock"
-          ? "输入锁屏密码"
-          : "设置锁屏密码";
+    lock.phase === "confirm"
+      ? "再输入一次"
+      : lock.phase === "unlock"
+        ? "输入启动密码"
+        : "设置启动密码";
   const note =
-    lock.phase === "choose"
-      ? "选一个位数，之后每次启动都要输入"
-      : lock.phase === "confirm"
-        ? "两次输入要一致"
-        : `请输入 ${lock.length} 位数字`;
+    lock.phase === "confirm"
+      ? "两次输入要一致"
+      : lock.phase === "unlock"
+        ? `请输入 ${lock.length} 位数字`
+        : `输入 ${lock.length} 位数字，之后每次启动都要输一遍`;
 
-  let body = "";
-  if (lock.phase === "choose") {
-    body = `
-      <div class="lock-choices">
-        <button class="btn" data-act="lock-length" data-id="4">4 位</button>
-        <button class="btn" data-act="lock-length" data-id="6">6 位</button>
-      </div>`;
-  } else {
-    const boxes = Array.from(
-      { length: lock.length },
-      (_, index) =>
-        `<span class="lock-box ${index < lock.digits.length ? "is-filled" : ""}"><i></i></span>`
-    ).join("");
-    const ready = lock.digits.length === lock.length && !lock.busy;
-    body = `
-      <div class="lock-boxes">${boxes}</div>
-      <div class="lock-foot">
-        <span class="lock-err">${esc(lock.error)}</span>
-        <button class="btn primary" data-act="lock-submit" ${ready ? "" : "disabled"}>
-          ${lock.phase === "unlock" ? "解锁" : "下一步"}
-        </button>
-      </div>
-      <input class="lock-input" type="text" inputmode="numeric" autocomplete="off"
-        maxlength="${lock.length}" aria-label="锁屏密码">`;
-  }
+  const boxes = Array.from(
+    { length: lock.length },
+    (_, index) =>
+      `<span class="lock-box ${index < lock.digits.length ? "is-filled" : ""}"><i></i></span>`
+  ).join("");
+  const ready = lock.digits.length === lock.length && !lock.busy;
+  const body = `
+    <div class="lock-boxes">${boxes}</div>
+    <div class="lock-foot">
+      <span class="lock-err">${esc(lock.error)}</span>
+      ${
+        lock.phase === "unlock"
+          ? ""
+          : '<button class="btn" data-act="lock-cancel">取消</button>'
+      }
+      <button class="btn primary" data-act="lock-submit" ${ready ? "" : "disabled"}>
+        ${lock.phase === "unlock" ? "解锁" : "下一步"}
+      </button>
+    </div>
+    <input class="lock-input" type="text" inputmode="numeric" autocomplete="off"
+      maxlength="${lock.length}" aria-label="启动密码">`;
 
   return `
     <div class="lock ${lock.error ? "is-wrong" : ""}" data-phase="${lock.phase}">
@@ -521,6 +516,26 @@ function setRowHTML(k, desc, control) {
     </div>`;
 }
 
+/* 启动密码的控件：没设过给「设置密码」，设过给「换密码 / 关闭」，
+   正在挑位数时换成两档。密码本身在设置页里设，启动那一下只负责问。 */
+function lockControlHTML(lock) {
+  if (lock.editing) {
+    return `<span class="set-acts">
+      <button class="btn" data-act="lock-length" data-id="4">4 位</button>
+      <button class="btn" data-act="lock-length" data-id="6">6 位</button>
+      <button class="btn" data-act="lock-cancel">取消</button>
+    </span>`;
+  }
+  if (lock.saved) {
+    return `<span class="set-acts">
+      <span class="set-state">已开启 · ${lock.saved} 位</span>
+      <button class="btn" data-act="lock-edit">换密码</button>
+      <button class="btn" data-act="lock-off">关闭</button>
+    </span>`;
+  }
+  return `<button class="btn" data-act="lock-edit">设置密码</button>`;
+}
+
 function settingsView(model) {
   return `
     <div class="page">
@@ -537,6 +552,13 @@ function settingsView(model) {
           `<button class="toggle ${model.login ? "on" : ""}" data-act="login" role="switch" aria-checked="${model.login ? "true" : "false"}"><i></i></button>`
         )}
         ${setRowHTML("只允许一个实例", "第二个实例会直接退出，否则两边会互相覆盖意图表。", '<span class="set-state">已启用</span>')}
+        ${setRowHTML(
+          "启动密码",
+          state.lock.saved
+            ? `每次启动先输 ${state.lock.saved} 位数字。锁只挡界面，巡检与挂载照常。`
+            : "打开后先输 4 或 6 位数字才能进界面。锁只挡界面，巡检与挂载照常。",
+          lockControlHTML(state.lock)
+        )}
       </div>
 
       <div class="set-group">

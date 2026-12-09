@@ -112,6 +112,20 @@ pub fn set(state_dir: &Path, code: &str) -> Result<usize, String> {
     Ok(length)
 }
 
+/// 关掉锁屏：删掉摘要文件，下次启动直接进。
+///
+/// 文件本来就不在也算成功——用户点「关闭」要的是「以后别再问」，
+/// 而不是「这个文件必须存在过」。其它失败要报出来：静默失败会让他以为关掉了，
+/// 下次启动却还停在锁屏上，那比报一个错更难解释。
+pub fn clear(state_dir: &Path) -> Result<(), String> {
+    let file = path(state_dir);
+    match std::fs::remove_file(&file) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!("删不掉 {}：{err}", file.display())),
+    }
+}
+
 /// 校验。没设过锁一律返回 `false`，由上层决定怎么拦住入口。
 pub fn verify(state_dir: &Path, code: &str) -> Result<bool, String> {
     let Some(lock) = load(state_dir) else {
@@ -175,6 +189,20 @@ mod tests {
         std::fs::write(path(&dir), "not json").unwrap();
         assert_eq!(length(&dir), None);
         assert!(!verify(&dir, "1234").unwrap());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clearing_removes_the_lock_and_is_safe_to_repeat() {
+        let dir = scratch("clear");
+        set(&dir, "4821").unwrap();
+        assert_eq!(length(&dir), Some(4));
+
+        clear(&dir).unwrap();
+        assert_eq!(length(&dir), None);
+        // 再关一次不该报错：界面上那个按钮没有「已经关了」这个状态。
+        clear(&dir).unwrap();
 
         let _ = std::fs::remove_dir_all(&dir);
     }

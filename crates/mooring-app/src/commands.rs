@@ -520,3 +520,9 @@ pub fn check_screen_lock(host: State<'_, Arc<Host>>, code: String) -> Result<boo
     crate::lock::verify(&host.state_dir, &code)
 }
 
+/// 取消锁屏。下次启动直接进，不再问密码。
+#[tauri::command]
+pub fn clear_screen_lock(host: State<'_, Arc<Host>>) -> Result<(), String> {
+    crate::lock::clear(&host.state_dir)
+}
+

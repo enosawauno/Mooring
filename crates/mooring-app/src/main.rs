@@ -216,7 +216,8 @@ fn main() {
             commands::window_resize,
             commands::screen_lock,
             commands::set_screen_lock,
-            commands::check_screen_lock
+            commands::check_screen_lock,
+            commands::clear_screen_lock
         ])
         .setup(move |app| {
             // 只在菜单栏里待着，不进 Dock / 任务栏：挂载工具常驻，不该占一个图标位。

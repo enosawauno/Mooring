@@ -1363,6 +1363,13 @@
   flex: none;
 }
 
+/* 一行里并排几个控件：.set-c 只负责推右，间距在这里给。 */
+.set-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .set-state {
   font-size: 11.5px;
   color: var(--accent-green);

@@ -99,6 +99,10 @@ const bridge = {
     return TAURI.core.invoke("check_screen_lock", { code });
   },
 
+  async clearLock() {
+    return TAURI.core.invoke("clear_screen_lock");
+  },
+
   /* 拖拽排序：按 id 顺序写回配置，后端顺带重载引擎让快照跟上。 */
   async reorder(ids) {
     return TAURI.core.invoke("reorder_targets", { ids });

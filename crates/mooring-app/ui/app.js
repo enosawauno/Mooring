@@ -17,10 +17,14 @@ const state = {
   /* 删除是两下：第一下把按钮换成「确认删除」，四秒不动就复位。
      不做成弹窗，是因为这一排已经够长，再盖一层反而挡住要看的信息。 */
   pendingDelete: null,
-  /* 锁屏。phase: open（已进入）/ choose（首次选位数）/ setup / confirm / unlock。 */
+  /* 锁屏。phase: open（已进入）/ setup / confirm / unlock。
+     saved 与 phase 分开记：saved 是「设过没有、几位」，设置页据它决定显示什么，
+     解锁画面的格子数也来自它；phase 只表示这一刻走到了哪一步。 */
   lock: {
     phase: "open",
     length: 4,
+    saved: null,
+    editing: false,
     digits: "",
     first: "",
     error: "",
@@ -965,6 +969,18 @@ function lockFocus() {
   if (input) input.focus({ preventScroll: true });
 }
 
+/* 设置到一半放弃：状态清干净退回界面。解锁页没有这条路——那才是锁本身。 */
+function cancelLockSetup() {
+  const lock = state.lock;
+  if (lock.phase === "unlock") return;
+  lock.phase = "open";
+  lock.editing = false;
+  lock.digits = "";
+  lock.first = "";
+  lock.error = "";
+  render();
+}
+
 /* 只改格子与按钮，不重建 DOM：输入一半被重绘会把光标和已输入的内容一起冲掉。 */
 function paintLockBoxes() {
   const lock = state.lock;
@@ -998,14 +1014,18 @@ async function submitLock() {
       return;
     }
     lock.busy = true;
+    const code = lock.digits;
     try {
-      await bridge.setLock(lock.digits);
+      await bridge.setLock(code);
       lock.phase = "open";
+      lock.saved = code.length;
+      lock.editing = false;
+      lock.first = "";
       lock.digits = "";
       lock.error = "";
       lock.busy = false;
       render();
-      toast("锁屏已开启，下次启动要输入密码");
+      toast("启动密码已开启，下次打开要输入");
     } catch (err) {
       lock.busy = false;
       lock.digits = "";
@@ -1037,6 +1057,27 @@ async function submitLock() {
   }
 }
 
+/* 关掉启动密码：删掉那份摘要文件。删不掉要如实报错——静默失败会让人以为
+   关掉了，下次启动却仍停在输入框上，那比报一个错更难解释。 */
+async function clearLock() {
+  if (!state.live) {
+    state.lock.saved = null;
+    state.lock.editing = false;
+    render();
+    toast("演示模式：不会写文件");
+    return;
+  }
+  try {
+    await bridge.clearLock();
+    state.lock.saved = null;
+    state.lock.editing = false;
+    render();
+    toast("启动密码已关闭，下次打开不再询问");
+  } catch (err) {
+    toast(String(err));
+  }
+}
+
 /* 锁屏的输入走一个看不见的 input：键盘、粘贴、输入法都能用，格子只负责显示几位。 */
 document.addEventListener("input", (event) => {
   const input = event.target;
@@ -1056,7 +1097,13 @@ document.addEventListener("input", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if (state.lock.phase === "open" || event.key !== "Enter") return;
+  if (state.lock.phase === "open") return;
+  if (event.key === "Escape" && state.lock.phase !== "unlock") {
+    event.preventDefault();
+    cancelLockSetup();
+    return;
+  }
+  if (event.key !== "Enter") return;
   if (event.target.classList && event.target.classList.contains("lock-input")) {
     event.preventDefault();
     submitLock();
@@ -1071,12 +1118,28 @@ document.addEventListener("pointerdown", (event) => {
 });
 
 async function dispatch(action, id) {
-  if (action === "lock-length") {
-    state.lock.length = id === "6" ? 6 : 4;
-    state.lock.phase = "setup";
-    state.lock.digits = "";
+  if (action === "lock-edit") {
+    state.lock.editing = true;
     state.lock.error = "";
     render();
+    return;
+  }
+  if (action === "lock-length") {
+    state.lock.length = id === "6" ? 6 : 4;
+    state.lock.editing = false;
+    state.lock.phase = "setup";
+    state.lock.digits = "";
+    state.lock.first = "";
+    state.lock.error = "";
+    render();
+    return;
+  }
+  if (action === "lock-cancel") {
+    cancelLockSetup();
+    return;
+  }
+  if (action === "lock-off") {
+    await clearLock();
     return;
   }
   if (action === "lock-submit") {
@@ -1750,19 +1813,17 @@ async function boot() {
     const bar = document.querySelector(".review-bar");
     if (bar) bar.remove();
     state.login = await bridge.loginState().catch(() => false);
-    // 启动先上锁：设过就解锁，没设过就引导设置。查询本身失败就不上锁——
-    // 宁可这一次不锁，也不要把人关在门外。
-    const known = await bridge
-      .lockState()
-      .then((len) => ({ ok: true, len }))
-      .catch(() => ({ ok: false, len: null }));
-    if (known.ok) {
-      if (known.len) {
+    // 启动只分两种：设过就停在输入框，没设过直接进——密码在设置页里设，
+    // 启动时不拿一个「选几位」的界面拦人。查询本身失败就不锁。
+    try {
+      const known = await bridge.lockState();
+      if (known) {
+        state.lock.saved = known;
+        state.lock.length = known;
         state.lock.phase = "unlock";
-        state.lock.length = known.len;
-      } else {
-        state.lock.phase = "choose";
       }
+    } catch (err) {
+      /* 读不到锁设置：这一次不锁，免得把人关在门外。 */
     }
   }
 

@@ -1325,16 +1325,6 @@ body.is-row-dragging {
   color: var(--text-secondary);
 }
 
-.lock-choices {
-  display: flex;
-  gap: 10px;
-  margin-top: 4px;
-}
-
-.lock-choices .btn {
-  min-width: 96px;
-}
-
 .lock-boxes {
   display: flex;
   gap: 12px;
@@ -1372,13 +1362,14 @@ body.is-row-dragging {
 .lock-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 18px;
+  gap: 10px;
   width: 100%;
   min-height: 32px;
 }
 
+/* 提示贴左、按钮贴右。设置阶段多一个「取消」，三个元素不能被平均分开。 */
 .lock-err {
+  margin-right: auto;
   font-size: 12px;
   color: var(--accent-red);
 }
