@@ -322,6 +322,14 @@ pub fn reload(host: State<'_, Arc<Host>>) -> Result<(), String> {
     host.reload()
 }
 
+/// 拖拽排序：先按界面给的顺序写回配置，再重载引擎——快照的顺序跟着配置走，
+/// 不重载的话下一轮轮询会把行按旧顺序画回去。
+#[tauri::command]
+pub fn reorder_targets(host: State<'_, Arc<Host>>, ids: Vec<String>) -> Result<(), String> {
+    crate::config_write::reorder(&host.config_path, &ids)?;
+    host.reload()
+}
+
 /// 状态变化时要不要弹系统通知。写回配置再热重载，界面开关与文件不会说法不一。
 #[tauri::command]
 pub fn set_notify(host: State<'_, Arc<Host>>, on: bool) -> Result<(), String> {

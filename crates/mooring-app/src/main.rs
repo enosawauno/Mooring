@@ -193,6 +193,7 @@ fn main() {
             commands::update_share,
             commands::set_target_enabled,
             commands::reload,
+            commands::reorder_targets,
             commands::set_notify,
             commands::save_password,
             commands::forget_password,

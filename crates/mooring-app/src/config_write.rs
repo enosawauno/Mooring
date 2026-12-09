@@ -184,6 +184,45 @@ pub fn set_enabled(path: &Path, id: &str, on: bool) -> Result<(), String> {
     save(path, &config)
 }
 
+/// 从配置里彻底删掉一条目标。
+///
+/// 只动配置，不碰挂载：卸载要过网络，删配置是本地动作。混在一起的话，一次卡住的卸载
+/// 会把「删掉这条」也一起拖住，而用户要的只是让它在列表里消失。
+pub fn remove(path: &Path, id: &str) -> Result<(), String> {
+    let mut config = load(path)?;
+    let before = config.targets.len();
+    config.targets.retain(|target| target.id != id);
+    if config.targets.len() == before {
+        return Err(format!("配置里没有 {id}"));
+    }
+    save(path, &config)
+}
+
+/// 按界面给的 id 顺序重排 targets，字段一律不动。
+///
+/// 给的 id 必须与配置里的集合完全一致：这期间有人手改过配置，数量或名字对不上就拒绝。
+/// 按一份过时的顺序静默丢弃/追加条目，等于替用户删了他刚加的那一条，而后台看不出来。
+pub fn reorder(path: &Path, ids: &[String]) -> Result<(), String> {
+    let mut config = load(path)?;
+    if ids.len() != config.targets.len() {
+        return Err("配置里的共享数量变了，刷新后再拖".to_string());
+    }
+    let mut remaining = std::mem::take(&mut config.targets);
+    let mut ordered = Vec::with_capacity(remaining.len());
+    for id in ids {
+        let at = remaining
+            .iter()
+            .position(|target| &target.id == id)
+            .ok_or_else(|| format!("配置里没有 {id}"))?;
+        ordered.push(remaining.remove(at));
+    }
+    if !remaining.is_empty() {
+        return Err("配置里的共享数量变了，刷新后再拖".to_string());
+    }
+    config.targets = ordered;
+    save(path, &config)
+}
+
 /// 打开/关掉状态变化通知。与其它偏好写在同一个文件里：用户手改也认，不必猜程序藏在哪。
 pub fn set_notify(path: &Path, on: bool) -> Result<(), String> {
     let mut config = load(path)?;
@@ -480,5 +519,123 @@ mod tests {
 
         assert!(update(&path, &draft("missing")).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), SAMPLE);
+    }
+
+    #[test]
+    fn a_duplicate_mountpoint_is_refused() {
+        let dir = workspace("duplicate-mount");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SAMPLE).unwrap();
+
+        let mut duplicate = draft("b");
+        duplicate.mountpoint = "/Volumes/media".into();
+        let err = add(&path, &duplicate).unwrap_err();
+        assert!(err.contains("挂载点"), "实际错误：{err}");
+
+        let mut second = draft("b");
+        second.mountpoint = "/private/tmp/second".into();
+        add(&path, &second).expect("唯一挂载点应当写成功");
+
+        let mut to_first = draft("b");
+        to_first.mountpoint = "/Volumes/media".into();
+        let err = update(&path, &to_first).unwrap_err();
+        assert!(err.contains("挂载点"), "实际错误：{err}");
+
+        let mut own = draft("b");
+        own.mountpoint = "/private/tmp/second".into();
+        update(&path, &own).expect("改回自己的挂载点应当允许");
+    }
+
+    #[test]
+    fn a_drive_letter_is_shown_without_its_colon() {
+        assert_eq!(display_mountpoint("W:"), "W");
+        assert_eq!(display_mountpoint("w:\\"), "w");
+        assert_eq!(display_mountpoint("W:/"), "W");
+        // 路径与普通目录原样保留：macOS 的挂载点不是盘符。
+        assert_eq!(display_mountpoint("/Volumes/media"), "/Volumes/media");
+        assert_eq!(display_mountpoint("/Volumes/example/W:"), "/Volumes/example/W:");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_bare_drive_letter_is_written_with_a_colon() {
+        let dir = workspace("bare-drive");
+        let path = dir.join("mooring.json");
+
+        let mut target = draft("w");
+        target.mountpoint = "W".into();
+        add(&path, &target).expect("应当写成功");
+
+        let config = load(&path).unwrap();
+        assert_eq!(
+            config.targets[0].mountpoint,
+            std::path::PathBuf::from("W:")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_existing_bare_drive_is_normalized_when_loaded() {
+        let dir = workspace("bare-load");
+        let path = dir.join("mooring.json");
+        std::fs::write(
+            &path,
+            r#"{"targets":[{"id":"a","host":"nas.lan","share":"media","mountpoint":"W","username":"u","interval":15,"enabled":true,"intent":"mounted","auto_mount":true}]}"#,
+        )
+        .unwrap();
+
+        let config = load(&path).unwrap();
+        assert_eq!(
+            config.targets[0].mountpoint,
+            std::path::PathBuf::from("W:")
+        );
+    }
+
+    /// 拖拽只改顺序；字段、条数、内容都得原样。
+    #[test]
+    fn reordering_only_changes_the_sequence() {
+        let dir = workspace("reorder");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SAMPLE).expect("写不进配置");
+        let mut b = draft("b");
+        b.share = "RangeB".into();
+        b.mountpoint = "/private/tmp/range-b".into();
+        let mut c = draft("c");
+        c.share = "RangeC".into();
+        c.mountpoint = "/private/tmp/range-c".into();
+        add(&path, &b).expect("加不进去");
+        add(&path, &c).expect("加不进去");
+
+        let order = vec!["c".to_string(), "a".to_string(), "b".to_string()];
+        reorder(&path, &order).expect("排不动");
+
+        let config = load(&path).expect("读不回来");
+        let ids: Vec<_> = config.targets.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["c", "a", "b"]);
+        // 顺带确认字段没被顺手改掉：排在最后的 b 还是它自己的挂载点。
+        assert_eq!(
+            config.targets[2].mountpoint,
+            std::path::PathBuf::from("/private/tmp/range-b")
+        );
+    }
+
+    /// 配置在拖拽期间被人改过时，宁可不写，也不能按过时的顺序覆盖别人的改动。
+    #[test]
+    fn an_order_that_does_not_match_the_config_is_refused() {
+        let dir = workspace("reorder-mismatch");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SAMPLE).expect("写不进配置");
+        add(&path, &draft("b")).expect("加不进去");
+
+        assert!(reorder(&path, &["a".to_string()]).is_err());
+        assert!(reorder(&path, &["a".to_string(), "zzz".to_string()]).is_err());
+
+        let ids: Vec<_> = load(&path)
+            .unwrap()
+            .targets
+            .iter()
+            .map(|t| t.id.clone())
+            .collect();
+        assert_eq!(ids, ["a", "b"]);
     }
 }
