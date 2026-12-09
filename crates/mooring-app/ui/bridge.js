@@ -1,0 +1,265 @@
+/* 桥：界面取数据的唯一入口。
+   在应用里走 Tauri 命令，在浏览器里走演示数据 —— 视图层不该知道这个区别。 */
+
+const TAURI = window.__TAURI__;
+const LIVE = Boolean(TAURI && TAURI.core);
+
+const bridge = {
+  live: LIVE,
+
+  async snapshot() {
+    return TAURI.core.invoke("snapshot");
+  },
+
+  async act(id, action) {
+    return TAURI.core.invoke("act", { id, action });
+  },
+
+  async timeline(limit) {
+    return TAURI.core.invoke("timeline", { limit });
+  },
+
+  async diagnose(id) {
+    return TAURI.core.invoke("diagnose", { id });
+  },
+
+  async check(hostName, share, username) {
+    return TAURI.core.invoke("check", { hostName, share, username });
+  },
+
+  async openTarget(id) {
+    return TAURI.core.invoke("open_target", { id });
+  },
+
+  async reveal() {
+    return TAURI.core.invoke("reveal");
+  },
+
+  async showMain(view) {
+    return TAURI.core.invoke("show_main", { view: view || null });
+  },
+
+  async loginState() {
+    return TAURI.core.invoke("login_state");
+  },
+
+  async setLogin(on) {
+    return TAURI.core.invoke("set_login", { on });
+  },
+
+  async addTarget(draft) {
+    return TAURI.core.invoke("add_target", { draft });
+  },
+
+  async setEnabled(id, on) {
+    return TAURI.core.invoke("set_target_enabled", { id, on });
+  }
+};
+
+/* ── 把两边的数据整理成同一份模型 ─────────────────────────────── */
+
+const REASON = {
+  ok: "探针成功",
+  auth: "凭据被拒",
+  share: "共享不存在",
+  host: "主机不可达",
+  hang: "无响应"
+};
+
+function clockOf(at) {
+  const d = new Date(at);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function gapText(ms) {
+  const secs = Math.round(ms / 1000);
+  if (secs < 60) return `${secs} 秒`;
+  if (secs < 3600) return `${Math.round(secs / 60)} 分`;
+  return `${(secs / 3600).toFixed(1)} 小时`;
+}
+
+/// 距下次探针的进度：刚探完是 0%，快到时接近 100%。
+function meterFor(target) {
+  if (target.state === "snagged" || target.state === "unmoored") return 0;
+  if (target.next === null || target.next === undefined) return 100;
+  const interval = target.interval || 15;
+  return Math.max(2, Math.min(100, Math.round(((interval - target.next) / interval) * 100)));
+}
+
+function subFor(target) {
+  const reason = REASON[target.last] || "尚未探过";
+  switch (target.state) {
+    case "moored":
+      return target.last_ms === null || target.last_ms === undefined
+        ? "已挂载 · 等待下一次探针"
+        : `已挂载 · 延迟 ${target.last_ms} ms`;
+    case "adrift":
+      return target.next === null || target.next === undefined
+        ? `已断开 · ${reason} · 不会自动重试`
+        : `已断开 · ${reason} · ${target.next} 秒后重试`;
+    case "hauling":
+      return `正在收缆 · 上次：${reason}${target.next ? ` · ${target.next} 秒后继续` : ""}`;
+    case "snagged":
+      return `${reason} · 已停止自动重试`;
+    case "unmoored":
+      return "你已解缆 · 不会自动挂回";
+    default:
+      return "";
+  }
+}
+
+function noteFor(target) {
+  const reason = REASON[target.last] || "尚未探过";
+  if (target.state === "moored") {
+    return target.mounted ? "挂载表里看得到这个路径" : "探针通过，但挂载表里没有这条路径";
+  }
+  if (target.state === "snagged") {
+    return target.last === "auth"
+      ? "服务器拒绝了认证。改完密码点「已处理」，它会重新试一次。"
+      : "停手了，需要人看一眼配置或挂载点。";
+  }
+  if (target.state === "adrift") {
+    return `探针没通过：${reason}。退避重试中，不卸载任何东西。`;
+  }
+  return "";
+}
+
+/* 探针耗时的写法：过了一秒就换算成秒，不然三个大数字会挤在一起。 */
+function latencyOf(ms) {
+  if (ms === null || ms === undefined) return { text: "—", unit: "" };
+  if (ms >= 1000) return { text: (ms / 1000).toFixed(1), unit: "s" };
+  return { text: String(ms), unit: "ms" };
+}
+
+function liveModel(snap, selected) {
+  const targets = snap.targets.map((t) => {
+    const latency = latencyOf(t.last_ms);
+    return {
+      id: t.id,
+      label: t.label,
+      host: t.host,
+      share: t.share,
+      mount: t.mount,
+      state: t.state,
+      sub: subFor(t),
+      note: noteFor(t),
+      meter: meterFor(t),
+      latency: t.last_ms,
+      latencyText: latency.text,
+      latencyUnit: latency.unit,
+      fails: t.fails,
+      probes: t.probes,
+      next: t.next,
+      last: t.last,
+      series: t.series || [],
+      interval: t.interval,
+      autoMount: t.auto_mount,
+      intent: t.intent
+    };
+  });
+  return {
+    degraded: snap.degraded,
+    version: snap.version,
+    platform: snap.platform,
+    uptime: snap.uptime,
+    interval: targets.length ? targets[0].interval : 15,
+    configPath: snap.config_path,
+    stateDir: snap.state_dir,
+    targets,
+    disabled: snap.disabled || [],
+    selected: selected || (targets[0] && targets[0].id),
+    timeline: [],
+    timelineStats: null,
+    doctor: null
+  };
+}
+
+function demoTimeline() {
+  const shareOf = (label) => (SNAPSHOT.targets.find((t) => t.label === label) || {}).share || label;
+  const rows = SNAPSHOT.timeline.map((e) => ({
+    clock: e.at,
+    share: shareOf(e.target),
+    what: `${e.from} → ${e.to}`,
+    gap: e.dur
+  }));
+  const dropout = SNAPSHOT.timeline.filter((e) => e.to === "脱缆").length;
+  return {
+    rows,
+    stats: {
+      dropout,
+      recovered: SNAPSHOT.timeline.filter((e) => e.to === "已系泊").length,
+      rows: rows.length,
+      latest: rows.length ? rows[0].clock : "—"
+    }
+  };
+}
+
+function demoModel(selected) {
+  const targets = SNAPSHOT.targets.map((t) => ({
+    id: t.id,
+    label: t.label,
+    host: t.host,
+    share: t.share,
+    mount: t.mount,
+    state: t.state,
+    sub: t.sub || demoSub(t),
+    note: t.note || "",
+    meter: t.meter === undefined ? t.usage : t.meter,
+    latency: t.latency,
+    latencyText: t.latency === null ? "—" : String(t.latency),
+    latencyUnit: t.latency === null ? "" : "ms",
+    fails: t.fails,
+    probes: t.probes,
+    next: t.next,
+    last: null,
+    series: t.series,
+    interval: 15,
+    autoMount: t.autoMount,
+    intent: t.intent
+  }));
+  const tl = demoTimeline();
+  return {
+    degraded: null,
+    version: SNAPSHOT.version,
+    platform: "macos",
+    uptime: null,
+    interval: SNAPSHOT.interval,
+    configPath: "~/Library/Application Support/Mooring/mooring.json",
+    stateDir: "~/Library/Application Support/Mooring",
+    targets,
+    disabled: [],
+    selected: selected || "media",
+    timeline: tl.rows,
+    timelineStats: tl.stats,
+    doctor: demoDoctor()
+  };
+}
+
+function demoSub(t) {
+  switch (t.state) {
+    case "moored":
+      return `${t.used} / ${t.total} ${t.unit} · 延迟 ${t.latency} ms`;
+    case "adrift":
+      return `已断开 · ${t.reason} · ${t.next} 秒后重试`;
+    case "hauling":
+      return `${t.note} · ${t.next} 秒后继续`;
+    case "snagged":
+      return `${t.note} · 需人工处理`;
+    case "unmoored":
+      return `${t.note} · 不会自动挂回`;
+    default:
+      return "";
+  }
+}
+
+function demoDoctor() {
+  const d = SNAPSHOT.doctor;
+  return {
+    target: d.target,
+    host: d.host,
+    steps: d.steps,
+    verdict: d.verdict.text,
+    tone: d.verdict.tone
+  };
+}

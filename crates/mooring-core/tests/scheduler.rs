@@ -410,6 +410,36 @@ fn the_snapshot_does_not_disturb_anything() {
     assert!(probed(&sched.tick(Tick::ZERO)).is_empty());
 }
 
+#[test]
+fn the_snapshot_carries_the_last_probe_result_and_its_cost() {
+    let mut sched = two_goals();
+    sched.tick(Tick::ZERO);
+    // 还没探过：原因与耗时都是空的，界面只能显示「在探」，不能编一个原因出来。
+    assert_eq!(sched.snapshot()[0].last, None);
+    assert_eq!(sched.snapshot()[0].last_ms, None);
+
+    sched.on_probe_timed(Tick::ZERO, TargetId(0), ProbeOutcome::HostDown, 12);
+    let entry = &sched.snapshot()[0];
+    assert_eq!(entry.last, Some(ProbeOutcome::HostDown));
+    assert_eq!(entry.last_ms, Some(12));
+
+    // 结论来自缓存时没有新的耗时：把上一次的 12 ms 当成这一次的，会凭空造出一个数字。
+    sched.on_probe(Tick::ZERO, TargetId(1), ProbeOutcome::Ok);
+    assert_eq!(sched.snapshot()[1].last, Some(ProbeOutcome::Ok));
+    // 一秒没等的那种路径仍然写 0，而不是留着旧值。
+    assert_eq!(sched.snapshot()[1].last_ms, None);
+}
+
+#[test]
+fn a_hung_probe_lands_in_the_snapshot_as_the_reason() {
+    let mut sched = two_goals();
+    sched.tick(Tick::ZERO);
+    // 探针在途时又到点：调度器把「没回来」本身当成一次失败，原因应当留下 `Hung`，
+    // 否则界面上只剩「脱缆」，看起来和主机不可达一模一样。
+    sched.tick(secs(15));
+    assert_eq!(sched.snapshot()[0].last, Some(ProbeOutcome::Hung));
+}
+
 // ── 时间 ──────────────────────────────────────────────────────────────
 
 #[test]

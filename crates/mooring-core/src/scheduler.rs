@@ -122,6 +122,10 @@ struct Slot {
     /// 光看状态分不出「一直在探、每次都成功」和「压根没探」——两小时长跑里这正是
     /// 最需要证明的一件事。
     probes: u32,
+    /// 最近一次探针的结论。界面靠它说清「为什么不通」，而状态本身只有一个词。
+    last: Option<ProbeOutcome>,
+    /// 最近一次探针的墙钟耗时。探针没回来过（或结论来自缓存）时为 `None`。
+    last_ms: Option<u64>,
 }
 
 /// 调度器。一个进程一个。
@@ -171,6 +175,8 @@ impl Scheduler {
                         acting: false,
                         mounted: false,
                         probes: 0,
+                        last: None,
+                        last_ms: None,
                     },
                     Intent::Unmounted => Slot {
                         machine: Machine::new(State::Unmoored, policy),
@@ -179,6 +185,8 @@ impl Scheduler {
                         acting: false,
                         mounted: false,
                         probes: 0,
+                        last: None,
+                        last_ms: None,
                     },
                 }
             })
@@ -306,6 +314,24 @@ impl Scheduler {
         self.observe(id, outcome, mounted, now)
     }
 
+    /// 探针回来了，并带上墙钟耗时。
+    ///
+    /// 结论与 [`Self::on_probe`] 完全一样，多记一个毫秒数：界面上「延迟 3 ms」与
+    /// 「3 秒没回来」是两件事，而状态只有一个词。耗时来自执行层的计时，不在这里算，
+    /// 调度器不看时钟。
+    pub fn on_probe_timed(
+        &mut self,
+        now: Tick,
+        id: TargetId,
+        outcome: ProbeOutcome,
+        millis: u64,
+    ) -> Vec<Command> {
+        if let Some(slot) = self.slots.get_mut(id.0) {
+            slot.last_ms = Some(millis);
+        }
+        self.on_probe(now, id, outcome)
+    }
+
     /// 挂载回来了。`Ok` 只是「命令报成功」，验证探针由状态机随后发出。
     pub fn on_mount(&mut self, now: Tick, id: TargetId, outcome: MountOutcome) -> Vec<Command> {
         self.slots[id.0].acting = false;
@@ -357,6 +383,8 @@ impl Scheduler {
                 next_probe: slot.next_probe,
                 busy: slot.probing || slot.acting,
                 probes: slot.probes,
+                last: slot.last,
+                last_ms: slot.last_ms,
             })
             .collect()
     }
@@ -400,6 +428,9 @@ impl Scheduler {
         mounted: bool,
         now: Tick,
     ) -> Vec<Command> {
+        // 界面要回答「为什么不通」。状态只有一个词，原因得单独留一份，否则面板上只能写
+        // 「脱缆」三个字，用户还得自己猜是名字解析、端口还是凭据。
+        self.slots[id.0].last = Some(outcome);
         self.apply(
             id,
             Event::Probe(Observation {
@@ -483,4 +514,8 @@ pub struct Entry {
     pub busy: bool,
     /// 从进程启动起派出去过几次探针。用来分辨「一直探、每次都好」与「压根没探」。
     pub probes: u32,
+    /// 最近一次探针的结论。还没探过时为 `None`。
+    pub last: Option<ProbeOutcome>,
+    /// 最近一次探针的耗时（毫秒）。结论来自缓存或还没探过时为 `None`。
+    pub last_ms: Option<u64>,
 }

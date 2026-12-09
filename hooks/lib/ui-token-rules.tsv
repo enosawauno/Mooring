@@ -11,6 +11,8 @@
 T	^theme\.css$	主题变量唯一来源
 T	^design/.+\.(?:css|scss)$	设计稿样式
 T	^design/.+\.html$	设计稿静态预览，不参与打包
+T	^crates/mooring-app/ui/.+\.(?:css|scss)$	应用界面样式，与设计稿同源
+T	^crates/mooring-app/ui/.+\.html$	应用静态页面
 
 # ── 需要检查的文件 ───────────────────────────────────────────────────
 S	\.(?:css|scss)$	样式文件

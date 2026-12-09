@@ -1,0 +1,143 @@
+/* 评审台外壳：切屏、底衬、舞台。接进应用时不加载这一份。 */
+
+body {
+  background: var(--ui-stage);
+  color: var(--text-primary);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.review-bar {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 14px 28px;
+  border-bottom: 0.5px solid var(--ui-line);
+  background: var(--ui-stage);
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+
+.review-brand {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.review-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.review-tabs button {
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+  background: transparent;
+  border: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color var(--motion-fade) var(--ease), background var(--motion-fade) var(--ease);
+}
+
+.review-tabs button:hover {
+  color: var(--text-primary);
+  background: var(--surface-card);
+}
+
+.review-tabs button.on {
+  color: var(--on-accent);
+  background: var(--accent-green-fill);
+}
+
+.review-note {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--text-faint);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.review-note::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--text-faint);
+}
+
+.stage {
+  flex: 1;
+  display: grid;
+  place-items: start center;
+  padding: 44px 28px 64px;
+}
+
+.stage-slot {
+  animation: stage-in var(--motion-pop) var(--ease);
+}
+
+@keyframes stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-slot,
+  .toast {
+    animation: none;
+  }
+
+  .review-tabs button {
+    transition: none;
+  }
+}
+
+/* ── 在应用里：窗口就是面板本身，不需要评审台 ─────────────────── */
+
+body.in-app {
+  background: var(--bg-base);
+  min-height: 100vh;
+}
+
+body.in-app .stage {
+  display: block;
+  padding: 0;
+}
+
+body.in-app .stage-slot {
+  animation: none;
+}
+
+body.in-app .panel {
+  width: 100%;
+  min-height: 100vh;
+  border-radius: 0;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+}
+
+body.in-app .panel-body {
+  flex: 1;
+  max-height: none;
+}
+
+body.in-app .win {
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0;
+  box-shadow: none;
+  grid-template-columns: 196px 1fr;
+}

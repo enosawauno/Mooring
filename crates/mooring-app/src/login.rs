@@ -1,0 +1,152 @@
+//! 登录时启动。
+//!
+//! macOS 写一个 LaunchAgent（`~/Library/LaunchAgents/<label>.plist`），Windows 写
+//! `HKCU\...\Run`。两边都只碰当前用户，不需要提权，也不进系统级目录。
+//!
+//! 不做「悄悄开着」：状态能从界面上读到、能关掉。写进去的路径是**当前这个可执行文件**，
+//! 换了位置（比如从仓库里直接跑）就会指向旧路径——所以每次开启都重写一遍。
+
+use std::path::PathBuf;
+
+/// 与 `tauri.conf.json` 里的 identifier 同一个，便于用户认出来是谁写的。
+pub const LABEL: &str = "dev.mooring.app";
+
+fn executable() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|err| format!("取不到自己的路径：{err}"))
+}
+
+#[cfg(target_os = "macos")]
+mod platform {
+    use std::path::PathBuf;
+
+    use super::{executable, LABEL};
+
+    fn plist_path() -> Option<PathBuf> {
+        let home = std::env::var_os("HOME")?;
+        Some(
+            PathBuf::from(home)
+                .join("Library/LaunchAgents")
+                .join(format!("{LABEL}.plist")),
+        )
+    }
+
+    pub fn enabled() -> bool {
+        plist_path().map(|path| path.exists()).unwrap_or(false)
+    }
+
+    pub fn set(on: bool) -> Result<(), String> {
+        let path = plist_path().ok_or("取不到家目录")?;
+        if !on {
+            return match std::fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(err) => Err(format!("删不掉 {}：{err}", path.display())),
+            };
+        }
+
+        let exe = executable()?;
+        let body = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{LABEL}</string>
+  <key>ProgramArguments</key>
+  <array><string>{}</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+</dict>
+</plist>
+"#,
+            exe.display()
+        );
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| format!("建不出目录：{err}"))?;
+        }
+        std::fs::write(&path, body).map_err(|err| format!("写不进 {}：{err}", path.display()))
+    }
+}
+
+#[cfg(windows)]
+mod platform {
+    use std::process::Command;
+
+    use super::executable;
+
+    const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    const VALUE: &str = "Mooring";
+
+    pub fn enabled() -> bool {
+        Command::new("reg")
+            .args(["query", KEY, "/v", VALUE])
+            .output()
+            .map(|out| out.status.success())
+            .unwrap_or(false)
+    }
+
+    pub fn set(on: bool) -> Result<(), String> {
+        let status = if on {
+            let exe = executable()?;
+            Command::new("reg")
+                .args([
+                    "add",
+                    KEY,
+                    "/v",
+                    VALUE,
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &format!("\"{}\"", exe.display()),
+                    "/f",
+                ])
+                .status()
+        } else {
+            Command::new("reg")
+                .args(["delete", KEY, "/v", VALUE, "/f"])
+                .status()
+        };
+        match status {
+            Ok(code) if code.success() => Ok(()),
+            Ok(code) => Err(format!("reg 返回 {code}")),
+            Err(err) => Err(format!("跑不起 reg：{err}")),
+        }
+    }
+}
+
+pub use platform::{enabled, set};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 会真的往系统里写一个启动项，所以不进默认测试集。
+    ///
+    /// 手动跑：`cargo test -p mooring-app -- --ignored`。跑完恢复原状：本来就开着就保持开着。
+    #[test]
+    #[ignore = "会真的写一个启动项"]
+    fn turning_it_on_writes_a_start_entry_and_off_removes_it() {
+        let before = enabled();
+        if before {
+            eprintln!("本来就开着，跳过，免得改用户状态");
+            return;
+        }
+
+        set(true).expect("开启失败");
+        assert!(enabled(), "写完之后应当读得到");
+
+        let exe = executable().expect("取不到自身路径");
+        #[cfg(target_os = "macos")]
+        {
+            let home = std::env::var("HOME").expect("没有 HOME");
+            let path = PathBuf::from(home)
+                .join("Library/LaunchAgents")
+                .join(format!("{LABEL}.plist"));
+            let body = std::fs::read_to_string(&path).expect("读不到 plist");
+            assert!(body.contains(&exe.display().to_string()), "plist 里应当指向当前可执行文件");
+        }
+
+        set(false).expect("关闭失败");
+        assert!(!enabled(), "关掉之后应当读不到");
+    }
+}

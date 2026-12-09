@@ -1,0 +1,564 @@
+/*
+ * Mooring 界面壳样式：面板、行、按钮这类共用件。
+ *
+ * 配色一律取自 theme.css 的那组变量；本文件只补几个界面专用的中性色
+ * （分区发丝线、轨道、浮层底衬），不改动任何语义色。
+ */
+
+:root {
+  --ui-line: #2c2c2c;
+  --ui-line-soft: #262626;
+  --ui-track: #3a3a3a;
+  --ui-stage: #101010;
+  --ui-inset: #202020;
+  --ui-chip: 7px;
+}
+
+/* ── 通用件 ───────────────────────────────────────────────────── */
+
+.mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--accent-green-fill);
+  color: var(--on-accent);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.brand {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.num,
+.mono {
+  font-variant-numeric: tabular-nums;
+}
+
+.icon-btn {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background var(--motion-fade) var(--ease), color var(--motion-fade) var(--ease);
+}
+
+.icon-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.btn {
+  font: inherit;
+  font-size: 12px;
+  padding: 8px 14px;
+  border-radius: var(--radius-control);
+  border: 0.5px solid var(--border-strong);
+  background: var(--button-grey);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background var(--motion-fade) var(--ease), border-color var(--motion-fade) var(--ease);
+}
+
+.btn:hover {
+  background: var(--surface-hover);
+}
+
+.btn.primary {
+  background: var(--accent-green-fill);
+  color: var(--on-accent);
+  border-color: var(--accent-green-edge);
+  font-weight: 500;
+}
+
+.btn.primary:hover {
+  background: var(--accent-green);
+}
+
+.btn.small {
+  font-size: 11.5px;
+  padding: 5px 11px;
+}
+
+.btn.wide {
+  width: 100%;
+}
+
+.btn.ghost {
+  background: transparent;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  box-shadow: inset 0 0 0 0.5px currentColor;
+  white-space: nowrap;
+}
+
+.pill.big {
+  font-size: 12.5px;
+  padding: 4px 14px;
+}
+
+.s-moored {
+  color: var(--state-moored);
+}
+
+.s-hauling {
+  color: var(--state-hauling);
+}
+
+.s-adrift {
+  color: var(--state-adrift);
+}
+
+.s-snagged {
+  color: var(--state-snagged);
+}
+
+.s-unmoored {
+  color: var(--text-faint);
+}
+
+.toggle {
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--track-grey);
+  padding: 2px;
+  cursor: pointer;
+  transition: background var(--motion-fade) var(--ease);
+}
+
+.toggle i {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--text-tertiary);
+  transition: transform var(--motion-pop) var(--ease), background var(--motion-fade) var(--ease);
+}
+
+.toggle.on {
+  background: var(--accent-green-fill);
+}
+
+.toggle.on i {
+  transform: translateX(16px);
+  background: var(--on-accent);
+}
+
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--ui-line-soft);
+}
+
+.seg button {
+  font: inherit;
+  font-size: 11.5px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.seg button.on {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+
+:focus-visible {
+  outline: 2px solid var(--border-glow);
+  outline-offset: 2px;
+}
+
+/* ── 行：面板与列表共用 ───────────────────────────────────────── */
+
+.row {
+  display: grid;
+  grid-template-columns: 3px 1fr auto;
+  gap: 11px;
+  align-items: center;
+  padding: 9px 10px;
+  border-radius: var(--radius-control);
+  cursor: default;
+  transition: background var(--motion-fade) var(--ease);
+}
+
+.row:hover,
+.row:focus-visible {
+  background: var(--surface-hover);
+}
+
+.row .bar {
+  width: 3px;
+  height: auto;
+  align-self: stretch;
+  margin: 2px 0;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.row.s-unmoored .bar {
+  opacity: 0.5;
+}
+
+.row-main {
+  min-width: 0;
+}
+
+.row-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.row-title {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-addr {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.row-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+
+.row-state {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  letter-spacing: 0.03em;
+}
+
+.row-act {
+  font: inherit;
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: var(--ui-chip);
+  border: 0.5px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--motion-fade) var(--ease), border-color var(--motion-fade) var(--ease);
+}
+
+.row:hover .row-act,
+.row:focus-within .row-act {
+  opacity: 1;
+}
+
+.row-act:hover {
+  color: var(--text-primary);
+  border-color: var(--text-faint);
+}
+
+.row.s-snagged .row-act {
+  color: var(--accent-orange);
+  border-color: var(--accent-orange);
+  opacity: 1;
+}
+
+.meter {
+  margin-top: 6px;
+  height: 3px;
+  border-radius: 2px;
+  background: #303030;
+  overflow: hidden;
+}
+
+.meter i {
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.row.s-moored .meter i {
+  background: var(--accent-green);
+}
+
+.row.s-snagged .meter i {
+  background: var(--accent-orange);
+}
+
+.row.s-unmoored .meter i {
+  background: var(--text-faint);
+}
+
+/* ── 面板 ─────────────────────────────────────────────────────── */
+
+.panel {
+  width: 380px;
+  background: var(--bg-base);
+  border-radius: var(--radius-card);
+  box-shadow: 0 0 0 0.5px var(--ui-track), 0 24px 48px -12px #000000b0;
+  overflow: hidden;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 14px 14px 10px;
+}
+
+.head-summary {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.head-summary b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.head-summary b.warn {
+  color: var(--accent-orange);
+}
+
+.state-meter {
+  display: flex;
+  gap: 2px;
+  height: 3px;
+  margin: 0 14px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--ui-line-soft);
+}
+
+.state-meter i {
+  display: block;
+  background: currentColor;
+}
+
+.panel-body {
+  padding: 6px 6px 4px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.group + .group {
+  border-top: 0.5px solid var(--ui-line-soft);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+
+.group-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 4px;
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.group-label .count {
+  color: #7d7d7d;
+}
+
+.group-label .group-note {
+  margin-left: auto;
+  letter-spacing: 0.04em;
+}
+
+.panel-foot {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-top: 0.5px solid var(--ui-line-soft);
+}
+
+.panel-foot .btn {
+  flex: 1;
+  padding: 8px 0;
+}
+
+.panel-foot-note {
+  padding: 0 12px 12px;
+  font-size: 10.5px;
+  color: var(--text-faint);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  padding: 22px 26px 26px;
+  text-align: center;
+}
+
+.empty-mark {
+  color: var(--text-faint);
+  display: grid;
+  place-items: center;
+  margin-bottom: 12px;
+}
+
+.empty-title {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.empty-text {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-tertiary);
+  margin: 8px 0 16px;
+}
+
+.empty .btn + .btn {
+  margin-top: 8px;
+}
+
+/* ── 降级提示：配置读不出来时，面板上必须看见原因 ─────────────── */
+
+.banner {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 8px 10px 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: #2a1f14;
+  box-shadow: inset 2px 0 0 var(--accent-orange);
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+
+.banner b {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent-orange);
+}
+
+.spark-empty {
+  height: 56px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+/* ── 滚动条：深色底上默认那条亮槽太抢眼 ───────────────────────── */
+
+.panel-body::-webkit-scrollbar,
+.content::-webkit-scrollbar,
+.list::-webkit-scrollbar,
+.detail::-webkit-scrollbar {
+  width: 9px;
+}
+
+.panel-body::-webkit-scrollbar-track,
+.content::-webkit-scrollbar-track,
+.list::-webkit-scrollbar-track,
+.detail::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.panel-body::-webkit-scrollbar-thumb,
+.content::-webkit-scrollbar-thumb,
+.list::-webkit-scrollbar-thumb,
+.detail::-webkit-scrollbar-thumb {
+  background: var(--ui-track);
+  background-clip: content-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+}
+
+.panel-body::-webkit-scrollbar-thumb:hover,
+.content::-webkit-scrollbar-thumb:hover,
+.list::-webkit-scrollbar-thumb:hover,
+.detail::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+  background-clip: content-box;
+}
+
+/* ── 提示条：动作被点击后的即时回执 ───────────────────────────── */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  box-shadow: 0 0 0 0.5px var(--border-strong), 0 12px 28px -8px #000000cc;
+  animation: toast-in var(--motion-pop) var(--ease);
+  pointer-events: none;
+  z-index: 20;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
+
+  .toggle i,
+  .btn,
+  .row,
+  .icon-btn {
+    transition: none;
+  }
+}

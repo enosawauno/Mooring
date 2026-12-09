@@ -50,7 +50,7 @@ impl Recorder for Silent {
 
 /// 工作线程回到主循环的消息。
 enum Msg {
-    Probe(TargetId, ProbeOutcome),
+    Probe(TargetId, ProbeOutcome, u64),
     Mount(TargetId, MountOutcome),
     Teardown(TargetId, UnmountOutcome),
     User(TargetId, UserAction),
@@ -238,9 +238,9 @@ fn run<P: Platform + 'static>(ctx: Arc<Ctx<P>>, rx: Receiver<Msg>, tx: Sender<Ms
         let now = tick_since(start);
         let commands = match message {
             Msg::Stop => return,
-            Msg::Probe(id, outcome) => {
+            Msg::Probe(id, outcome, millis) => {
                 budget.release(&host_of(&ctx, id));
-                lock(&ctx.sched).on_probe(now, id, outcome)
+                lock(&ctx.sched).on_probe_timed(now, id, outcome, millis)
             }
             // 本方动作改的就是这张表，缓存必须当场作废：拿动作之前读到的那份去比，
             // 会得出「刚挂上的卷又不见了」，把目标一次一次送回脱缆。
@@ -357,8 +357,12 @@ fn spawn_probe<P: Platform + 'static>(ctx: &Arc<Ctx<P>>, tx: &Sender<Msg>, id: T
     let tx = tx.clone();
     thread::spawn(move || {
         let goal = lock(&ctx.sched).goal(id).clone();
+        let started = Instant::now();
         let outcome = ctx.platform.probe(&goal.target(), platform::timeout::PROBE);
-        let _ = tx.send(Msg::Probe(id, outcome));
+        // 耗时在这里量，不在调度器里：调度器不看时钟，而「3 ms」与「3 秒没回来」
+        // 在界面上是两句不同的话。
+        let millis = started.elapsed().as_millis() as u64;
+        let _ = tx.send(Msg::Probe(id, outcome, millis));
     });
 }
 

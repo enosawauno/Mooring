@@ -17,6 +17,12 @@ dist/
 __pycache__/
 *.pyc
 
+# 应用打包时从根目录 theme.css 复制进来，源只有一份，不进版本库
+crates/mooring-app/ui/theme.css
+
+# tauri 构建期生成的 ACL 清单，随依赖变化，不入库
+crates/mooring-app/gen/
+
 # 系统
 .DS_Store
 Thumbs.db

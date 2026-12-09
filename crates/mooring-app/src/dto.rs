@@ -1,0 +1,164 @@
+//! 界面拿到的形状。
+//!
+//! 核心的 `Entry` 不带配置（它只认序号），也不带序列化。这里把两者拼起来：序号换成
+//! 配置里的 id，状态换成稳定的字符串，好让前端不必知道 Rust 的枚举长什么样。
+
+use serde::Serialize;
+
+use mooring_core::{Entry, Intent, ProbeOutcome, State, Tick};
+
+/// 一个目标在界面上的样子。
+#[derive(Debug, Clone, Serialize)]
+pub struct TargetView {
+    pub id: String,
+    /// 面板上显示的名字。用共享名，而不是主机名：同一台 NAS 上通常挂好几个。
+    pub label: String,
+    pub host: String,
+    pub share: String,
+    pub mount: String,
+    pub state: String,
+    pub fails: u32,
+    pub auths: u32,
+    pub mounted: bool,
+    pub busy: bool,
+    pub probes: u32,
+    /// 距下一次探针还有几秒。停手与解缆时为 `None`。
+    pub next: Option<u64>,
+    /// 最近一次探针的结论。还没探过时为 `None`。
+    pub last: Option<String>,
+    pub last_ms: Option<u64>,
+    /// 最近若干次探针耗时，最旧在前。
+    pub series: Vec<u64>,
+    pub interval: u64,
+    pub auto_mount: bool,
+    pub intent: String,
+}
+
+/// 一份快照。
+#[derive(Debug, Clone, Serialize)]
+pub struct SnapshotView {
+    pub version: String,
+    pub platform: String,
+    pub degraded: Option<String>,
+    pub config_path: String,
+    pub state_dir: String,
+    /// 进程跑了多少秒。用来区分「刚起来」与「跑了很久」。
+    pub uptime: u64,
+    pub targets: Vec<TargetView>,
+    /// 配置里有、但停用了的目标。它们不参与巡检，所以不进 `targets`——
+    /// 但设置页必须看得见，否则用户不知道自己停过什么。
+    pub disabled: Vec<TargetMeta>,
+}
+
+/// 时间线的一行。`at` 是毫秒时间戳，本地时间交给前端格式化——
+/// 进程里没有时区数据库，自己算会算错。
+#[derive(Debug, Clone, Serialize)]
+pub struct TimelineRow {
+    pub at: u64,
+    pub host: String,
+    pub share: String,
+    /// `dropout` 或 `recovered`。
+    pub what: String,
+}
+
+/// 诊断的一步。
+#[derive(Debug, Clone, Serialize)]
+pub struct Step {
+    pub name: String,
+    /// `ok` / `fail` / `skip` / `hang`。
+    pub result: String,
+    pub detail: String,
+    pub cost: String,
+}
+
+/// 诊断结果。
+#[derive(Debug, Clone, Serialize)]
+pub struct DoctorView {
+    pub target: String,
+    pub host: String,
+    pub steps: Vec<Step>,
+    pub verdict: String,
+    /// `ok` / `warn` / `bad`。
+    pub tone: String,
+}
+
+/// 配置里跟着界面走的那几项。
+#[derive(Debug, Clone, Serialize)]
+pub struct TargetMeta {
+    pub id: String,
+    pub host: String,
+    pub share: String,
+    pub mount: String,
+    pub interval: u64,
+    pub auto_mount: bool,
+}
+
+pub fn state_name(state: State) -> &'static str {
+    match state {
+        State::Moored => "moored",
+        State::Adrift => "adrift",
+        State::Hauling => "hauling",
+        State::Snagged => "snagged",
+        State::Unmoored => "unmoored",
+    }
+}
+
+pub fn intent_name(intent: Intent) -> &'static str {
+    match intent {
+        Intent::Mounted => "mounted",
+        Intent::Unmounted => "unmounted",
+    }
+}
+
+/// 探针结论的统一叫法。界面靠它把「为什么不通」说清楚。
+pub fn outcome_name(outcome: ProbeOutcome) -> &'static str {
+    match outcome {
+        ProbeOutcome::Ok => "ok",
+        ProbeOutcome::AuthRejected => "auth",
+        ProbeOutcome::ShareMissing => "share",
+        ProbeOutcome::HostDown => "host",
+        ProbeOutcome::Hung => "hang",
+    }
+}
+
+/// 把核心的一行与配置的一行拼成界面的一行。
+///
+/// `now` 是执行层自己的时钟读数，`next` 由它换算：核心只给「该在哪个时刻探」，
+/// 换算成「还有几秒」是显示的事。
+pub fn target_view(
+    entry: &Entry,
+    meta: &TargetMeta,
+    series: &[u64],
+    now: Tick,
+    intent: Intent,
+) -> TargetView {
+    let next = entry
+        .next_probe
+        .map(|at| {
+            // 向上取整：还剩 0.4 秒时写「1 秒后」比写「0 秒后」诚实。
+            let millis = now.until(at).as_millis() as u64;
+            millis.div_ceil(1000)
+        })
+        .filter(|secs| *secs > 0);
+
+    TargetView {
+        id: meta.id.clone(),
+        label: meta.share.clone(),
+        host: meta.host.clone(),
+        share: meta.share.clone(),
+        mount: meta.mount.clone(),
+        state: state_name(entry.state).to_string(),
+        fails: entry.fails,
+        auths: entry.auths,
+        mounted: entry.mounted,
+        busy: entry.busy,
+        probes: entry.probes,
+        next,
+        last: entry.last.map(|outcome| outcome_name(outcome).to_string()),
+        last_ms: entry.last_ms,
+        series: series.to_vec(),
+        interval: meta.interval,
+        auto_mount: meta.auto_mount,
+        intent: intent_name(intent).to_string(),
+    }
+}

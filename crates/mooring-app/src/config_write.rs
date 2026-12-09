@@ -1,0 +1,273 @@
+//! 改配置。
+//!
+//! 配置是唯一来源，界面只负责把用户填的几个字段写回去——不保留内存里的副本，
+//! 也不猜测配置里有什么：每次改都重新读一遍，读不懂就拒绝写。
+//!
+//! 写完不重启引擎：重启是「下次启动」的事。界面上必须把这句话说清楚，否则用户会以为
+//! 点了保存就已经在按新配置巡检了。
+
+use std::path::Path;
+
+use mooring_cli::config::TargetConfig;
+use mooring_cli::parse;
+use mooring_core::{Intent, Interval};
+
+/// 表单里填的那几项。
+pub struct Draft {
+    pub id: String,
+    pub host: String,
+    pub share: String,
+    pub mountpoint: String,
+    pub username: String,
+    pub interval_secs: u64,
+    pub auto_mount: bool,
+}
+
+/// 加一个共享。id 重复、字段为空、间隔不是两档都直接拒绝。
+pub fn add(path: &Path, draft: &Draft) -> Result<(), String> {
+    let mut config = load(path)?;
+
+    let id = draft.id.trim();
+    if id.is_empty() {
+        return Err("id 不能为空".into());
+    }
+    if config.targets.iter().any(|target| target.id == id) {
+        return Err(format!("已经有 id 叫 {id} 的共享了"));
+    }
+    if draft.host.trim().is_empty() || draft.share.trim().is_empty() {
+        return Err("主机与共享名都要填".into());
+    }
+    if draft.mountpoint.trim().is_empty() {
+        return Err("挂载点不能为空".into());
+    }
+
+    config.targets.push(TargetConfig {
+        id: id.to_string(),
+        host: draft.host.trim().to_string(),
+        share: draft.share.trim().to_string(),
+        mountpoint: draft.mountpoint.trim().into(),
+        username: draft.username.trim().to_string(),
+        interval: interval_of(draft.interval_secs)?,
+        enabled: true,
+        intent: Intent::Mounted,
+        auto_mount: draft.auto_mount,
+    });
+    save(path, &config)
+}
+
+/// 停用/启用。停用一个正挂着的共享不会去卸它——那是状态机在下次启动时的事。
+pub fn set_enabled(path: &Path, id: &str, on: bool) -> Result<(), String> {
+    let mut config = load(path)?;
+    let target = config
+        .targets
+        .iter_mut()
+        .find(|target| target.id == id)
+        .ok_or_else(|| format!("配置里没有 {id}"))?;
+    if target.enabled == on {
+        return Ok(());
+    }
+    target.enabled = on;
+    save(path, &config)
+}
+
+fn interval_of(secs: u64) -> Result<Interval, String> {
+    match secs {
+        15 => Ok(Interval::Secs15),
+        30 => Ok(Interval::Secs30),
+        other => Err(format!("巡检间隔只有 15 与 30 两档，收到 {other}")),
+    }
+}
+
+fn load(path: &Path) -> Result<mooring_cli::Config, String> {
+    // 首次安装时没有配置文件。这时不该拒绝「加第一个共享」——那正是空状态上的按钮。
+    // 文件存在但读不懂则相反：绝不覆盖，让人先修好自己写的东西。
+    if !path.exists() {
+        return Ok(mooring_cli::Config { targets: Vec::new() });
+    }
+    let text =
+        std::fs::read_to_string(path).map_err(|err| format!("读不到 {}：{err}", path.display()))?;
+    parse(&text)
+}
+
+/// 整份重写。先写临时文件再改名：写到一半被打断时，留下的是一份完整旧配置，不是半个文件。
+fn save(path: &Path, config: &mooring_cli::Config) -> Result<(), String> {
+    let text = render(config);
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|err| format!("写不了 {}：{err}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|err| format!("改名失败：{err}"))
+}
+
+fn render(config: &mooring_cli::Config) -> String {
+    let mut out = String::from("{\n  \"targets\": [\n");
+    for (index, target) in config.targets.iter().enumerate() {
+        out.push_str("    {\n");
+        out.push_str(&format!("      \"id\": {},\n", quote(&target.id)));
+        out.push_str(&format!("      \"host\": {},\n", quote(&target.host)));
+        out.push_str(&format!("      \"share\": {},\n", quote(&target.share)));
+        out.push_str(&format!(
+            "      \"mountpoint\": {},\n",
+            quote(&target.mountpoint.display().to_string())
+        ));
+        out.push_str(&format!("      \"username\": {},\n", quote(&target.username)));
+        out.push_str(&format!(
+            "      \"interval\": {},\n",
+            match target.interval {
+                Interval::Secs15 => 15,
+                Interval::Secs30 => 30,
+            }
+        ));
+        out.push_str(&format!("      \"enabled\": {},\n", target.enabled));
+        out.push_str(&format!(
+            "      \"intent\": {},\n",
+            quote(match target.intent {
+                Intent::Mounted => "mounted",
+                Intent::Unmounted => "unmounted",
+            })
+        ));
+        out.push_str(&format!("      \"auto_mount\": {}\n", target.auto_mount));
+        out.push_str("    }");
+        if index + 1 < config.targets.len() {
+            out.push(',');
+        }
+        out.push('\n');
+    }
+    out.push_str("  ]\n}\n");
+    out
+}
+
+fn quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn workspace(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mooring-cfg-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("建不出临时目录");
+        dir
+    }
+
+    const SAMPLE: &str = r#"{
+      "targets": [
+        { "id": "a", "host": "nas.lan", "share": "media", "mountpoint": "/Volumes/media",
+          "username": "u", "interval": 15, "enabled": true, "intent": "mounted", "auto_mount": true }
+      ]
+    }"#;
+
+    fn draft(id: &str) -> Draft {
+        Draft {
+            id: id.into(),
+            host: "192.0.2.9".into(),
+            share: "TestRange".into(),
+            mountpoint: "/private/tmp/range".into(),
+            username: "someone".into(),
+            interval_secs: 30,
+            auto_mount: true,
+        }
+    }
+
+    #[test]
+    fn adding_a_target_keeps_the_old_ones_and_round_trips() {
+        let dir = workspace("add");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SAMPLE).unwrap();
+
+        add(&path, &draft("b")).expect("应当写成功");
+
+        let config = load(&path).expect("写出来的文件必须读得回去");
+        assert_eq!(config.targets.len(), 2);
+        assert_eq!(config.targets[0].id, "a");
+        assert_eq!(config.targets[1].id, "b");
+        assert_eq!(config.targets[1].interval, Interval::Secs30);
+    }
+
+    #[test]
+    fn a_duplicate_id_is_refused_instead_of_written() {
+        let dir = workspace("dup");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SAMPLE).unwrap();
+
+        let err = add(&path, &draft("a")).unwrap_err();
+        assert!(err.contains("已经有"), "{err}");
+        // 拒绝时不能动原文件。
+        assert_eq!(load(&path).unwrap().targets.len(), 1);
+    }
+
+    #[test]
+    fn an_interval_outside_the_two_steps_is_refused() {
+        let dir = workspace("interval");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SAMPLE).unwrap();
+
+        let mut bad = draft("c");
+        bad.interval_secs = 45;
+        assert!(add(&path, &bad).unwrap_err().contains("两档"));
+    }
+
+    #[test]
+    fn disabling_flips_only_the_flag() {
+        let dir = workspace("disable");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SAMPLE).unwrap();
+
+        set_enabled(&path, "a", false).unwrap();
+        let config = load(&path).unwrap();
+        assert!(!config.targets[0].enabled);
+        assert_eq!(config.targets[0].share, "media");
+    }
+
+    #[test]
+    fn the_first_target_can_be_added_when_no_config_exists_yet() {
+        // 空状态上的「添加」就是这条路径：文件还不存在，不该被拒绝。
+        let dir = workspace("fresh");
+        let path = dir.join("mooring.json");
+        assert!(!path.exists());
+
+        add(&path, &draft("first")).expect("首次添加应当成功");
+        let config = load(&path).expect("写出来的文件必须读得回去");
+        assert_eq!(config.targets.len(), 1);
+        assert_eq!(config.targets[0].id, "first");
+    }
+
+    #[test]
+    fn a_broken_file_is_not_rewritten() {
+        // 读不懂就停手：把用户手写的配置覆盖成「解析失败后的空表」是最坏的结果。
+        let dir = workspace("broken");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, "{ 这不是 JSON").unwrap();
+
+        assert!(add(&path, &draft("x")).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ 这不是 JSON");
+    }
+
+    #[test]
+    fn quotes_in_a_share_name_survive_the_round_trip() {
+        let dir = workspace("quote");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SAMPLE).unwrap();
+
+        let mut tricky = draft("q");
+        tricky.share = "SN \"640\"".into();
+        add(&path, &tricky).unwrap();
+
+        let config = load(&path).unwrap();
+        assert_eq!(config.targets[1].share, "SN \"640\"");
+    }
+}
