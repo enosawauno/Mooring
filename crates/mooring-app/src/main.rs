@@ -137,6 +137,9 @@ fn main() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+            // 自启项的标签换过名字，老机器上那份要搬过来，否则两个入口同时存在。
+            login::migrate();
+
             build_windows(app)?;
             build_tray(app)?;
 

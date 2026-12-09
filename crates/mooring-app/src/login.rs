@@ -11,8 +11,18 @@ use std::path::PathBuf;
 /// 与 `tauri.conf.json` 里的 identifier 同一个，便于用户认出来是谁写的。
 ///
 /// 只有 LaunchAgent 用得上它；Windows 那边认的是 `Run` 键下的值名。
+///
+/// 不以 `.app` 结尾：那个后缀是 macOS 的应用包扩展名，打包时会让标识符和文件类型
+/// 混在一起看，也没法拿来做反向域名。
 #[cfg(target_os = "macos")]
-pub const LABEL: &str = "dev.mooring.app";
+pub const LABEL: &str = "dev.mooring.desktop";
+
+/// 改标识符之前用的标签。
+///
+/// 老用户机器上可能还留着一份按它命名的自启项：不清掉就是两个入口同时存在，
+/// 其中一个指向旧路径，换过安装位置的话那个会启动失败。
+#[cfg(target_os = "macos")]
+const LEGACY_LABEL: &str = "dev.mooring.app";
 
 fn executable() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|err| format!("取不到自己的路径：{err}"))
@@ -22,7 +32,7 @@ fn executable() -> Result<PathBuf, String> {
 mod platform {
     use std::path::PathBuf;
 
-    use super::{executable, LABEL};
+    use super::{executable, LABEL, LEGACY_LABEL};
 
     fn plist_path() -> Option<PathBuf> {
         let home = std::env::var_os("HOME")?;
@@ -33,12 +43,41 @@ mod platform {
         )
     }
 
+    fn legacy_plist_path() -> Option<PathBuf> {
+        let home = std::env::var_os("HOME")?;
+        Some(
+            PathBuf::from(home)
+                .join("Library/LaunchAgents")
+                .join(format!("{LEGACY_LABEL}.plist")),
+        )
+    }
+
+    fn drop_legacy() {
+        if let Some(path) = legacy_plist_path() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// 老标签的自启项还在、新标签没有：按老文件里记的路径重写一份新的，再删老的。
+    ///
+    /// 只搬不猜：老文件里写的是什么可执行文件就还指向哪里，人没勾过的不要替他开。
+    pub fn migrate() {
+        let (Some(old), Some(new)) = (legacy_plist_path(), plist_path()) else {
+            return;
+        };
+        if !old.exists() || new.exists() {
+            return;
+        }
+        let _ = set(true);
+    }
+
     pub fn enabled() -> bool {
         plist_path().map(|path| path.exists()).unwrap_or(false)
     }
 
     pub fn set(on: bool) -> Result<(), String> {
         let path = plist_path().ok_or("取不到家目录")?;
+        drop_legacy();
         if !on {
             return match std::fs::remove_file(&path) {
                 Ok(()) => Ok(()),
@@ -80,6 +119,9 @@ mod platform {
     const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
     const VALUE: &str = "Mooring";
 
+    /// 值名与标识符无关，没有要搬的东西。
+    pub fn migrate() {}
+
     pub fn enabled() -> bool {
         Command::new("reg")
             .args(["query", KEY, "/v", VALUE])
@@ -119,7 +161,7 @@ mod platform {
     }
 }
 
-pub use platform::{enabled, set};
+pub use platform::{enabled, migrate, set};
 
 #[cfg(test)]
 mod tests {
