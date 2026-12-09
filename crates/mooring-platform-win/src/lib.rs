@@ -72,17 +72,21 @@ impl Platform for WindowsPlatform {
     }
 
     /// 在指定盘符上建连接。盘符被占就不动它，见 [`connect::plan_mount`]。
+    ///
+    /// 应用管着凭据时，查不到就明确失败，不回退到系统身份：空凭据会让 Windows 拿当前
+    /// 登录的本机账号去连，那会撞在这台服务器已有的会话上，失败信息还会指向密码。
     fn mount(&self, target: &Target<'_>, timeout: Duration) -> MountOutcome {
         let Some(letter) = connect::letter_of(target.mountpoint) else {
             return MountOutcome::Other;
         };
-        connect::mount_at(
-            letter,
-            target.host,
-            target.share,
-            self.credentials_for(target.host),
-            timeout,
-        )
+        let creds = match self.credentials.as_ref() {
+            None => None,
+            Some(_) => match self.credentials_for(target.host) {
+                Some(pair) => Some(pair),
+                None => return MountOutcome::NoCredential,
+            },
+        };
+        connect::mount_at(letter, target.host, target.share, creds, timeout)
     }
 
     /// 断掉该盘符上的连接。只剩记住项的不动——那不是挂载。

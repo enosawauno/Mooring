@@ -53,3 +53,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-platform-win/tests/connect.rs` | `let platform = WindowsPlatform;`（单元结构体，无字段） | `let platform = WindowsPlatform::new();` | 同上，两端平台结构体一起加了凭据来源字段；用例的断言与期望值一处未改
 `crates/mooring-cli/tests/config.rs` | `interval_only_accepts_two_values`：10 秒报错、字符串 30 报错 | `interval_accepts_positive_integer_seconds`：10 秒解析为 `Custom(10)`，字符串 30、0、1.5 仍报错 | `Interval` 从只允许 15/30 扩到自定义正整数秒，旧断言把「10 秒要拒绝」写死了；新的验收标准是「正整数秒可用，非数字/0/小数仍拒绝」，用例名与断言同时改
 `crates/mooring-core/tests/state_machine.rs` | 27 例；`Moored` 下 `U_UNMOUNT` 只断言 `PersistIntent(Unmounted)` | 28 例，新增 `unmounting_while_mounted_actually_unmounts`，同时断言 `ClearObstruction` | 手动卸载只写意图会让界面显示已卸载、盘符还在；用测试锁住「卸载必须真的拆」，既有 27 例断言未改
+`crates/mooring-platform-win/tests/connect.rs` | `classify_connect(1219) == MountOutcome::AuthRejected` | `classify_connect(1219) == MountOutcome::CredentialConflict` | 1219 是客户端在本地拒绝「同一服务器上的第二套凭据」，密码根本没送到服务器；判成认证被拒会走 60/120/180 慢速重试并把人引去改一个正确的密码。处置改为停手等用户断开旧连接

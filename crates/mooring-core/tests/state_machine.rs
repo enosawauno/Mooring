@@ -152,6 +152,8 @@ fn from_hauling() {
         (Event::Teardown(TeardownOutcome::Failed), State::Adrift),
         (Event::Mount(MountOutcome::Ok), State::Hauling),
         (Event::Mount(MountOutcome::MountpointDirty), State::Snagged),
+        (Event::Mount(MountOutcome::NoCredential), State::Snagged),
+        (Event::Mount(MountOutcome::CredentialConflict), State::Snagged),
         (Event::Mount(MountOutcome::AuthRejected), State::Adrift),
         (Event::Mount(MountOutcome::Busy), State::Adrift),
         (Event::Mount(MountOutcome::Other), State::Adrift),
@@ -285,6 +287,30 @@ fn dirty_mountpoint_goes_to_snagged() {
     let outcome = m.apply(Event::Mount(MountOutcome::MountpointDirty));
     assert_eq!(outcome.to, State::Snagged);
     assert!(!has_any(&outcome.actions, &["mount"]), "不得自行清理后重挂");
+}
+
+#[test]
+fn a_missing_password_stops_instead_of_retrying_an_empty_credential() {
+    let mut m = machine(State::Hauling);
+    let outcome = m.apply(Event::Mount(MountOutcome::NoCredential));
+    assert_eq!(outcome.to, State::Snagged, "没密码时自动重试没有意义");
+    assert!(has_any(&outcome.actions, &["warn"]), "必须留下可读的原因");
+    assert!(
+        !has_any(&outcome.actions, &["mount"]),
+        "不得退回系统身份再挂一次"
+    );
+}
+
+#[test]
+fn a_credential_conflict_is_not_treated_as_a_wrong_password() {
+    let mut m = machine(State::Hauling);
+    let outcome = m.apply(Event::Mount(MountOutcome::CredentialConflict));
+    assert_eq!(outcome.to, State::Snagged, "先断开那条连接才有意义");
+    assert!(has_any(&outcome.actions, &["warn"]), "必须留下可读的原因");
+    assert!(
+        !has_any(&outcome.actions, &["mount"]),
+        "同一套凭据再试一次仍是同一个冲突"
+    );
 }
 
 #[test]

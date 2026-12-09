@@ -171,7 +171,8 @@ fn translates_connection_failures_without_calling_everything_auth() {
     assert_eq!(classify_connect(1202), MountOutcome::MountpointDirty);
     assert_eq!(classify_connect(1326), MountOutcome::AuthRejected);
     assert_eq!(classify_connect(1327), MountOutcome::AuthRejected);
-    assert_eq!(classify_connect(1219), MountOutcome::AuthRejected);
+    // 这台服务器上已经有一条用别的凭据建立的连接：客户端在本地就拒了，密码根本没验过。
+    assert_eq!(classify_connect(1219), MountOutcome::CredentialConflict);
     // 拒绝访问可能是共享权限、NTFS 权限或账户策略：判成密码错会让人去改一个对的密码。
     assert_eq!(classify_connect(5), MountOutcome::Other);
     assert_eq!(classify_connect(53), MountOutcome::Other);
@@ -179,6 +180,30 @@ fn translates_connection_failures_without_calling_everything_auth() {
     assert_eq!(classify_connect(1203), MountOutcome::Other);
     // 没见过的码一律落到「其余失败」，不猜。
     assert_eq!(classify_connect(9999), MountOutcome::Other);
+}
+
+#[test]
+fn a_configured_but_missing_password_does_not_fall_back_to_the_local_account() {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use mooring_core::{Platform, Target};
+    use mooring_platform_win::WindowsPlatform;
+
+    // 应用管着凭据（查表函数已装上），但这台主机没有条目。此时若把空凭据交给系统，
+    // Windows 会拿当前登录的本机账号去连，用户配的账号就静默失效了。
+    let platform = WindowsPlatform::with_credentials(Arc::new(|_: &str| None));
+    let target = Target {
+        host: "nas.lan",
+        share: "media",
+        username: "enosawa",
+        mountpoint: Path::new("W:"),
+    };
+
+    assert_eq!(
+        platform.mount(&target, Duration::from_secs(1)),
+        MountOutcome::NoCredential
+    );
 }
 
 #[test]

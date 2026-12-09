@@ -146,9 +146,9 @@ pub fn classify_connect(rc: u32) -> MountOutcome {
     match rc {
         0 => MountOutcome::Ok,
         ALREADY_ASSIGNED | DEVICE_ALREADY_REMEMBERED => MountOutcome::MountpointDirty,
-        LOGON_FAILURE | ACCOUNT_RESTRICTION | SESSION_CREDENTIAL_CONFLICT => {
-            MountOutcome::AuthRejected
-        }
+        // 服务器上已有一套别的凭据，客户端拒绝再开一套。这不是密码错。
+        SESSION_CREDENTIAL_CONFLICT => MountOutcome::CredentialConflict,
+        LOGON_FAILURE | ACCOUNT_RESTRICTION => MountOutcome::AuthRejected,
         _ => MountOutcome::Other,
     }
 }

@@ -391,6 +391,16 @@ impl Machine {
                 actions.push(Action::Warn("挂载点非空，需人工确认"));
                 State::Snagged
             }
+            (State::Hauling, Event::Mount(MountOutcome::NoCredential)) => {
+                // 没有密码就没有可试的东西：自动重试只会把同一次空凭据重复一遍。
+                actions.push(Action::Warn("这台服务器还没存密码，填好后再重试"));
+                State::Snagged
+            }
+            (State::Hauling, Event::Mount(MountOutcome::CredentialConflict)) => {
+                // 被挡的不是密码，是「这台服务器上已经有一套别的凭据」。
+                actions.push(Action::Warn("这台服务器上已有别的凭据建立的连接，先断开它或改成同一个账号"));
+                State::Snagged
+            }
             (State::Hauling, Event::Mount(MountOutcome::AuthRejected)) => {
                 self.auths += 1;
                 self.handle_auth(actions)
