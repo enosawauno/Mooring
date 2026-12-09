@@ -20,6 +20,7 @@ xtask 到位后逐个子命令换成 Rust，规则表（hooks/lib/*.tsv）不变
     commitmsg --message-file F                    提交信息格式与 fix 证据
     push      [--updates F|-]                     推送范围守卫（非快进/尾注/私有面）
     cross     [--sha S|--updates F] [--targets F] 双端全量：本机与远端跑同一棵树
+    mirror                                         PC 上的镜像拷贝必须与本机一致
     allow-push --sha S --reason TEXT [--ttl 秒]   写推送授权（只在用户明确同意后执行）
     revoke-push                                   撤销推送授权
     pre-commit                                    repo→privacy→naming→comment→oracleack
@@ -1693,6 +1694,13 @@ def gate_handoff(root: Path, mode: str, paths: list[str]) -> int:
     return run_handoff(root, mode, paths)
 
 
+def gate_mirror(root: Path, mode: str, paths: list[str]) -> int:
+    """薄封装：实现已拆到 gate_extras.py。"""
+    from gate_extras import run_mirror
+
+    return run_mirror(root, mode, paths)
+
+
 # ── 启动路径凭据（startup-keychain） ─────────────────────────────────
 
 
@@ -2083,37 +2091,29 @@ def gate_rule_index(root: Path, mode: str, paths: list[str]) -> int:
 
 
 def run_chain(root: Path, mode: str) -> int:
-    # 先查钩子本身是否真的在跑：它失效时后面的结论都不成立
-    code = gate_hygiene(root, mode, [])
-    if code:
-        return code
-    code = gate_repo(root, mode, [])
-    if code:
-        return code
-    code = gate_privacy(root, mode, [], None)
-    if code:
-        return code
-    # 文件名与是否入库无关，始终扫整个工作区
-    code = gate_naming(root, "all", [])
-    if code:
-        return code
-    code = gate_rule_index(root, "all", [])
-    if code:
-        return code
-    code = gate_size(root, "all", [])
-    if code:
-        return code
-    code = gate_ui_tokens(root, "all", [])
-    if code:
-        return code
-    code = gate_retired(root, "all", [])
-    if code:
-        return code
-    # 启动路径是跨文件属性，只跑「已改动文件」等于没查
-    code = gate_startup_keychain(root, "all", [])
-    if code:
-        return code
-    return gate_comment(root, mode, [])
+    """按顺序跑整链，第一个非零即停。
+
+    写成 `a() or b() or …`：每道门禁自己打印报告并返回退出码，`or` 的短路语义
+    正好等于「上一道通过才跑下一道」，比十一组 `if code: return code` 省下两成行数
+    ——主文件卡在规模白名单上（只减不增），这十几行是实打实要还回去的。
+    """
+    return (
+        # 先查钩子本身是否真的在跑：它失效时后面的结论都不成立
+        gate_hygiene(root, mode, [])
+        or gate_repo(root, mode, [])
+        or gate_privacy(root, mode, [], None)
+        # 文件名与是否入库无关，始终扫整个工作区
+        or gate_naming(root, "all", [])
+        or gate_rule_index(root, "all", [])
+        or gate_size(root, "all", [])
+        or gate_ui_tokens(root, "all", [])
+        or gate_retired(root, "all", [])
+        # 镜像比的是整棵树，与暂存区无关；它只读状态文件，不联网
+        or gate_mirror(root, "all", [])
+        # 启动路径是跨文件属性，只跑「已改动文件」等于没查
+        or gate_startup_keychain(root, "all", [])
+        or gate_comment(root, mode, [])
+    )
 
 
 def main(argv: list[str]) -> int:
@@ -2217,6 +2217,8 @@ def main(argv: list[str]) -> int:
         return gate_retired(root, mode, paths)
     if cmd == "handoff":
         return gate_handoff(root, mode, paths)
+    if cmd == "mirror":
+        return gate_mirror(root, mode, paths)
     if cmd == "startup-keychain":
         return gate_startup_keychain(root, mode, paths)
     if cmd == "testlock":

@@ -48,6 +48,7 @@ RUNNERS = {
     "commitmsg": test_git.run_commitmsg,
     "push": test_git.run_push,
     "cross": test_git.run_cross,
+    "mirror": test_git.run_mirror,
 }
 
 

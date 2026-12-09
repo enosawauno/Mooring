@@ -451,3 +451,60 @@ def run_cross(work: Path) -> None:
             _os.environ.pop("MOORING_CROSS_CHECK", None)
         else:
             _os.environ["MOORING_CROSS_CHECK"] = previous
+
+
+def run_mirror(work: Path) -> None:
+    """镜像门禁：状态文件是本机清单的快照，门禁只比它，不联网。
+
+    用例都在夹具树里跑，不碰真工作区——这道门禁一旦判错，人就会去删状态文件，
+    而不是去查到底哪个文件没同步。
+    """
+    print("\n== mirror")
+    import os as _os
+    import subprocess as sp
+
+    fixture = work / "mirror-proj"
+    (fixture / "scripts").mkdir(parents=True, exist_ok=True)
+    (fixture / "hooks" / "lib").mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "scripts" / "pc_mirror.py", fixture / "scripts" / "pc_mirror.py")
+    shutil.copy(ROOT / "hooks" / "lib" / "mirror-rules.tsv",
+                fixture / "hooks" / "lib" / "mirror-rules.tsv")
+    (fixture / "README.md").write_text("# 夹具\n", encoding="utf-8")
+
+    state = work / "mirror-state.json"
+    config = work / "mirror-config.tsv"
+    keys = ("MOORING_MIRROR_CONFIG", "MOORING_MIRROR_STATE")
+    previous = {key: _os.environ.get(key) for key in keys}
+    try:
+        _os.environ["MOORING_MIRROR_STATE"] = str(state)
+        _os.environ["MOORING_MIRROR_CONFIG"] = str(work / "absent.tsv")
+        expect_code("没配镜像目标时跳过", 0, mg.gate_mirror, fixture, "all", [])
+
+        config.write_text("pc\tssh\tuser@host\tE:/Mooring\tpython\n", encoding="utf-8")
+        _os.environ["MOORING_MIRROR_CONFIG"] = str(config)
+        expect_code("从未同步过就报没同步", 1, mg.gate_mirror, fixture, "all", [])
+
+        stamp = sp.run(
+            [sys.executable, str(fixture / "scripts" / "pc_mirror.py"), "stamp"],
+            capture_output=True, text=True,
+        )
+        if stamp.returncode != 0:
+            bad("记录本机清单", (stamp.stderr or stamp.stdout).strip()[:200])
+        else:
+            ok("记录本机清单")
+        expect_code("记录之后判一致", 0, mg.gate_mirror, fixture, "all", [])
+
+        (fixture / "README.md").write_text("# 夹具\n改了\n", encoding="utf-8")
+        out = expect_code("改过没同步被拦", 1, mg.gate_mirror, fixture, "all", [])
+        expect_hit("指出是哪个文件没同步", r"README\.md", out)
+
+        (fixture / "README.md").write_text("# 夹具\n", encoding="utf-8")
+        (fixture / "新增.txt").write_text("hello\n", encoding="utf-8")
+        out = expect_code("新增文件没同步被拦", 1, mg.gate_mirror, fixture, "all", [])
+        expect_hit("指出是哪个文件是新的", r"新增\.txt", out)
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                _os.environ.pop(key, None)
+            else:
+                _os.environ[key] = value
