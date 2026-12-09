@@ -6,6 +6,7 @@
 //! 本地先落盘再上传，顺序不能反：上传失败时本地包还在，下次启动还能补传；
 //! 反过来先传后存，一旦进程在上传途中退出，这条反馈就谁都没有了。
 
+pub mod base64;
 pub mod context;
 pub mod package;
 pub mod picker;
@@ -112,6 +113,20 @@ pub fn validate(request: &Request) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// 写包、记账、尽力上传。本地失败返回错误；上传失败留在 `Outcome.error`，包不删。
+/// 界面粘贴进来的图：base64 解码后落进草稿目录。
+///
+/// 网页里拿不到粘贴文件的路径，只能把字节交上来。解码放在这一层，
+/// 与「按路径导入」共用同一套大小与格式判据。
+pub fn import_pasted_attachment(
+    state_dir: &Path,
+    name: &str,
+    data: &str,
+) -> Result<Attachment, String> {
+    let bytes = base64::decode(data)?;
+    package::import_attachment_bytes(state_dir, name, &bytes)
 }
 
 /// 写包、记账、尽力上传。本地失败返回错误；上传失败留在 `Outcome.error`，包不删。

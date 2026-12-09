@@ -406,14 +406,7 @@ pub fn import_attachment(state_dir: &Path, source: &Path) -> Result<Attachment, 
 
     let dir = draft_attachments(state_dir);
     std::fs::create_dir_all(&dir).map_err(|err| format!("建不出附件目录：{err}"))?;
-    let mut taken = HashSet::new();
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            if let Some(name) = entry.file_name().to_str() {
-                taken.insert(name.to_ascii_lowercase());
-            }
-        }
-    }
+    let mut taken = taken_names(&dir);
     let name = unique(&mut taken, sanitize(&original));
     std::fs::copy(source, dir.join(&name)).map_err(|err| format!("复制 {original} 失败：{err}"))?;
     Ok(Attachment {
@@ -421,6 +414,55 @@ pub fn import_attachment(state_dir: &Path, source: &Path) -> Result<Attachment, 
         original_name: original,
         bytes: meta.len(),
     })
+}
+
+/// 粘贴与拖放给的是字节，没有源路径可复制；校验规则与按路径导入保持一致。
+///
+/// 文件名由前端给，扩展名就是格式判据。网页里选出来的「截图」通常没有名字，
+/// 前端会把时间戳拼进去；这里再走一遍 `sanitize`，防止路径或控制字符混进目录。
+pub fn import_attachment_bytes(
+    state_dir: &Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<Attachment, String> {
+    let original = sanitize(name);
+    let source = Path::new(&original);
+    if original.is_empty() || original == "." {
+        return Err("附件没有文件名".to_string());
+    }
+    if bytes.is_empty() {
+        return Err(format!("{original} 是空文件"));
+    }
+    if bytes.len() as u64 > MAX_ATTACHMENT_BYTES {
+        return Err(format!("{original} 超过单个附件上限"));
+    }
+    if !extension_allowed(source) {
+        return Err(format!("{original} 的格式不在允许范围内"));
+    }
+
+    let dir = draft_attachments(state_dir);
+    std::fs::create_dir_all(&dir).map_err(|err| format!("建不出附件目录：{err}"))?;
+    let mut taken = taken_names(&dir);
+    let file_name = unique(&mut taken, original.clone());
+    std::fs::write(dir.join(&file_name), bytes).map_err(|err| format!("写入 {original} 失败：{err}"))?;
+    Ok(Attachment {
+        file_name,
+        original_name: original,
+        bytes: bytes.len() as u64,
+    })
+}
+
+/// 草稿目录里已经占用的名字（小写）。新建附件要么沿用、要么加后缀，不能覆盖别人。
+fn taken_names(dir: &Path) -> HashSet<String> {
+    let mut taken = HashSet::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                taken.insert(name.to_ascii_lowercase());
+            }
+        }
+    }
+    taken
 }
 
 pub fn remove_attachment(state_dir: &Path, file_name: &str) {
@@ -592,6 +634,38 @@ mod tests {
         assert_eq!(unique(&mut taken, "a.png".into()), "a.png");
         assert_eq!(unique(&mut taken, "a.png".into()), "a-2.png");
         assert_eq!(unique(&mut taken, "a.png".into()), "a-3.png");
+    }
+
+    #[test]
+    fn pasted_bytes_are_written_into_the_draft_directory() {
+        let dir = std::env::temp_dir().join(format!("mooring-fb-bytes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let item = import_attachment_bytes(&dir, "截图-1.png", b"png-bytes").unwrap();
+        assert_eq!(item.original_name, "截图-1.png");
+        assert_eq!(item.bytes, 9);
+        let written = draft_attachment_path(&dir, &item.file_name);
+        assert_eq!(std::fs::read(&written).unwrap(), b"png-bytes");
+
+        // 同名再来一张要加后缀，不能覆盖刚贴好的那张。
+        let second = import_attachment_bytes(&dir, "截图-1.png", b"other").unwrap();
+        assert_ne!(second.file_name, item.file_name);
+        assert_eq!(std::fs::read(&written).unwrap(), b"png-bytes");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pasted_payload_outside_the_allowlist_is_rejected() {
+        let dir = std::env::temp_dir().join(format!("mooring-fb-bytes-deny-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        assert!(import_attachment_bytes(&dir, "run.exe", b"x").is_err());
+        assert!(import_attachment_bytes(&dir, "empty.png", b"").is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

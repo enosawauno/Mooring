@@ -392,6 +392,16 @@ pub fn feedback_add_attachment(
     host.feedback_add_attachment(&path)
 }
 
+/// 粘贴进来的一张图：网页拿不到路径，只能把字节（base64）交上来。
+#[tauri::command]
+pub fn feedback_add_attachment_bytes(
+    host: State<'_, Arc<Host>>,
+    name: String,
+    data: String,
+) -> Result<crate::feedback::Attachment, String> {
+    crate::feedback::import_pasted_attachment(&host.state_dir, &name, &data)
+}
+
 #[tauri::command]
 pub fn feedback_remove_attachment(host: State<'_, Arc<Host>>, file_name: String) {
     host.feedback_remove_attachment(&file_name);

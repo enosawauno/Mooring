@@ -201,6 +201,7 @@ fn main() {
             commands::feedback_preview,
             commands::feedback_pick_files,
             commands::feedback_add_attachment,
+            commands::feedback_add_attachment_bytes,
             commands::feedback_remove_attachment,
             commands::feedback_save_draft,
             commands::feedback_clear,
