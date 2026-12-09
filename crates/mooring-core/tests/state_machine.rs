@@ -521,3 +521,15 @@ fn disabling_while_mounted_still_unmounts() {
         "停用不等于卸载，还挂着就得先卸"
     );
 }
+
+#[test]
+fn unmounting_while_mounted_actually_unmounts() {
+    let mut m = machine(State::Moored);
+    let outcome = m.apply(user(UserAction::Unmount));
+    assert_eq!(outcome.to, State::Unmoored);
+    assert!(has(&outcome.actions, &Action::PersistIntent(Intent::Unmounted)));
+    assert!(
+        has(&outcome.actions, &Action::ClearObstruction),
+        "点卸载只写意图不拆卷，界面会先显示已卸载而盘符还在"
+    );
+}

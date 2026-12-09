@@ -298,6 +298,8 @@ impl Machine {
             }
             (State::Moored, Event::User(UserAction::Unmount)) => {
                 actions.push(Action::PersistIntent(Intent::Unmounted));
+                // 卸载不是只写意图：卷还挂着就得真的拆，否则界面说已卸载、盘符还在。
+                actions.push(Action::ClearObstruction);
                 State::Unmoored
             }
             (State::Moored, Event::User(UserAction::Disable)) => {
