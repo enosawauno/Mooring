@@ -76,6 +76,63 @@ function bannerHTML(model) {
   return `<div class="banner"><b>没有在探测</b><span>${esc(model.degraded)}</span></div>`;
 }
 
+/* 锁屏：压在整窗上的一层。四个阶段——选位数、设密码、确认、解锁。
+   格子只表达「输了几位」，真正的输入在一个看不见的 input 里，键盘与粘贴都走它。 */
+function lockHTML(lock) {
+  const title =
+    lock.phase === "choose"
+      ? "开启锁屏密码"
+      : lock.phase === "confirm"
+        ? "再输入一次"
+        : lock.phase === "unlock"
+          ? "输入锁屏密码"
+          : "设置锁屏密码";
+  const note =
+    lock.phase === "choose"
+      ? "选一个位数，之后每次启动都要输入"
+      : lock.phase === "confirm"
+        ? "两次输入要一致"
+        : `请输入 ${lock.length} 位数字`;
+
+  let body = "";
+  if (lock.phase === "choose") {
+    body = `
+      <div class="lock-choices">
+        <button class="btn" data-act="lock-length" data-id="4">4 位</button>
+        <button class="btn" data-act="lock-length" data-id="6">6 位</button>
+      </div>`;
+  } else {
+    const boxes = Array.from(
+      { length: lock.length },
+      (_, index) =>
+        `<span class="lock-box ${index < lock.digits.length ? "is-filled" : ""}"><i></i></span>`
+    ).join("");
+    const ready = lock.digits.length === lock.length && !lock.busy;
+    body = `
+      <div class="lock-boxes">${boxes}</div>
+      <div class="lock-foot">
+        <span class="lock-err">${esc(lock.error)}</span>
+        <button class="btn primary" data-act="lock-submit" ${ready ? "" : "disabled"}>
+          ${lock.phase === "unlock" ? "解锁" : "下一步"}
+        </button>
+      </div>
+      <input class="lock-input" type="text" inputmode="numeric" autocomplete="off"
+        maxlength="${lock.length}" aria-label="锁屏密码">`;
+  }
+
+  return `
+    <div class="lock ${lock.error ? "is-wrong" : ""}" data-phase="${lock.phase}">
+      <div class="lock-card" role="dialog" aria-modal="true" aria-label="${title}">
+        <div class="lock-head">
+          <span class="lock-mark">${ICONS.mark}</span>
+          <span class="lock-title">${title}</span>
+        </div>
+        <p class="lock-sub">${note}</p>
+        ${body}
+      </div>
+    </div>`;
+}
+
 function emptyBlock(model) {
   return `
     <div class="empty">

@@ -13,6 +13,7 @@ mod feedback;
 mod host;
 mod host_util;
 mod instance;
+mod lock;
 mod login;
 mod notify;
 mod reclaim;
@@ -212,7 +213,10 @@ fn main() {
             commands::hide_panel,
             commands::window_minimize,
             commands::window_close,
-            commands::window_resize
+            commands::window_resize,
+            commands::screen_lock,
+            commands::set_screen_lock,
+            commands::check_screen_lock
         ])
         .setup(move |app| {
             // 只在菜单栏里待着，不进 Dock / 任务栏：挂载工具常驻，不该占一个图标位。

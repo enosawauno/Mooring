@@ -1272,3 +1272,142 @@ body.is-row-dragging {
   font-size: 11px;
 }
 
+/* ── 锁屏 ─────────────────────────────────────────────────────────
+   整窗一层暗色蒙版，格子水平垂直居中。它挡的是「离开座位被人顺手点开」，
+   底下的巡检照常跑，解开就回到原来的界面。 */
+
+.lock {
+  position: absolute;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  background: var(--scrim);
+  backdrop-filter: blur(6px) saturate(120%);
+}
+
+.lock-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 30px 34px 26px;
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-panel), inset 0 0 0 var(--hairline) var(--border-subtle);
+}
+
+.lock-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.lock-mark {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-green-fill);
+  color: var(--on-accent);
+}
+
+.lock-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.lock-sub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.lock-choices {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.lock-choices .btn {
+  min-width: 96px;
+}
+
+.lock-boxes {
+  display: flex;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.lock-box {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--ui-inset);
+  box-shadow: inset 0 0 0 var(--hairline) var(--border-strong);
+  transition: box-shadow var(--motion-fade) var(--ease);
+}
+
+.lock-box i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  opacity: 0;
+  transition: opacity var(--motion-fade) var(--ease);
+}
+
+.lock-box.is-filled {
+  box-shadow: inset 0 0 0 1px var(--accent-green);
+}
+
+.lock-box.is-filled i {
+  opacity: 1;
+}
+
+.lock-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  width: 100%;
+  min-height: 32px;
+}
+
+.lock-err {
+  font-size: 12px;
+  color: var(--accent-red);
+}
+
+/* 看不见的输入框：键盘、粘贴、输入法都走它，格子只负责显示几位。 */
+.lock-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lock.is-wrong .lock-boxes {
+  animation: lock-shake 240ms var(--ease);
+}
+
+@keyframes lock-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-7px);
+  }
+  75% {
+    transform: translateX(7px);
+  }
+}
+

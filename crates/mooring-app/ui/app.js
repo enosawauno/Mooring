@@ -17,6 +17,15 @@ const state = {
   /* 删除是两下：第一下把按钮换成「确认删除」，四秒不动就复位。
      不做成弹窗，是因为这一排已经够长，再盖一层反而挡住要看的信息。 */
   pendingDelete: null,
+  /* 锁屏。phase: open（已进入）/ choose（首次选位数）/ setup / confirm / unlock。 */
+  lock: {
+    phase: "open",
+    length: 4,
+    digits: "",
+    first: "",
+    error: "",
+    busy: false
+  },
   add: {
     open: false,
     mode: "add",
@@ -139,6 +148,7 @@ function render() {
 
   if (state.stage === "panel") el.innerHTML = panelHTML(model);
   else el.innerHTML = windowHTML(model, state.view);
+  if (state.lock.phase !== "open") el.insertAdjacentHTML("beforeend", lockHTML(state.lock));
 
   if (state.add.animate) {
     state.add.animate = false;
@@ -148,7 +158,9 @@ function render() {
     button.classList.toggle("on", button.dataset.stage === state.stage);
   });
 
-  if (key) {
+  if (state.lock.phase !== "open") {
+    lockFocus();
+  } else if (key) {
     const again = el.querySelector(key);
     if (again) again.focus({ preventScroll: true });
   }
@@ -157,6 +169,15 @@ function render() {
 
 /* 结构没变就别重绘：每秒重建一次 DOM 会把悬停和过渡一起打断。 */
 function signatureOf(model) {
+  // 锁屏期间只让锁自己的状态参与比对：每秒重绘会把正在输入的格子与光标一起冲掉。
+  if (state.lock.phase !== "open") {
+    return JSON.stringify({
+      lock: state.lock.phase,
+      len: state.lock.length,
+      err: state.lock.error,
+      busy: state.lock.busy
+    });
+  }
   // 表单类页面、添加/编辑弹窗与反馈浮层里有正在输入的内容，每秒重绘会把光标和文字一起冲掉。
   if (state.feedback.open || state.add.open || ["add", "password"].includes(state.view)) {
     return JSON.stringify({
@@ -936,7 +957,132 @@ function demoAct(action, id) {
   }
 }
 
+/* 锁屏。它只是界面锁：巡检照跑，配置一处不动，解开就回到原来的界面。
+   忘了密码的唯一出路是删掉状态目录里的 screen-lock.json，这条写不进界面，
+   否则「锁」就成了一扇没关的门。 */
+function lockFocus() {
+  const input = document.querySelector(".lock-input");
+  if (input) input.focus({ preventScroll: true });
+}
+
+/* 只改格子与按钮，不重建 DOM：输入一半被重绘会把光标和已输入的内容一起冲掉。 */
+function paintLockBoxes() {
+  const lock = state.lock;
+  document.querySelectorAll(".lock-box").forEach((box, index) => {
+    box.classList.toggle("is-filled", index < lock.digits.length);
+  });
+  const submit = document.querySelector('[data-act="lock-submit"]');
+  if (submit) submit.disabled = lock.busy || lock.digits.length !== lock.length;
+}
+
+async function submitLock() {
+  const lock = state.lock;
+  if (lock.busy || lock.digits.length !== lock.length) return;
+
+  if (lock.phase === "setup") {
+    lock.first = lock.digits;
+    lock.digits = "";
+    lock.error = "";
+    lock.phase = "confirm";
+    render();
+    return;
+  }
+
+  if (lock.phase === "confirm") {
+    if (lock.digits !== lock.first) {
+      lock.first = "";
+      lock.digits = "";
+      lock.error = "两次输入不一致，重新设置";
+      lock.phase = "setup";
+      render();
+      return;
+    }
+    lock.busy = true;
+    try {
+      await bridge.setLock(lock.digits);
+      lock.phase = "open";
+      lock.digits = "";
+      lock.error = "";
+      lock.busy = false;
+      render();
+      toast("锁屏已开启，下次启动要输入密码");
+    } catch (err) {
+      lock.busy = false;
+      lock.digits = "";
+      lock.error = String(err);
+      render();
+    }
+    return;
+  }
+
+  if (lock.phase === "unlock") {
+    lock.busy = true;
+    let ok = false;
+    try {
+      ok = await bridge.checkLock(lock.digits);
+    } catch (err) {
+      lock.error = "读不到锁屏设置，重新输一次";
+    }
+    lock.busy = false;
+    if (ok) {
+      lock.phase = "open";
+      lock.digits = "";
+      lock.error = "";
+      render();
+      return;
+    }
+    lock.digits = "";
+    if (!lock.error) lock.error = "密码不对";
+    render();
+  }
+}
+
+/* 锁屏的输入走一个看不见的 input：键盘、粘贴、输入法都能用，格子只负责显示几位。 */
+document.addEventListener("input", (event) => {
+  const input = event.target;
+  if (!input.classList || !input.classList.contains("lock-input")) return;
+  const lock = state.lock;
+  const digits = input.value.replace(/\D/g, "").slice(0, lock.length);
+  input.value = digits;
+  lock.digits = digits;
+  if (lock.error) {
+    lock.error = "";
+    const note = document.querySelector(".lock-err");
+    if (note) note.textContent = "";
+  }
+  paintLockBoxes();
+  // 解锁时输满就提交；设置与确认留给「下一步」，填错一位还能回头改。
+  if (lock.phase === "unlock" && digits.length === lock.length) submitLock();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (state.lock.phase === "open" || event.key !== "Enter") return;
+  if (event.target.classList && event.target.classList.contains("lock-input")) {
+    event.preventDefault();
+    submitLock();
+  }
+});
+
+/* 点哪里都把焦点还给输入框：锁屏上没有别处可点。 */
+document.addEventListener("pointerdown", (event) => {
+  if (state.lock.phase === "open") return;
+  if (event.target.closest && event.target.closest("[data-act]")) return;
+  lockFocus();
+});
+
 async function dispatch(action, id) {
+  if (action === "lock-length") {
+    state.lock.length = id === "6" ? 6 : 4;
+    state.lock.phase = "setup";
+    state.lock.digits = "";
+    state.lock.error = "";
+    render();
+    return;
+  }
+  if (action === "lock-submit") {
+    await submitLock();
+    return;
+  }
   if (action === "add-close") {
     closeAdd();
     return;
@@ -1604,6 +1750,20 @@ async function boot() {
     const bar = document.querySelector(".review-bar");
     if (bar) bar.remove();
     state.login = await bridge.loginState().catch(() => false);
+    // 启动先上锁：设过就解锁，没设过就引导设置。查询本身失败就不上锁——
+    // 宁可这一次不锁，也不要把人关在门外。
+    const known = await bridge
+      .lockState()
+      .then((len) => ({ ok: true, len }))
+      .catch(() => ({ ok: false, len: null }));
+    if (known.ok) {
+      if (known.len) {
+        state.lock.phase = "unlock";
+        state.lock.length = known.len;
+      } else {
+        state.lock.phase = "choose";
+      }
+    }
   }
 
   await pull();

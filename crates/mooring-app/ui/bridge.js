@@ -86,6 +86,19 @@ const bridge = {
     return TAURI.core.invoke("reload");
   },
 
+  /* 锁屏：设过就回位数，没设过回 null。 */
+  async lockState() {
+    return TAURI.core.invoke("screen_lock");
+  },
+
+  async setLock(code) {
+    return TAURI.core.invoke("set_screen_lock", { code });
+  },
+
+  async checkLock(code) {
+    return TAURI.core.invoke("check_screen_lock", { code });
+  },
+
   /* 拖拽排序：按 id 顺序写回配置，后端顺带重载引擎让快照跟上。 */
   async reorder(ids) {
     return TAURI.core.invoke("reorder_targets", { ids });

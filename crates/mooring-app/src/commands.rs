@@ -503,3 +503,20 @@ pub fn window_close(app: tauri::AppHandle) {
     }
 }
 
+/// 锁屏密码设过没有、几位。`None` 表示没设过，界面据此走「设置」而不是「解锁」。
+#[tauri::command]
+pub fn screen_lock(host: State<'_, Arc<Host>>) -> Option<usize> {
+    crate::lock::length(&host.state_dir)
+}
+
+/// 设锁屏密码，返回位数。只认 4 位与 6 位，其余当场拒绝。
+#[tauri::command]
+pub fn set_screen_lock(host: State<'_, Arc<Host>>, code: String) -> Result<usize, String> {
+    crate::lock::set(&host.state_dir, &code)
+}
+
+#[tauri::command]
+pub fn check_screen_lock(host: State<'_, Arc<Host>>, code: String) -> Result<bool, String> {
+    crate::lock::verify(&host.state_dir, &code)
+}
+
