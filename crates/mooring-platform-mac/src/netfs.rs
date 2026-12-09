@@ -78,16 +78,58 @@ pub enum Mounted {
 ///
 /// `url` 形如 `smb://host/share`：**不带用户名密码**，凭据单独传。
 pub fn mount_with_credentials(url: &str, mountpoint: &Path, user: &str, password: &str) -> Mounted {
+    let code = call_netfs(url, mountpoint, user, password, true);
+
+    // 有的服务器（实测飞牛）不接受 `MountAtMountDir`，回 1/EPERM，而访达用默认方式能挂。
+    // 退一步：把父目录交给 NetFS 且不带这个选项，它会把共享挂到 `<父目录>/<共享名>`；
+    // 只有这个落点正好等于配置路径时才试，避免挂到别处。
+    if code == 1 {
+        if let Some(share) = share_of(url) {
+            let same_name = mountpoint
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .as_deref()
+                == Some(share.as_str());
+            if same_name {
+                if let Some(parent) = mountpoint.parent() {
+                    let retry = call_netfs(url, parent, user, password, false);
+                    if retry == 0 {
+                        return Mounted::Ok;
+                    }
+                    eprintln!("NetFS 回退到父目录挂载也失败：{retry}");
+                }
+            }
+        }
+    }
+
+    if code != 0 {
+        // 只记错误码，不碰账号密码。认证被拒到底是不是密码问题，靠这个码区分：
+        // 1/13 也可能是共享权限，80 才是明确的认证失败。
+        eprintln!("NetFS 挂载返回 {code}");
+    }
+    classify(code)
+}
+
+/// 调一次 NetFS。`at_dir` 为真时要求挂到 `mountpoint` 本身，否则挂到它下面。
+fn call_netfs(
+    url: &str,
+    mountpoint: &Path,
+    user: &str,
+    password: &str,
+    at_dir: bool,
+) -> i32 {
     let Some(cf_url_text) = cfstring(url) else {
-        return Mounted::Failed(-1);
+        return -1;
     };
     let cf_url = unsafe { CFURLCreateWithString(std::ptr::null(), cf_url_text, std::ptr::null()) };
     let cf_user = cfstring(user);
     let cf_pass = cfstring(password);
     let cf_path = url_of_path(mountpoint);
-    // 不带这个选项，NetFS 会把共享挂到 mountpoint/<共享名> 里面，
-    // 于是配置里的挂载点永远是个“非空目录”，下次启动直接判 MountpointDirty。
-    let mount_options = mount_at_mount_dir_options();
+    let mount_options = if at_dir {
+        mount_at_mount_dir_options()
+    } else {
+        std::ptr::null()
+    };
 
     let code = match (nonzero(cf_url), cf_user, cf_pass, cf_path) {
         (Some(target), Some(name), Some(secret), Some(path)) => unsafe {
@@ -101,7 +143,6 @@ pub fn mount_with_credentials(url: &str, mountpoint: &Path, user: &str, password
                 std::ptr::null_mut(),
             )
         },
-        // 有一个对象没建出来：不调 NetFS，直接算失败。
         _ => -1,
     };
 
@@ -118,7 +159,17 @@ pub fn mount_with_credentials(url: &str, mountpoint: &Path, user: &str, password
         }
     }
 
-    classify(code)
+    code
+}
+
+/// 从 `smb://host/share` 取共享名并解码。
+fn share_of(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("smb://")?;
+    let (_, share) = rest.split_once('/')?;
+    if share.is_empty() {
+        return None;
+    }
+    Some(crate::mounts::percent_decode(share))
 }
 
 /// NetFS 的错误码里只有这几种算「凭据不对」，其余是网络与配置问题。

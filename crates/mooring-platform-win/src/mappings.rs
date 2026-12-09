@@ -61,6 +61,9 @@ pub fn parse(text: &str) -> Vec<MountEntry> {
                 source: remote.to_string(),
                 // `Get-SmbMapping` 只列 SMB 映射，类型没有别的可能。
                 fs_type: "smb".to_string(),
+                // 这端还没读容量：`GetDiskFreeSpaceEx` 在死映射上会不会阻塞没测过，
+                // 不能拿猜的往上填。如实报「没有」，界面就不画环。
+                capacity: None,
             })
         })
         .collect()

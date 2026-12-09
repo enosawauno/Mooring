@@ -145,6 +145,8 @@ pub enum SystemEvent {
     Resumed,
     /// 挂载表条目消失，且不是本方动作。
     Vanished,
+    /// 挂载表里又出现了配置路径，且不是本方动作。
+    Appeared,
 }
 
 /// 事件。四类来源分开，避免把平台返回的结果与人的操作混成一个枚举值。
@@ -348,6 +350,11 @@ impl Machine {
             (State::Adrift, Event::System(SystemEvent::Vanished)) => {
                 // 计数不清零：卷消失不是恢复的证据。
                 actions.push(Action::ProbeAfter(self.policy.backoff(self.fails.max(1))));
+                State::Adrift
+            }
+            (State::Adrift, Event::System(SystemEvent::Appeared)) => {
+                // 路径又出现了：先探一次。探通且卷在，就能直接回已挂载，不用等退避到点。
+                actions.push(Action::ProbeNow);
                 State::Adrift
             }
             (State::Adrift, Event::System(SystemEvent::Resumed)) => {

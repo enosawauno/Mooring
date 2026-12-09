@@ -242,6 +242,7 @@ fn entry(mountpoint: &str) -> MountEntry {
         mountpoint: Path::new(mountpoint).to_path_buf(),
         source: r"\\nas\media".to_string(),
         fs_type: "smb".to_string(),
+        capacity: None,
     }
 }
 

@@ -68,7 +68,7 @@ impl Default for MacPlatform {
 
 impl Platform for MacPlatform {
     fn probe(&self, target: &Target<'_>, timeout: Duration) -> ProbeOutcome {
-        smbutil::probe(target, timeout)
+        soften_auth(smbutil::probe(target, timeout), self.credentials_for(target.host).is_some())
     }
 
     fn mount(&self, target: &Target<'_>, timeout: Duration) -> MountOutcome {
@@ -86,5 +86,40 @@ impl Platform for MacPlatform {
 
     fn watch(&self) -> Box<dyn EventSource> {
         Box::new(watch::InterfaceWatcher::new())
+    }
+}
+
+/// `smbutil -N` 只肯用系统钥匙串。钥匙串里那条记录可能属于**另一个账号**
+/// （访达连过一次留下的「无用户账户」），于是认证被拒——但这只证明服务器在应答，
+/// 不能证明凭据文件里的密码不对。库里有自己的密码时，把判定交给挂载那一步。
+fn soften_auth(outcome: ProbeOutcome, has_credentials: bool) -> ProbeOutcome {
+    if has_credentials && matches!(outcome, ProbeOutcome::AuthRejected) {
+        ProbeOutcome::Ok
+    } else {
+        outcome
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_credentials_soften_a_keychain_auth_rejection() {
+        assert_eq!(soften_auth(ProbeOutcome::AuthRejected, true), ProbeOutcome::Ok);
+    }
+
+    #[test]
+    fn without_credentials_an_auth_rejection_stays_an_auth_rejection() {
+        assert_eq!(
+            soften_auth(ProbeOutcome::AuthRejected, false),
+            ProbeOutcome::AuthRejected
+        );
+    }
+
+    #[test]
+    fn other_outcomes_are_not_touched() {
+        assert_eq!(soften_auth(ProbeOutcome::HostDown, true), ProbeOutcome::HostDown);
+        assert_eq!(soften_auth(ProbeOutcome::Ok, true), ProbeOutcome::Ok);
     }
 }

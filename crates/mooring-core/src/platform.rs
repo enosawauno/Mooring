@@ -97,6 +97,18 @@ impl UnmountOutcome {
     }
 }
 
+/// 挂载点的容量，单位字节。
+///
+/// 读不到就不带，**不给 0**：0 会被界面画成一个空圆环，看起来像「盘是空的」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capacity {
+    /// 总量。
+    pub total: u64,
+    /// 当前账户可用的余量。取 `bavail` 那一类，不取 `bfree`：后者含着 root 预留，
+    /// 报给用户会比实际能用到的多。
+    pub free: u64,
+}
+
 /// 挂载表里的一行。只描述看到的事实。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MountEntry {
@@ -106,6 +118,8 @@ pub struct MountEntry {
     pub source: String,
     /// 文件系统类型（`smbfs` / `nfs` / `apfs` …）。
     pub fs_type: String,
+    /// 容量。平台这端没读到就是 `None`，读不到不等于 0。
+    pub capacity: Option<Capacity>,
 }
 
 /// 表里有没有这个挂载点。
@@ -118,11 +132,22 @@ pub struct MountEntry {
 /// 为什么必须解父目录：内核报的是真实路径，配置里写的常是软链那一条（`/var` 与
 /// `/private/var` 这类）。按字符串比会判成「没挂载」，接着去挂一次，而它好好挂着。
 pub fn mount_present(entries: &[MountEntry], mountpoint: &Path) -> bool {
+    entry_at(entries, mountpoint).is_some()
+}
+
+/// 挂载点当下的容量。表里没有这条、或这端没读到，都返回 `None`。
+///
+/// 与 `mount_present` 共用一条匹配规则：两处各写一份，迟早会在软链那条路径上分叉。
+pub fn capacity_at(entries: &[MountEntry], mountpoint: &Path) -> Option<Capacity> {
+    entry_at(entries, mountpoint).and_then(|entry| entry.capacity)
+}
+
+fn entry_at<'a>(entries: &'a [MountEntry], mountpoint: &Path) -> Option<&'a MountEntry> {
     let want = normalize(mountpoint);
     let want: Vec<_> = want.components().collect();
     entries
         .iter()
-        .any(|entry| entry.mountpoint.components().eq(want.iter().copied()))
+        .find(|entry| entry.mountpoint.components().eq(want.iter().copied()))
 }
 
 fn normalize(path: &Path) -> PathBuf {

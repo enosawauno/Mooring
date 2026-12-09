@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::platform::{MountOutcome, ProbeOutcome, Target, UnmountOutcome};
+use crate::platform::{Capacity, MountOutcome, ProbeOutcome, Target, UnmountOutcome};
 use crate::state::{
     Action, Event, Intent, Machine, Observation, Policy, State, SystemEvent, TeardownOutcome,
     Timeline, UserAction,
@@ -117,6 +117,8 @@ struct Slot {
     acting: bool,
     /// 上一次从挂载表看到的样子。挂载前要不要先清障，就按这个判。
     mounted: bool,
+    /// 上一次从挂载表读到的容量。表没读到就是 `None`。
+    capacity: Option<Capacity>,
     /// 从这个进程启动起，实际派出去的探针数。
     ///
     /// 光看状态分不出「一直在探、每次都成功」和「压根没探」——两小时长跑里这正是
@@ -162,32 +164,41 @@ impl Scheduler {
         policies: Vec<Policy>,
         intent: impl Fn(&Goal) -> Intent,
     ) -> Self {
+        Self::restore_with_prev(goals, policies, intent, |_| None)
+    }
+
+    /// 同上，但允许带上「这些目标上一次是什么状态」。
+    ///
+    /// 配置里多一条共享就要整机重建时，没有这一格，所有健康目标都会先退回初态，界面上
+    /// 一片红再逐个变绿；`Snagged` 更糟——它本该只有用户动作能离开，重建会把它重新拖进
+    /// 巡检，等于替用户把「停手等人」改成了「继续自动试」。
+    pub fn restore_with_prev(
+        goals: Vec<Goal>,
+        policies: Vec<Policy>,
+        intent: impl Fn(&Goal) -> Intent,
+        prev: impl Fn(&Goal) -> Option<State>,
+    ) -> Self {
         let slots = goals
             .iter()
             .enumerate()
             .map(|(index, goal)| {
                 let policy = policies.get(index).copied().unwrap_or(DEFAULT_POLICY);
-                match intent(goal) {
-                    Intent::Mounted => Slot {
-                        machine: Machine::new(State::Adrift, policy),
-                        next_probe: Some(Tick::ZERO),
-                        probing: false,
-                        acting: false,
-                        mounted: false,
-                        probes: 0,
-                        last: None,
-                        last_ms: None,
-                    },
-                    Intent::Unmounted => Slot {
-                        machine: Machine::new(State::Unmoored, policy),
-                        next_probe: None,
-                        probing: false,
-                        acting: false,
-                        mounted: false,
-                        probes: 0,
-                        last: None,
-                        last_ms: None,
-                    },
+                // 意图优先：意图表说是解缆，就停在解缆，哪怕上一个引擎还停在已挂载。
+                let state = match intent(goal) {
+                    Intent::Unmounted => State::Unmoored,
+                    Intent::Mounted => prev(goal).unwrap_or(State::Adrift),
+                };
+                Slot {
+                    machine: Machine::new(state, policy),
+                    // 不参与巡检的状态不能排探测，否则「停手等人」会被改回自动重试。
+                    next_probe: if state.is_polled() { Some(Tick::ZERO) } else { None },
+                    probing: false,
+                    acting: false,
+                    mounted: false,
+                    capacity: None,
+                    probes: 0,
+                    last: None,
+                    last_ms: None,
                 }
             })
             .collect();
@@ -274,9 +285,22 @@ impl Scheduler {
             self.slots[index].mounted = seen;
             if was && !seen && !self.slots[index].acting {
                 out.extend(self.apply(id, Event::System(SystemEvent::Vanished), now));
+            } else if !was && seen && !self.slots[index].acting {
+                out.extend(self.apply(id, Event::System(SystemEvent::Appeared), now));
             }
         }
         out
+    }
+
+    /// 记下这一轮从挂载表读到的容量。
+    ///
+    /// 与 `on_table` 分开传，是因为两者来源不同：在不在必须逐目标判，容量本来就是整表一次
+    /// 读完的。表读不到时调用方传空，槽位里的旧值随之清掉——拿上一次的容量继续画，
+    /// 盘上发生了什么就再没人知道了。
+    pub fn set_capacity(&mut self, caps: &[Option<Capacity>]) {
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            slot.capacity = caps.get(index).copied().flatten();
+        }
     }
 
     /// 走一轮：把到点的目标推进到「探针已发出」或「本轮不必探」。
@@ -369,6 +393,15 @@ impl Scheduler {
         out
     }
 
+    /// 各目标此刻停在哪，按 `(主机, 共享)` 对齐。换引擎时带过去用，界面不读它。
+    pub fn states(&self) -> Vec<(String, String, State)> {
+        self.goals
+            .iter()
+            .zip(&self.slots)
+            .map(|(goal, slot)| (goal.host.clone(), goal.share.clone(), slot.machine.state()))
+            .collect()
+    }
+
     /// 给界面看的一份快照。只读，不触发任何探测。
     pub fn snapshot(&self) -> Vec<Entry> {
         self.slots
@@ -380,6 +413,7 @@ impl Scheduler {
                 fails: slot.machine.fails(),
                 auths: slot.machine.auths(),
                 mounted: slot.mounted,
+                capacity: slot.capacity,
                 next_probe: slot.next_probe,
                 busy: slot.probing || slot.acting,
                 probes: slot.probes,
@@ -510,6 +544,8 @@ pub struct Entry {
     pub fails: u32,
     pub auths: u32,
     pub mounted: bool,
+    /// 挂载表里读到的容量。表没读到、或平台这端还没接，就是 `None`。
+    pub capacity: Option<Capacity>,
     pub next_probe: Option<Tick>,
     pub busy: bool,
     /// 从进程启动起派出去过几次探针。用来分辨「一直探、每次都好」与「压根没探」。

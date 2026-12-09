@@ -25,7 +25,7 @@ use crate::platform::{
     WatchEvent, PROBE_CONCURRENCY_GLOBAL,
 };
 use crate::scheduler::{Command, Entry, Goal, Scheduler, TargetId, Tick};
-use crate::state::{Intent, Policy, SystemEvent, Timeline, UserAction};
+use crate::state::{Intent, Policy, State, SystemEvent, Timeline, UserAction};
 
 /// 记账：时间线、告警、用户意图。
 ///
@@ -88,7 +88,7 @@ impl<P: Platform + 'static> Engine<P> {
         recorder: Arc<dyn Recorder>,
     ) -> Self {
         let policies = vec![policy; goals.len()];
-        Engine::build(platform, goals, policies, recorder, |_| Intent::Mounted)
+        Engine::build(platform, goals, policies, recorder, |_| Intent::Mounted, |_| None)
     }
 
     /// 起一个引擎，并沿用上次落盘的用户意图。
@@ -103,7 +103,7 @@ impl<P: Platform + 'static> Engine<P> {
         intents: &crate::store::Intents,
     ) -> Self {
         let policies = vec![policy; goals.len()];
-        Engine::build(platform, goals, policies, recorder, |goal| intents.of(goal))
+        Engine::build(platform, goals, policies, recorder, |goal| intents.of(goal), |_| None)
     }
 
     /// 每个目标带自己的间隔档，并沿用上次落盘的意图。配置是逐目标写间隔的，走这条。
@@ -114,7 +114,22 @@ impl<P: Platform + 'static> Engine<P> {
         recorder: Arc<dyn Recorder>,
         intents: &crate::store::Intents,
     ) -> Self {
-        Engine::build(platform, goals, policies, recorder, |goal| intents.of(goal))
+        Engine::build(platform, goals, policies, recorder, |goal| intents.of(goal), |_| None)
+    }
+
+    /// 同上，并带上各目标上一个引擎里停在哪个状态。
+    ///
+    /// 配置里改一条就要重建引擎，重建不等于所有目标都掉线了。没有这一格，健康目标会先
+    /// 退回初态闪一下红，`Snagged` 还会被重新拖进巡检。
+    pub fn start_with_prev(
+        platform: P,
+        goals: Vec<Goal>,
+        policies: Vec<Policy>,
+        recorder: Arc<dyn Recorder>,
+        intents: &crate::store::Intents,
+        prev: impl Fn(&Goal) -> Option<State>,
+    ) -> Self {
+        Engine::build(platform, goals, policies, recorder, |goal| intents.of(goal), prev)
     }
 
     fn build(
@@ -123,10 +138,11 @@ impl<P: Platform + 'static> Engine<P> {
         policies: Vec<Policy>,
         recorder: Arc<dyn Recorder>,
         intent: impl Fn(&Goal) -> Intent,
+        prev: impl Fn(&Goal) -> Option<State>,
     ) -> Self {
         let ctx = Arc::new(Ctx {
             platform: Arc::new(platform),
-            sched: Mutex::new(Scheduler::restore_with(goals, policies, intent)),
+            sched: Mutex::new(Scheduler::restore_with_prev(goals, policies, intent, prev)),
             recorder,
         });
         let (tx, rx) = channel();
@@ -154,6 +170,11 @@ impl<P: Platform + 'static> Engine<P> {
     /// 界面用：一份快照，不触发探测。
     pub fn snapshot(&self) -> Vec<Entry> {
         lock(&self.ctx.sched).snapshot()
+    }
+
+    /// 各目标此刻停在哪。换引擎时带过去，免得好好的目标先闪一下红。
+    pub fn states(&self) -> Vec<(String, String, State)> {
+        lock(&self.ctx.sched).states()
     }
 
     /// 用户动作：解缆、重试、停用、处理完阻塞。
@@ -300,6 +321,13 @@ fn round<P: Platform>(ctx: &Arc<Ctx<P>>, now: Tick, table: Option<&[MountEntry]>
     // 先取出来，再可变借用：闭包里不能再借 `sched`。
     let previous = sched.snapshot();
     let mounts: Vec<_> = sched.goals().iter().map(|g| g.mountpoint.clone()).collect();
+    // 容量与「在不在」同源：都来自这一份表。区别是前者整表扫一遍就够，后者要逐目标比。
+    // 表读不到时一律传空，让槽位里的旧容量跟着清掉，不拿上一次的数继续画。
+    let caps: Vec<_> = mounts
+        .iter()
+        .map(|path| table.and_then(|entries| platform::capacity_at(entries, path)))
+        .collect();
+    sched.set_capacity(&caps);
     let mut out = sched.on_table(now, |id| match table {
         // 比较规则走核心层那一份，不要在这里自己写 `==`：内核报的是真实路径，配置里写的
         // 常是软链那一条，直接比会把挂着的卷判成没挂，然后去挂一个已经挂着的挂载点。

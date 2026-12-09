@@ -18,6 +18,7 @@ fn entry(mountpoint: &str) -> MountEntry {
         mountpoint: mountpoint.into(),
         source: "//user@host/share".into(),
         fs_type: "smbfs".into(),
+        capacity: None,
     }
 }
 
@@ -75,6 +76,7 @@ fn mount_present_follows_a_symlinked_parent() {
         mountpoint: canonical.join("share"),
         source: "//user@host/share".into(),
         fs_type: "smbfs".into(),
+        capacity: None,
     }];
 
     assert!(

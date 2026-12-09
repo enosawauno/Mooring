@@ -118,7 +118,12 @@ pub fn mount(
     }
 
     // `-N` 不弹密码框，走钥匙串里的条目；无人值守时不会挂在那里等输入。
-    let url = format!("//{}@{}/{}", target.username, target.host, target.share);
+    let url = format!(
+        "//{}@{}/{}",
+        target.username,
+        target.host,
+        encode_share(target.share)
+    );
     let mut cmd = Command::new(MOUNT_SMBFS);
     cmd.arg("-N").arg(&url).arg(target.mountpoint);
 
@@ -140,7 +145,7 @@ fn mount_with_helper(
     password: &str,
     timeout: Duration,
 ) -> MountOutcome {
-    let url = format!("smb://{}/{}", target.host, target.share);
+    let url = format!("smb://{}/{}", target.host, encode_share(target.share));
     let payload = helper_payload(&url, user, password, target.mountpoint);
 
     let mut cmd = Command::new(helper);
@@ -149,7 +154,12 @@ fn mount_with_helper(
         RunResult::Hung => MountOutcome::Timeout,
         RunResult::Done { code, stderr, .. } => match code {
             0 => MountOutcome::Ok,
-            HELPER_AUTH => MountOutcome::AuthRejected,
+            HELPER_AUTH => {
+                if !stderr.trim().is_empty() {
+                    eprintln!("凭据被拒：{}", stderr.trim());
+                }
+                MountOutcome::AuthRejected
+            }
             _ => {
                 if !stderr.trim().is_empty() {
                     eprintln!("带凭据挂载失败：{}", stderr.trim());
@@ -182,10 +192,23 @@ pub fn classify_mount(code: i32, stderr: &str) -> MountOutcome {
     }
 }
 
-/// 卸载。
+/// 卸载。`-f` 只给死挂载用：它会直接切断文件系统，正在写入的文件可能丢数据。
 pub fn unmount(mountpoint: &Path, timeout: Duration) -> UnmountOutcome {
+    unmount_with(mountpoint, timeout, true)
+}
+
+/// 普通卸载，不加强制。把现有挂载挪到托管路径时用它：那是用户还在用的卷，
+/// 卸不掉就应当失败并让人先关掉文件，而不是替他打断写入。
+pub fn unmount_soft(mountpoint: &Path, timeout: Duration) -> UnmountOutcome {
+    unmount_with(mountpoint, timeout, false)
+}
+
+fn unmount_with(mountpoint: &Path, timeout: Duration, force: bool) -> UnmountOutcome {
     let mut cmd = Command::new(UMOUNT);
-    cmd.arg("-f").arg(mountpoint);
+    if force {
+        cmd.arg("-f");
+    }
+    cmd.arg(mountpoint);
 
     match run_with_deadline(&mut cmd, timeout) {
         RunResult::Hung => UnmountOutcome::Timeout,
@@ -206,5 +229,49 @@ pub fn classify_umount(code: i32, stderr: &str) -> UnmountOutcome {
         UnmountOutcome::AlreadyGone
     } else {
         UnmountOutcome::Failed
+    }
+}
+
+/// 共享名放进 URL 前按路径段编码。
+///
+/// 空格不是合法的 URL 字符：`CFURLCreateWithString` 遇到未编码的空格会判整条 URL 无效，
+/// 挂载直接失败。中文、`#`、`?`、`%` 同理。只保留 unreserved 字符，其余按 UTF-8 字节转义。
+pub fn encode_share(share: &str) -> String {
+    let mut out = String::with_capacity(share.len());
+    for byte in share.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(*byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spaces_in_share_names_are_encoded() {
+        assert_eq!(encode_share("Ultrastar SN640"), "Ultrastar%20SN640");
+        assert_eq!(encode_share("SN 640"), "SN%20640");
+    }
+
+    #[test]
+    fn plain_share_names_are_left_alone() {
+        assert_eq!(encode_share("TestRange"), "TestRange");
+        assert_eq!(encode_share("media-2024_v1.2"), "media-2024_v1.2");
+    }
+
+    #[test]
+    fn chinese_share_names_encode_as_utf8_bytes() {
+        assert_eq!(encode_share("机械存储池"), "%E6%9C%BA%E6%A2%B0%E5%AD%98%E5%82%A8%E6%B1%A0");
+    }
+
+    #[test]
+    fn reserved_characters_are_escaped() {
+        assert_eq!(encode_share("a#b?c%"), "a%23b%3Fc%25");
     }
 }

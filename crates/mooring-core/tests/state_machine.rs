@@ -193,6 +193,14 @@ fn from_snagged_and_unmoored() {
 // ── 八条不变量 ────────────────────────────────────────────────────────
 
 #[test]
+fn an_appearing_mount_probes_immediately() {
+    let mut m = machine(State::Adrift);
+    let outcome = m.apply(sys(SystemEvent::Appeared));
+    assert_eq!(outcome.to, State::Adrift);
+    assert_eq!(outcome.actions, vec![Action::ProbeNow]);
+}
+
+#[test]
 fn stalled_states_have_no_automatic_out_edges() {
     let automatic = vec![
         probe(ProbeOutcome::Ok),
@@ -205,6 +213,7 @@ fn stalled_states_have_no_automatic_out_edges() {
         sys(SystemEvent::NetworkChanged),
         sys(SystemEvent::Resumed),
         sys(SystemEvent::Vanished),
+        sys(SystemEvent::Appeared),
     ];
     for state in [State::Snagged, State::Unmoored] {
         for event in &automatic {

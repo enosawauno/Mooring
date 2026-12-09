@@ -14,7 +14,7 @@ pub mod store;
 pub use engine::{Engine, Recorder, Silent};
 pub use store::{FileRecorder, Intents};
 pub use platform::{
-    EventPoll, EventSource, MountEntry, MountOutcome, Platform, ProbeOutcome, Target,
+    Capacity, EventPoll, EventSource, MountEntry, MountOutcome, Platform, ProbeOutcome, Target,
     UnmountOutcome, WatchEvent,
 };
 pub use scheduler::{Command, Entry, Goal, Scheduler, TargetId, Tick};

@@ -153,6 +153,8 @@ mod tests {
             interval: 15,
             auto_mount: true,
             intent: "mounted".into(),
+            total_bytes: None,
+            free_bytes: None,
         }
     }
 

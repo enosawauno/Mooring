@@ -14,15 +14,16 @@ use std::time::{Duration, Instant};
 use mooring_core::engine::{Engine, Recorder, Silent};
 use mooring_core::store::{FileRecorder, Intents};
 use mooring_core::{
-    Entry, EventPoll, EventSource, Goal, Interval, Intent, MountEntry, MountOutcome, Platform,
-    Policy, ProbeOutcome, State, SystemEvent, TargetId, Timeline, UnmountOutcome, UserAction,
-    WatchEvent,
+    Capacity, Entry, EventPoll, EventSource, Goal, Interval, Intent, MountEntry, MountOutcome,
+    Platform, Policy, ProbeOutcome, State, SystemEvent, TargetId, Timeline, UnmountOutcome,
+    UserAction, WatchEvent,
 };
 
 /// 假平台。挂载状态自己记，`list_mounts` 按它回答——这样状态机那条「卷在不在」的路
 /// 也走真的。
 struct Fake {
     mountpoint: PathBuf,
+    capacity: Option<Capacity>,
     mounted: AtomicBool,
     probes: AtomicUsize,
     probe_delay: Duration,
@@ -32,6 +33,7 @@ impl Fake {
     fn new(mountpoint: &str, probe_delay: Duration) -> Self {
         Fake {
             mountpoint: PathBuf::from(mountpoint),
+            capacity: None,
             mounted: AtomicBool::new(false),
             probes: AtomicUsize::new(0),
             probe_delay,
@@ -68,6 +70,7 @@ impl Platform for Fake {
                 mountpoint: self.mountpoint.clone(),
                 source: r"\\nas\media".to_string(),
                 fs_type: "smb".to_string(),
+                capacity: self.capacity,
             }])
         } else {
             Some(Vec::new())
@@ -385,6 +388,7 @@ impl Platform for Fixed {
                 mountpoint: self.mountpoint.clone(),
                 source: r"\\nas\media".to_string(),
                 fs_type: "smbfs".to_string(),
+                capacity: None,
             }])
         } else {
             Some(Vec::new())
@@ -519,4 +523,93 @@ impl Platform for Two {
     fn watch(&self) -> Box<dyn EventSource> {
         self.0.watch()
     }
+}
+
+// ── 换引擎不等于目标掉线 ──────────────────────────────────────────────
+
+/// 改配置会重建引擎，但没改动的目标不该因此重来一遍。没有这一格，界面上会先闪一片红。
+#[test]
+fn a_rebuild_keeps_a_healthy_target_where_it_was() {
+    let dir = std::env::temp_dir().join(format!("mooring-engine-rebuild-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let intents = Intents::load(&dir);
+
+    let fake = Arc::new(Fake::new("/mnt/media", Duration::ZERO));
+    fake.mounted.store(true, Ordering::SeqCst);
+    let engine = Engine::start_with_prev(
+        Shared(Arc::clone(&fake)),
+        vec![goal("nas", "/mnt/media")],
+        vec![Policy::new(Interval::Secs15)],
+        Arc::new(Silent),
+        &intents,
+        |_| Some(State::Moored),
+    );
+
+    assert_eq!(
+        engine.snapshot()[0].state,
+        State::Moored,
+        "换引擎之前是绿的，换完不该先退回脱缆"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `Snagged` 只有用户动作能离开。重建把它拖回巡检，等于替用户把「停手等人」改成了
+/// 「继续自动试」——那条不变量在热重载这条路上也得成立。
+#[test]
+fn a_snagged_target_is_not_dragged_back_into_probing_by_a_rebuild() {
+    let dir = std::env::temp_dir().join(format!("mooring-engine-snagged-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let intents = Intents::load(&dir);
+
+    let fake = Arc::new(Fake::new("/mnt/media", Duration::ZERO));
+    let engine = Engine::start_with_prev(
+        Shared(Arc::clone(&fake)),
+        vec![goal("nas", "/mnt/media")],
+        vec![Policy::new(Interval::Secs15)],
+        Arc::new(Silent),
+        &intents,
+        |_| Some(State::Snagged),
+    );
+
+    thread::sleep(Duration::from_millis(150));
+    assert_eq!(engine.snapshot()[0].state, State::Snagged);
+    assert_eq!(fake.probes(), 0, "卡住的目标不该被重建拉回自动重试");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 容量随表进快照，也随表一起消失。
+///
+/// 这一条锁的是「读不到就是没有」：挂载表空掉之后，槽位里不许留着上一次的容量，
+/// 否则界面会拿一个旧数字继续画环，盘上后来发生的事就再没人知道。
+#[test]
+fn capacity_follows_the_mount_table() {
+    let mut fake = Fake::new("/mnt/media", Duration::ZERO);
+    fake.capacity = Some(Capacity {
+        total: 4_000,
+        free: 1_000,
+    });
+    let fake = Arc::new(fake);
+    let engine = Engine::start(
+        Shared(Arc::clone(&fake)),
+        vec![goal("nas", "/mnt/media")],
+        Policy::new(Interval::Secs15),
+        Arc::new(Silent),
+    );
+
+    assert!(
+        wait_until(&engine, Duration::from_secs(2), |entries| {
+            entries[0].capacity == Some(Capacity { total: 4_000, free: 1_000 })
+        }),
+        "挂上之后容量应当出现在快照里，实际 {:?}",
+        engine.snapshot()
+    );
+
+    engine.user(TargetId(0), UserAction::Unmount);
+    assert!(
+        wait_until(&engine, Duration::from_millis(800), |entries| {
+            entries[0].capacity.is_none()
+        }),
+        "卸载之后表里没有这条，容量必须跟着消失，实际 {:?}",
+        engine.snapshot()
+    );
 }

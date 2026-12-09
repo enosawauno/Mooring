@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use mooring_core::{
-    EventPoll, EventSource, MountEntry, MountOutcome, Platform, ProbeOutcome, Target,
+    Capacity, EventPoll, EventSource, MountEntry, MountOutcome, Platform, ProbeOutcome, Target,
     UnmountOutcome, WatchEvent,
 };
 use mooring_core::platform::timeout;
@@ -173,4 +173,36 @@ fn drained_source_closes_instead_of_idling_forever() {
     let platform = FakePlatform::with_events(None, Vec::new());
     let source = platform.watch();
     assert_eq!(source.poll(Duration::from_secs(1)), EventPoll::Closed);
+}
+
+/// 容量是「有就带、没有就没有」。
+///
+/// 三条一起锁：表里有这条且带容量就返回它；同样的路径但没带容量必须返回 `None`；
+/// 表里根本没有这条也返回 `None`。中间那条最要紧——退回 0 会被界面画成一个空环。
+#[test]
+fn capacity_is_none_when_the_entry_does_not_carry_one() {
+    let mp = Path::new("/Volumes/example");
+    let full = vec![MountEntry {
+        mountpoint: mp.into(),
+        source: "//nas/example".into(),
+        fs_type: "smbfs".into(),
+        capacity: Some(Capacity {
+            total: 9_000,
+            free: 1_500,
+        }),
+    }];
+    assert_eq!(
+        mooring_core::platform::capacity_at(&full, mp),
+        Some(Capacity {
+            total: 9_000,
+            free: 1_500
+        })
+    );
+
+    let bare = vec![MountEntry {
+        capacity: None,
+        ..full[0].clone()
+    }];
+    assert_eq!(mooring_core::platform::capacity_at(&bare, mp), None);
+    assert_eq!(mooring_core::platform::capacity_at(&[], mp), None);
 }

@@ -34,6 +34,11 @@ pub struct TargetView {
     pub interval: u64,
     pub auto_mount: bool,
     pub intent: String,
+    /// 挂载点总量（字节）。读不到为 `None`——界面据此决定画不画容量环，
+    /// 不能拿 0 顶上：0 会画成一个空环，看起来像盘是空的。
+    pub total_bytes: Option<u64>,
+    /// 当前账户可用的余量（字节）。
+    pub free_bytes: Option<u64>,
 }
 
 /// 一份快照。
@@ -150,7 +155,7 @@ pub fn target_view(
         label: meta.share.clone(),
         host: meta.host.clone(),
         share: meta.share.clone(),
-        mount: meta.mount.clone(),
+        mount: crate::config_write::display_mountpoint(&meta.mount),
         user: meta.user.clone(),
         state: state_name(entry.state).to_string(),
         fails: entry.fails,
@@ -165,6 +170,8 @@ pub fn target_view(
         interval: meta.interval,
         auto_mount: meta.auto_mount,
         intent: intent_name(intent).to_string(),
+        total_bytes: entry.capacity.map(|c| c.total),
+        free_bytes: entry.capacity.map(|c| c.free),
     }
 }
 
