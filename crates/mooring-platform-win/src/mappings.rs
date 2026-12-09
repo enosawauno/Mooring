@@ -31,10 +31,10 @@ const SCRIPT: &str = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; \
 ///
 /// `None` 与「空表」必须分开：读不到时返回空表，调用方会以为「全都掉了」并发起一轮重挂。
 pub fn read() -> Option<Vec<MountEntry>> {
-    let output = Command::new(POWERSHELL)
-        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
-        .output()
-        .ok()?;
+    let mut command = Command::new(POWERSHELL);
+    command.args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT]);
+    crate::process::quiet(&mut command);
+    let output = command.output().ok()?;
     if !output.status.success() {
         return None;
     }

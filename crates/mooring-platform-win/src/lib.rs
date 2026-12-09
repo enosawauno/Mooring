@@ -13,6 +13,7 @@
 pub mod connect;
 pub mod identity;
 pub mod mappings;
+pub mod process;
 pub mod watch;
 pub mod negotiate;
 

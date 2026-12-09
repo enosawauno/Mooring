@@ -11,10 +11,10 @@ const KEY: &str = r"HKLM\SOFTWARE\Microsoft\Cryptography";
 
 /// 平台序列号。
 pub fn machine_id() -> Option<String> {
-    let out = Command::new("reg")
-        .args(["query", KEY, "/v", "MachineGuid"])
-        .output()
-        .ok()?;
+    let mut command = Command::new("reg");
+    command.args(["query", KEY, "/v", "MachineGuid"]);
+    crate::process::quiet(&mut command);
+    let out = command.output().ok()?;
     if !out.status.success() {
         return None;
     }
