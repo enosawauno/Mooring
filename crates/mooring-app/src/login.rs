@@ -9,6 +9,9 @@
 use std::path::PathBuf;
 
 /// 与 `tauri.conf.json` 里的 identifier 同一个，便于用户认出来是谁写的。
+///
+/// 只有 LaunchAgent 用得上它；Windows 那边认的是 `Run` 键下的值名。
+#[cfg(target_os = "macos")]
 pub const LABEL: &str = "dev.mooring.app";
 
 fn executable() -> Result<PathBuf, String> {

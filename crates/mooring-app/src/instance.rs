@@ -47,12 +47,23 @@ mod platform {
     extern "system" {
         fn CreateMutexW(attributes: *mut core::ffi::c_void, owner: i32, name: *const u16) -> HANDLE;
         fn GetLastError() -> u32;
+        fn CloseHandle(handle: HANDLE) -> i32;
     }
 
     const ERROR_ALREADY_EXISTS: u32 = 183;
 
     pub struct Guard {
-        _handle: HANDLE,
+        handle: HANDLE,
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            // 必须显式关：句柄不像文件描述符那样随对象析构自动释放，不关就等于进程
+            // 活多久锁就占多久——退出后重开会被自己上一次的锁挡在门外。
+            unsafe {
+                CloseHandle(self.handle);
+            }
+        }
     }
 
     pub fn acquire(_path: &Path) -> Option<Guard> {
@@ -68,7 +79,7 @@ mod platform {
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
             return None;
         }
-        Some(Guard { _handle: handle })
+        Some(Guard { handle })
     }
 }
 
@@ -87,8 +98,15 @@ mod tests {
         let first = acquire(&path);
         assert!(first.is_some(), "第一个实例应当拿到锁");
         assert!(acquire(&path).is_none(), "第二个实例应当被拒绝");
-
         drop(first);
-        assert!(acquire(&path).is_some(), "前一个退出后应当能再拿到");
+
+        // 反复拿放：锁必须随 Guard 释放。Windows 上句柄不显式关就不会释放，
+        // 这条在那边表现为「退出之后重开，被自己上一次的锁挡在门外」。
+        for round in 1..=2 {
+            let again = acquire(&path);
+            assert!(again.is_some(), "第 {round} 轮：上一个释放后应当能再拿到");
+            assert!(acquire(&path).is_none(), "第 {round} 轮：仍然只许一个");
+            drop(again);
+        }
     }
 }
