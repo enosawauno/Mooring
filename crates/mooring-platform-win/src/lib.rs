@@ -12,14 +12,14 @@
 
 pub mod connect;
 pub mod mappings;
+pub mod watch;
 pub mod negotiate;
 
 use std::path::Path;
 use std::time::Duration;
 
 use mooring_core::{
-    EventPoll, EventSource, MountEntry, MountOutcome, Platform, ProbeOutcome, Target,
-    UnmountOutcome,
+    EventSource, MountEntry, MountOutcome, Platform, ProbeOutcome, Target, UnmountOutcome,
 };
 
 /// 平台标识，供日志与诊断区分来源，避免两端日志混在一起排查。
@@ -64,15 +64,8 @@ impl Platform for WindowsPlatform {
     }
 
     /// 未接。Windows 上还没有不打扰用户的接口变化来源，如实报关闭，让调用方退化为纯轮询。
+    /// 网络接口变化的事件源。注册不上就如实报 `Closed`，由上层退化为纯轮询。
     fn watch(&self) -> Box<dyn EventSource> {
-        Box::new(NoEvents)
-    }
-}
-
-struct NoEvents;
-
-impl EventSource for NoEvents {
-    fn poll(&self, _wait: Duration) -> EventPoll {
-        EventPoll::Closed
+        Box::new(watch::InterfaceWatcher::new())
     }
 }

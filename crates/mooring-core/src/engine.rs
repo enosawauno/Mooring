@@ -14,14 +14,15 @@
 //! 界面只读快照。`snapshot` 拿锁取一份副本，不触发任何探测。
 
 use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::platform::{
-    self, MountEntry, MountOutcome, Platform, ProbeOutcome, UnmountOutcome,
-    PROBE_CONCURRENCY_GLOBAL,
+    self, EventPoll, EventSource, MountEntry, MountOutcome, Platform, ProbeOutcome, UnmountOutcome,
+    WatchEvent, PROBE_CONCURRENCY_GLOBAL,
 };
 use crate::scheduler::{Command, Entry, Goal, Scheduler, TargetId, Tick};
 use crate::state::{Intent, Policy, SystemEvent, Timeline, UserAction};
@@ -63,11 +64,19 @@ struct Ctx<P> {
     recorder: Arc<dyn Recorder>,
 }
 
-/// 引擎。持有主循环线程，`Drop` 时停掉。
+/// 守望线程每次最多等这么久。
+///
+/// 比巡检周期短得多：事件是「提个醒」，慢两秒不改变结论。也不能太长——`Drop` 时线程要靠
+/// 这个间隔回来看到停止标记，等十秒退出会让关闭看起来像卡住。
+const WATCH_POLL: Duration = Duration::from_secs(2);
+
+/// 引擎。持有主循环线程与守望线程，`Drop` 时都停掉。
 pub struct Engine<P: Platform> {
     ctx: Arc<Ctx<P>>,
     tx: Sender<Msg>,
     handle: Option<JoinHandle<()>>,
+    watch: Option<JoinHandle<()>>,
+    stop: Arc<AtomicBool>,
 }
 
 impl<P: Platform + 'static> Engine<P> {
@@ -124,10 +133,21 @@ impl<P: Platform + 'static> Engine<P> {
         let work = Arc::clone(&ctx);
         let sender = tx.clone();
         let handle = thread::spawn(move || run(work, rx, sender));
+
+        // 事件源在这里建、在线程里用：建的时候要 `&Platform`，而平台对象已经被包进
+        // `Arc` 交给主循环了。放在外面建一次，省得守望线程再借一次平台。
+        let stop = Arc::new(AtomicBool::new(false));
+        let source = ctx.platform.watch();
+        let watcher_stop = Arc::clone(&stop);
+        let watcher_tx = tx.clone();
+        let watch = thread::spawn(move || watch_loop(source, watcher_stop, watcher_tx));
+
         Engine {
             ctx,
             tx,
             handle: Some(handle),
+            watch: Some(watch),
+            stop,
         }
     }
 
@@ -149,9 +169,41 @@ impl<P: Platform + 'static> Engine<P> {
 
 impl<P: Platform> Drop for Engine<P> {
     fn drop(&mut self) {
+        // 先立停止标记再唤醒主循环：守望线程正卡在 `poll` 里，不立标记它要等满一个
+        // `WATCH_POLL` 才回来。
+        self.stop.store(true, Ordering::Relaxed);
         let _ = self.tx.send(Msg::Stop);
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
+        }
+        if let Some(handle) = self.watch.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// 守望线程：把平台事件翻成系统事件投进主循环。
+///
+/// 三种结果分开处理：有事件就投，`Idle` 继续等，`Closed` **直接退出线程**——那不是
+/// 「暂时没事」，是「这个平台没有事件源」，留在这里空转只会白烧 CPU，而巡检本来就按周期跑。
+fn watch_loop(source: Box<dyn EventSource>, stop: Arc<AtomicBool>, tx: Sender<Msg>) {
+    while !stop.load(Ordering::Relaxed) {
+        match source.poll(WATCH_POLL) {
+            EventPoll::Event(event) => {
+                // 卷消失不从这里走：事件源只知道「某个路径没了」，判定却要落到具体目标上，
+                // 投一条全局事件会让所有目标一起被算作「卷不见了」。那条边由主循环比对
+                // 挂载表得出来，比事件源准。
+                let system = match event {
+                    WatchEvent::NetworkChanged => SystemEvent::NetworkChanged,
+                    WatchEvent::Resumed => SystemEvent::Resumed,
+                    WatchEvent::VolumeVanished(_) => continue,
+                };
+                if tx.send(Msg::System(system)).is_err() {
+                    return;
+                }
+            }
+            EventPoll::Idle => {}
+            EventPoll::Closed => return,
         }
     }
 }

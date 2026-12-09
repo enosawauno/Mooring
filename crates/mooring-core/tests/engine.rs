@@ -16,6 +16,7 @@ use mooring_core::store::{FileRecorder, Intents};
 use mooring_core::{
     Entry, EventPoll, EventSource, Goal, Interval, Intent, MountEntry, MountOutcome, Platform,
     Policy, ProbeOutcome, State, SystemEvent, TargetId, Timeline, UnmountOutcome, UserAction,
+    WatchEvent,
 };
 
 /// 假平台。挂载状态自己记，`list_mounts` 按它回答——这样状态机那条「卷在不在」的路
@@ -397,6 +398,72 @@ impl Platform for Fixed {
 // ── 两个假平台的包装 ──────────────────────────────────────────────────
 //
 // `Engine::start` 拿走一个平台对象，而这两个用例要同时从外面看计数。
+
+/// 平台报「网络变了」，引擎得立刻重探，而不是等满一个巡检周期。
+///
+/// 这是事件源唯一的价值所在：没有它，一次插拔网线要等十几秒才被注意到。
+#[test]
+fn a_network_change_from_the_event_source_probes_right_away() {
+    let fake = Arc::new(Fake::new("/mnt/media", Duration::ZERO));
+    fake.mounted.store(true, Ordering::SeqCst);
+
+    // 留在作用域里：`Drop` 会停掉守望线程，提前丢掉就测不到它了。
+    let _engine = Engine::start(
+        Watched(Arc::clone(&fake)),
+        vec![goal("nas", "/mnt/media")],
+        Policy::new(Interval::Secs15),
+        Arc::new(Silent),
+    );
+
+    // 巡检周期是 15 秒，事件在几十毫秒内到。两秒内还没探第二次，就说明事件没被消费。
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && fake.probes() < 2 {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        fake.probes() >= 2,
+        "事件到了应当立刻重探；实际只探了 {} 次，说明守望线程没把事件送进来",
+        fake.probes()
+    );
+}
+
+/// 包装：除事件源外与原假平台一致。
+struct Watched(Arc<Fake>);
+
+impl Platform for Watched {
+    fn probe(&self, target: &mooring_core::Target<'_>, timeout: Duration) -> ProbeOutcome {
+        self.0.probe(target, timeout)
+    }
+    fn mount(&self, target: &mooring_core::Target<'_>, timeout: Duration) -> MountOutcome {
+        self.0.mount(target, timeout)
+    }
+    fn unmount(&self, mountpoint: &std::path::Path, timeout: Duration) -> UnmountOutcome {
+        self.0.unmount(mountpoint, timeout)
+    }
+    fn list_mounts(&self) -> Option<Vec<MountEntry>> {
+        self.0.list_mounts()
+    }
+    fn watch(&self) -> Box<dyn EventSource> {
+        Box::new(OneEvent(AtomicBool::new(false)))
+    }
+}
+
+/// 只报一次「网络变了」，之后如实等着。
+///
+/// 每次 `poll` 都要真的等一会儿：一个立刻返回 `Idle` 的实现会让守望线程空转，
+/// 那种行为在真实现里不存在。
+struct OneEvent(AtomicBool);
+
+impl EventSource for OneEvent {
+    fn poll(&self, wait: Duration) -> EventPoll {
+        if !self.0.swap(true, Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(20));
+            return EventPoll::Event(WatchEvent::NetworkChanged);
+        }
+        thread::sleep(wait);
+        EventPoll::Idle
+    }
+}
 
 struct Shared(Arc<Fake>);
 
