@@ -283,6 +283,11 @@ namespace Mooring.Setup
             tick.SetValue(System.Windows.Shapes.Shape.StrokeStartLineCapProperty, PenLineCap.Round);
             tick.SetValue(System.Windows.Shapes.Shape.StrokeEndLineCapProperty, PenLineCap.Round);
             tick.SetValue(System.Windows.Shapes.Shape.StrokeLineJoinProperty, PenLineJoin.Round);
+            // 这三行不能省：不钉住尺寸并关掉拉伸时，布局槽按几何包围盒收缩，
+            // 而几何坐标是绝对坐标（从 5.3 起），勾就整体往右下漂、还小一圈。
+            tick.SetValue(System.Windows.Shapes.Shape.StretchProperty, Stretch.None);
+            tick.SetValue(WidthProperty, 18.0);
+            tick.SetValue(HeightProperty, 18.0);
             tick.SetValue(VisibilityProperty, Visibility.Collapsed);
             tick.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
             tick.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);

@@ -113,6 +113,9 @@ fn build_windows(app: &mut tauri::App) -> tauri::Result<()> {
         .title("Mooring")
         .inner_size(940.0, 640.0)
         .min_inner_size(860.0, 560.0)
+        // 两个窗口都只在托盘里报到：任务栏是留给用户自己的程序的地方，常驻的挂载工具
+        // 不该占一格。托盘左键弹面板、右键出菜单，找得到入口。
+        .skip_taskbar(true)
         .visible(false)
         .build()?;
 
