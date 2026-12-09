@@ -1,6 +1,6 @@
 /*
  * Mooring 主题变量
- * 取自 Mooring 自己的设计规范（docs/design-tokens.md），值与那份文档同源。
+ * 取自 Mooring 自己的设计规范（files/internal/design-tokens.md），值与那份文档同源。
  * 两端共用：Tauri 前端直接引入；将来换 SwiftUI 壳时按同一组名字映射。
  *
  * 基调：近无彩的深色工具。95% 的面积由中性灰承担，颜色只用来标状态
