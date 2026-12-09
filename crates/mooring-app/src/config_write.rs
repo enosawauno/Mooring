@@ -23,6 +23,62 @@ pub struct Draft {
     pub auto_mount: bool,
 }
 
+/// Windows 的挂载点是盘符，用户经常只敲 `W`；平台层只认 `W:` / `W:\`。
+/// 写配置前补上冒号；macOS 的挂载点是路径，原样保留。
+pub(crate) fn normalize_mountpoint(value: &str) -> String {
+    let text = value.trim();
+    #[cfg(windows)]
+    {
+        let bytes = text.as_bytes();
+        if bytes.len() == 1 && bytes[0].is_ascii_alphabetic() {
+            return format!("{}:", (bytes[0] as char).to_ascii_uppercase());
+        }
+    }
+    text.to_string()
+}
+
+/// 界面上的写法：盘符只留字母，`W:` / `W:\` / `W:/` 都显示成 `W`。
+///
+/// 配置里必须保留冒号——平台层靠它把「盘符」与「相对目录」分开。这个函数只给显示用，
+/// 不要拿它的结果回写配置，否则下一次挂载会被判成「这不是盘符」。
+/// 路径原样返回：macOS 的挂载点是目录，不是盘符。
+pub(crate) fn display_mountpoint(value: &str) -> String {
+    let text = value.trim();
+    let mut chars = text.chars();
+    if let (Some(letter), Some(':')) = (chars.next(), chars.next()) {
+        if letter.is_ascii_alphabetic() && chars.all(|ch| ch == '\\' || ch == '/') {
+            return letter.to_string();
+        }
+    }
+    text.to_string()
+}
+
+/// 比较两个挂载点是不是同一个位置。
+fn mount_key(value: &str) -> String {
+    let normalized = normalize_mountpoint(value);
+    #[cfg(windows)]
+    {
+        normalized
+            .trim_end_matches(|ch| ch == '\\' || ch == '/')
+            .to_ascii_uppercase()
+    }
+    #[cfg(not(windows))]
+    {
+        normalized.trim_end_matches('/').to_string()
+    }
+}
+
+/// 把整份配置里能归一化的挂载点都补齐。Host 读配置时也走这一遍。
+pub(crate) fn normalize_config(config: &mut mooring_cli::Config) {
+    #[cfg(windows)]
+    for target in &mut config.targets {
+        let mount = normalize_mountpoint(&target.mountpoint.display().to_string());
+        target.mountpoint = mount.into();
+    }
+    #[cfg(not(windows))]
+    let _ = config;
+}
+
 /// 加一个共享。id 重复、字段为空、间隔不是两档都直接拒绝。
 pub fn add(path: &Path, draft: &Draft) -> Result<(), String> {
     let mut config = load(path)?;
@@ -37,17 +93,31 @@ pub fn add(path: &Path, draft: &Draft) -> Result<(), String> {
     if draft.host.trim().is_empty() || draft.share.trim().is_empty() {
         return Err("主机与共享名都要填".into());
     }
-    if draft.mountpoint.trim().is_empty() {
+    let interval = interval_of(draft.interval_secs)?;
+    let mountpoint = normalize_mountpoint(&draft.mountpoint);
+    if mountpoint.is_empty() {
         return Err("挂载点不能为空".into());
+    }
+    let key = mount_key(&mountpoint);
+    if let Some(other) = config
+        .targets
+        .iter()
+        .find(|target| mount_key(&target.mountpoint.display().to_string()) == key)
+    {
+        return Err(format!(
+            "挂载点 {} 已经被 {} 使用",
+            display_mountpoint(&mountpoint),
+            other.id
+        ));
     }
 
     config.targets.push(TargetConfig {
         id: id.to_string(),
         host: draft.host.trim().to_string(),
         share: draft.share.trim().to_string(),
-        mountpoint: draft.mountpoint.trim().into(),
+        mountpoint: mountpoint.into(),
         username: draft.username.trim().to_string(),
-        interval: interval_of(draft.interval_secs)?,
+        interval,
         enabled: true,
         intent: Intent::Mounted,
         auto_mount: draft.auto_mount,
@@ -63,24 +133,39 @@ pub fn update(path: &Path, draft: &Draft) -> Result<(), String> {
     let mut config = load(path)?;
 
     let id = draft.id.trim();
+    if draft.host.trim().is_empty() || draft.share.trim().is_empty() {
+        return Err("主机与共享名都要填".into());
+    }
+    let interval = interval_of(draft.interval_secs)?;
+    let mountpoint = normalize_mountpoint(&draft.mountpoint);
+    if mountpoint.is_empty() {
+        return Err("挂载点不能为空".into());
+    }
+    let key = mount_key(&mountpoint);
+    if let Some(other) = config
+        .targets
+        .iter()
+        .filter(|target| target.id != id)
+        .find(|target| mount_key(&target.mountpoint.display().to_string()) == key)
+    {
+        return Err(format!(
+            "挂载点 {} 已经被 {} 使用",
+            display_mountpoint(&mountpoint),
+            other.id
+        ));
+    }
+
     let target = config
         .targets
         .iter_mut()
         .find(|target| target.id == id)
         .ok_or_else(|| format!("配置里没有 {id}"))?;
 
-    if draft.host.trim().is_empty() || draft.share.trim().is_empty() {
-        return Err("主机与共享名都要填".into());
-    }
-    if draft.mountpoint.trim().is_empty() {
-        return Err("挂载点不能为空".into());
-    }
-
     target.host = draft.host.trim().to_string();
     target.share = draft.share.trim().to_string();
-    target.mountpoint = draft.mountpoint.trim().into();
+    target.mountpoint = mountpoint.into();
     target.username = draft.username.trim().to_string();
-    target.interval = interval_of(draft.interval_secs)?;
+    target.interval = interval;
     save(path, &config)
 }
 
@@ -126,7 +211,9 @@ fn load(path: &Path) -> Result<mooring_cli::Config, String> {
     }
     let text =
         std::fs::read_to_string(path).map_err(|err| format!("读不到 {}：{err}", path.display()))?;
-    parse(&text)
+    let mut config = parse(&text)?;
+    normalize_config(&mut config);
+    Ok(config)
 }
 
 /// 整份重写。先写临时文件再改名：写到一半被打断时，留下的是一份完整旧配置，不是半个文件。
@@ -148,7 +235,7 @@ fn render(config: &mooring_cli::Config) -> String {
         out.push_str(&format!("      \"share\": {},\n", quote(&target.share)));
         out.push_str(&format!(
             "      \"mountpoint\": {},\n",
-            quote(&target.mountpoint.display().to_string())
+            quote(&normalize_mountpoint(&target.mountpoint.display().to_string()))
         ));
         out.push_str(&format!("      \"username\": {},\n", quote(&target.username)));
         out.push_str(&format!(
@@ -224,6 +311,23 @@ mod tests {
             interval_secs: 30,
             auto_mount: true,
         }
+    }
+
+    /// 删一条，其余原样留着；删不存在的 id 要报错，不能当成功——界面据此判断删没删掉。
+    #[test]
+    fn removing_a_target_keeps_the_others() {
+        let dir = workspace("remove");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SAMPLE).expect("写不进配置");
+
+        add(&path, &draft("b")).expect("加不进去");
+        remove(&path, "a").expect("删不掉 a");
+
+        let config = load(&path).expect("读不回来");
+        assert_eq!(config.targets.len(), 1, "应当只剩 b");
+        assert_eq!(config.targets[0].id, "b");
+
+        assert!(remove(&path, "a").is_err(), "删不存在的 id 必须报错");
     }
 
     #[test]

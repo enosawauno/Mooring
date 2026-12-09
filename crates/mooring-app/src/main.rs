@@ -11,9 +11,11 @@ mod diagnose;
 mod dto;
 mod feedback;
 mod host;
+mod host_util;
 mod instance;
 mod login;
 mod notify;
+mod reclaim;
 mod resize;
 mod secrets;
 
@@ -181,6 +183,7 @@ fn main() {
             commands::check,
             commands::scan_shares,
             commands::open_target,
+            commands::open_release,
             commands::reveal,
             commands::show_main,
             commands::login_state,

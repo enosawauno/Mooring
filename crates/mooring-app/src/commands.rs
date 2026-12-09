@@ -63,6 +63,12 @@ pub fn open_target(host: State<'_, Arc<Host>>, id: String) -> Result<(), String>
     host.open_target(&id)
 }
 
+/// 把发布页交给系统浏览器。更新检查要验清单签名，那一步等依赖批下来再做。
+#[tauri::command]
+pub fn open_release(host: State<'_, Arc<Host>>) -> Result<(), String> {
+    host.open_release()
+}
+
 #[tauri::command]
 pub fn reveal(host: State<'_, Arc<Host>>) -> Result<(), String> {
     host.reveal_state_dir()
@@ -128,7 +134,8 @@ pub fn add_target(host: State<'_, Arc<Host>>, draft: DraftInput) -> Result<(), S
 
 #[derive(serde::Serialize)]
 pub struct ConnectResult {
-    /// 实际写进配置的挂载点。留空时这里是后端分配的那个。
+    /// 给界面提示用的挂载点写法。配置里存的是平台层认的那个形式（Windows 盘符带冒号），
+    /// 界面不显示冒号；留空时这里是后端分配的那个。
     pub mountpoint: String,
     /// 配置已写入但热重载失败时的告警；成功为 None。
     pub warning: Option<String>,
@@ -228,12 +235,14 @@ pub async fn connect_share(
         let mountpoint = if draft.mountpoint.trim().is_empty() {
             automatic_mountpoint(&draft.share, &draft.id)
         } else {
-            draft.mountpoint.trim().to_string()
+            crate::config_write::normalize_mountpoint(&draft.mountpoint)
         };
         ensure_mountpoint(&mountpoint)?;
 
         if !password.is_empty() {
             host.save_password(&draft.host, &draft.username, &password)?;
+        } else {
+            host.align_credential_user(&draft.host, &draft.username)?;
         }
         host.add_target(crate::config_write::Draft {
             id: draft.id,
@@ -246,7 +255,7 @@ pub async fn connect_share(
         })?;
 
         let mut result = ConnectResult {
-            mountpoint,
+            mountpoint: crate::config_write::display_mountpoint(&mountpoint),
             warning: None,
         };
         if let Err(err) = host.reload() {
@@ -270,12 +279,14 @@ pub async fn update_share(
         let mountpoint = if draft.mountpoint.trim().is_empty() {
             automatic_mountpoint(&draft.share, &draft.id)
         } else {
-            draft.mountpoint.trim().to_string()
+            crate::config_write::normalize_mountpoint(&draft.mountpoint)
         };
         ensure_mountpoint(&mountpoint)?;
 
         if !password.is_empty() {
             host.save_password(&draft.host, &draft.username, &password)?;
+        } else {
+            host.align_credential_user(&draft.host, &draft.username)?;
         }
         host.update_target(crate::config_write::Draft {
             id: draft.id,
@@ -288,7 +299,7 @@ pub async fn update_share(
         })?;
 
         let mut result = ConnectResult {
-            mountpoint,
+            mountpoint: crate::config_write::display_mountpoint(&mountpoint),
             warning: None,
         };
         if let Err(err) = host.reload() {

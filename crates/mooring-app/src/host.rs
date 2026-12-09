@@ -4,14 +4,14 @@
 //! 回答「现在是什么状态」。窗口只是它的一个读者。
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use mooring_cli::{parse, plan};
 use mooring_core::store::FileRecorder;
-use mooring_core::{Engine, Entry, Goal, Intent, Policy, TargetId, Tick, UserAction};
+use mooring_core::{Engine, Entry, Goal, Intent, Policy, State, TargetId, Tick, UserAction};
 
+use crate::host_util::{interval_secs, lock, open_path};
 use crate::secrets::Vault;
 use crate::dto::{target_view, DoctorView, SnapshotView, Step, TargetMeta, TimelineRow};
 
@@ -27,6 +27,9 @@ pub use mooring_platform_win::WindowsPlatform as HostPlatform;
 
 /// 探测历史留多少点。界面上的折线只画这么多，多了也看不出差别。
 const SERIES_LEN: usize = 12;
+
+/// 发布页。清单与安装包都在这里最后一次 Release 的资产里，名字固定、不带版本号。
+const RELEASE_PAGE: &str = "https://github.com/enosawauno/Mooring/releases/latest";
 
 /// 会被热重载整体替换的那一组状态。
 ///
@@ -128,7 +131,8 @@ struct Prepared {
 fn prepare(config_path: &Path, state_dir: &Path) -> Result<Prepared, String> {
     let text = std::fs::read_to_string(config_path)
         .map_err(|err| format!("读不到配置 {}：{err}", config_path.display()))?;
-    let config = parse(&text).map_err(|err| format!("配置文件有问题：{err}"))?;
+    let mut config = parse(&text).map_err(|err| format!("配置文件有问题：{err}"))?;
+    crate::config_write::normalize_config(&mut config);
     let plan = plan(&config, state_dir).map_err(|err| format!("配置里没有可用的目标：{err}"))?;
 
     let meta_of = |target: &mooring_cli::TargetConfig| TargetMeta {
@@ -167,15 +171,22 @@ fn prepare(config_path: &Path, state_dir: &Path) -> Result<Prepared, String> {
     })
 }
 
-/// 照 `Prepared` 起一个引擎，包成一整份可替换的状态。
-fn start(prepared: Prepared, recorder: Arc<FileRecorder>, vault: Arc<VaultRef>) -> Live {
+/// 照 `Prepared` 起一个引擎，包成一整份可替换的状态。`previous` 是上一个引擎里各目标停在
+/// 哪儿：重建的原因是配置变了，不是它们掉线了。
+fn start(
+    prepared: Prepared,
+    recorder: Arc<FileRecorder>,
+    vault: Arc<VaultRef>,
+    previous: &[(String, String, State)],
+) -> Live {
     let count = prepared.goals.len();
-    let engine = Engine::start_with(
+    let engine = Engine::start_with_prev(
         platform_with(vault),
         prepared.goals,
         prepared.policies,
         recorder,
         &prepared.seeded,
+        |goal| previous.iter().find(|(h, s, _)| *h == goal.host && *s == goal.share).map(|(_, _, st)| *st),
     );
 
     Live {
@@ -246,7 +257,7 @@ impl Host {
         let recorder = Arc::new(FileRecorder::open(&state_dir));
         let vault = VaultRef::new(state_dir.clone());
         let live = match prepare(&config_path, &state_dir) {
-            Ok(prepared) => start(prepared, recorder.clone(), vault.clone()),
+            Ok(prepared) => start(prepared, recorder.clone(), vault.clone(), &[]),
             Err(reason) => Live::empty(Some(reason)),
         };
 
@@ -284,6 +295,23 @@ impl Host {
         vault.remove(host)
     }
 
+    /// 改连接时只改了用户名、没重输密码：把凭据里的用户名对齐过来，密码原样保留。
+    ///
+    /// 凭据按主机存，里面带着保存时的用户名；挂载用的是那一份，而不是配置里的
+    /// `username`。不对齐就会出现「界面写 enosawa、实际拿旧账号登录」——密码没错也被拒。
+    pub fn align_credential_user(&self, host: &str, user: &str) -> Result<(), String> {
+        let Some(vault) = self.vault.get() else {
+            return Ok(());
+        };
+        let Some(secret) = vault.get(host)? else {
+            return Ok(());
+        };
+        if secret.user == user {
+            return Ok(());
+        }
+        vault.put(host, user, &secret.password)
+    }
+
     /// 存过密码的主机。**不在快照里**：快照每秒读一次，而打开凭据文件要解密；
     /// 更重要的是启动路径不该碰凭据——只在用户打开设置或密码页时才问一次。
     pub fn password_hosts(&self) -> Vec<String> {
@@ -306,6 +334,22 @@ impl Host {
         #[cfg(target_os = "macos")]
         {
             use mooring_platform_mac::shares::{self, ShareError};
+
+            // 界面里存过密码时只知道「有密码」，拿不到明文。扫描要真密码，
+            // 这里就地取一次：明文只留在本进程，不经过界面，也不进 argv。
+            let stored = if password.is_empty() {
+                self.vault
+                    .get()
+                    .and_then(|vault| vault.get(host).ok().flatten())
+                    .map(|secret| secret.password)
+            } else {
+                None
+            };
+            if password.is_empty() && stored.is_none() {
+                return Err("这台服务器还没有存密码，先输入一次".to_string());
+            }
+            let password = stored.as_deref().unwrap_or(password);
+
             shares::list(host, username, password, shares::SCAN_TIMEOUT).map_err(|err| match err {
                 ShareError::AuthRejected => "凭据被拒，检查用户名或密码".to_string(),
                 ShareError::HostDown => "主机不可达".to_string(),
@@ -325,10 +369,8 @@ impl Host {
         }
     }
 
-    /// 配置改完之后重来一遍，不重启进程。
-    ///
-    /// 顺序是刻意的：先把新配置读通，通了才动旧引擎。配置写坏了就保留原来那个继续探测，
-    /// 只在界面上说清楚哪里不对——热重载不该成为「改错一个逗号，探测全停」的入口。
+    /// 配置改完之后重来一遍，不重启进程。顺序是刻意的：先把新配置读通，通了才动旧引擎；
+    /// 配置写坏了就保留原来那个继续探测——热重载不该成为「改错一个逗号，探测全停」的入口。
     pub fn reload(&self) -> Result<(), String> {
         let prepared = match prepare(&self.config_path, &self.state_dir) {
             Ok(prepared) => prepared,
@@ -336,6 +378,12 @@ impl Host {
                 lock(&self.live).degraded = Some(reason.clone());
                 return Err(reason);
             }
+        };
+
+        // 摘掉旧引擎之前先记下每个目标停在哪：换引擎的原因是配置变了，不是它们掉线了。
+        let previous = match lock(&self.live).engine.as_ref() {
+            Some(engine) => engine.states(),
+            None => Vec::new(),
         };
 
         // 旧引擎先摘下来，在锁外 join：它的探测可能正卡在几秒超时里，抱着锁等会把
@@ -346,7 +394,7 @@ impl Host {
         };
         drop(old_engine);
 
-        let fresh = start(prepared, Arc::clone(&self.recorder), self.vault.clone());
+        let fresh = start(prepared, Arc::clone(&self.recorder), self.vault.clone(), &previous);
         *lock(&self.live) = fresh;
         Ok(())
     }
@@ -390,12 +438,10 @@ impl Host {
 
     /// 用户动作。找不到 id 就明确报错：界面点了没反应比报错更难查。
     pub fn act(&self, id: &str, action: &str) -> Result<(), String> {
-        let live = lock(&self.live);
-        let index = live
-            .metas
-            .iter()
-            .position(|meta| meta.id == id)
-            .ok_or_else(|| format!("没有这个共享：{id}"))?;
+        // 删除不是状态机动作：它改的是配置文件，处理完这条目标就不存在了。
+        if action == "remove" {
+            return self.remove(id);
+        }
         let action = match action {
             "mount" => UserAction::Mount,
             "unmount" => UserAction::Unmount,
@@ -405,6 +451,28 @@ impl Host {
             "resolve" => UserAction::Resolve,
             other => return Err(format!("不认识的动作：{other}")),
         };
+
+        // 显式「重试 / 挂载」才允许挪走同一共享的旧挂载：macOS 对同一 SMB 共享只保留
+        // 一条挂载，已经挂在别处时不会按配置路径再挂一份。自动探测与退避重试不走这里。
+        if matches!(action, UserAction::Mount | UserAction::Retry) {
+            let meta = {
+                let live = lock(&self.live);
+                live.metas
+                    .iter()
+                    .find(|meta| meta.id == id)
+                    .map(|meta| (meta.host.clone(), meta.share.clone(), PathBuf::from(&meta.mount)))
+            };
+            if let Some((host, share, mountpoint)) = meta {
+                crate::reclaim::clear_other(&host, &share, &mountpoint)?;
+            }
+        }
+
+        let live = lock(&self.live);
+        let index = live
+            .metas
+            .iter()
+            .position(|meta| meta.id == id)
+            .ok_or_else(|| format!("没有这个共享：{id}"))?;
         let engine = live.engine.as_ref().ok_or("引擎没有起来")?;
         engine.user(TargetId(index), action);
         Ok(())
@@ -414,14 +482,7 @@ impl Host {
     ///
     /// 核心只写不读（它拿不到「用户想按什么筛」），界面读一份倒序的最近若干行就够了。
     pub fn timeline(&self, limit: usize) -> Vec<TimelineRow> {
-        let path = self.state_dir.join("timeline.jsonl");
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return Vec::new();
-        };
-        let mut rows: Vec<TimelineRow> = text.lines().filter_map(parse_line).collect();
-        rows.reverse();
-        rows.truncate(limit);
-        rows
+        crate::host_util::read_timeline(&self.state_dir, limit)
     }
 
     /// 诊断：名字、端口、共享、凭据四步。
@@ -449,6 +510,14 @@ impl Host {
     /// 用真实探测验一组还没写进配置的值：向导里的「测试连接」走这条。
     pub fn check(&self, host: &str, share: &str, username: &str) -> Vec<Step> {
         crate::diagnose::steps(host, share, username)
+    }
+
+    /// 把发布页交给系统浏览器。
+    ///
+    /// 只做「送人去下载」，不做「替你判断有没有新版」：检查要先验清单签名，那需要一个
+    /// 签名库；在没有它之前给出「有新版本」的结论，等于让任何人都能改掉这个结论。
+    pub fn open_release(&self) -> Result<(), String> {
+        open_path(Path::new(RELEASE_PAGE))
     }
 
     /// 在访达里打开挂载点。路径来自配置，不接受前端传任意路径。
@@ -485,6 +554,29 @@ impl Host {
 
     pub fn set_target_enabled(&self, id: &str, on: bool) -> Result<(), String> {
         crate::config_write::set_enabled(&self.config_path, id, on)
+    }
+
+    /// 彻底删掉一条目标：配置里那一条，以及这台主机上再没有别的共享时存下的密码。
+    ///
+    /// 不卸挂载：卸载要过网络，删配置是本地动作。确认框里已经写明「不会顺带卸载」，
+    /// 免得用户以为删完卷就没了。
+    pub fn remove(&self, id: &str) -> Result<(), String> {
+        let (host, siblings) = {
+            let live = lock(&self.live);
+            let Some(meta) = live.metas.iter().find(|meta| meta.id == id) else {
+                return Err(format!("列表里没有 {id}"));
+            };
+            let host = meta.host.clone();
+            let siblings = live.metas.iter().filter(|m| m.host == host).count();
+            (host, siblings)
+        };
+        crate::config_write::remove(&self.config_path, id)?;
+        // 这是这台主机上的最后一个共享，密码留着既没用又是个口子。
+        // 清不掉也不该让删除失败：配置已经改了，报错会让用户以为没删成。
+        if siblings <= 1 {
+            let _ = self.forget_password(&host);
+        }
+        self.reload()
     }
 
     /// 反馈要带的诊断信息。目标状态取自快照，时间线由上下文自己读。
@@ -606,57 +698,12 @@ impl Host {
     }
 }
 
-fn interval_secs(interval: mooring_core::Interval) -> u64 {
-    match interval {
-        mooring_core::Interval::Secs15 => 15,
-        mooring_core::Interval::Secs30 => 30,
-        mooring_core::Interval::Custom(secs) => secs,
-    }
-}
-
-fn open_path(path: &Path) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    let mut command = {
-        let mut command = Command::new("open");
-        command.arg(path);
-        command
-    };
-    #[cfg(windows)]
-    let mut command = {
-        let mut command = Command::new("explorer");
-        command.arg(path);
-        command
-    };
-    command
-        .spawn()
-        .map(|_| ())
-        .map_err(|err| format!("打不开 {}：{err}", path.display()))
-}
-
-fn parse_line(line: &str) -> Option<TimelineRow> {
-    let value: serde_json::Value = serde_json::from_str(line).ok()?;
-    let at = value.get("at")?.as_u64()?;
-    let what = value.get("what")?.as_str()?.to_string();
-    if what != "dropout" && what != "recovered" {
-        return None;
-    }
-    Some(TimelineRow {
-        at,
-        host: value.get("host")?.as_str()?.to_string(),
-        share: value.get("share")?.as_str()?.to_string(),
-        what,
-    })
-}
-
-fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    value.lock().unwrap_or_else(|poison| poison.into_inner())
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::host_util::parse_line;
     use mooring_core::{Entry, ProbeOutcome, State, TargetId};
 
     fn entry(state: State, last: Option<ProbeOutcome>, last_ms: Option<u64>) -> Entry {
@@ -666,6 +713,7 @@ mod tests {
             fails: 2,
             auths: 0,
             mounted: false,
+            capacity: None,
             next_probe: Some(Tick::from_millis(15_000)),
             busy: false,
             probes: 9,
@@ -726,6 +774,21 @@ mod tests {
         assert_eq!(view.next, Some(10));
         assert_eq!(view.series, vec![3, 4, 12]);
         assert_eq!(view.intent, "mounted");
+    }
+
+    #[test]
+    fn a_drive_letter_reaches_the_panel_without_its_colon() {
+        // 配置里必须写 `W:`，平台层才认得出这是盘符；界面只该显示用户敲的那个字母。
+        let mut meta = meta();
+        meta.mount = "W:".into();
+        let view = target_view(
+            &entry(State::Moored, Some(ProbeOutcome::Ok), None),
+            &meta,
+            &[],
+            Tick::ZERO,
+            Intent::Mounted,
+        );
+        assert_eq!(view.mount, "W");
     }
 
     #[test]

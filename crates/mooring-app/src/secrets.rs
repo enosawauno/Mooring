@@ -234,6 +234,53 @@ fn machine_id() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore]
+    fn probe_smb_with_stored_password() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        let dir = std::env::var("MOORING_TEST_VAULT").expect("需要 MOORING_TEST_VAULT");
+        let host = std::env::var("MOORING_TEST_HOST").expect("需要 MOORING_TEST_HOST");
+        let vault = Vault::open(std::path::Path::new(&dir), None).expect("打开凭据");
+        let secret = vault.get(&host).expect("读取").expect("有凭据");
+
+        let script = format!(
+            "set timeout 12\nset pw [gets stdin]\nlog_user 1\nspawn /usr/bin/smbutil view //{}@{}\nexpect {{\n  \"Password:\" {{ send \"$pw\\r\"; exp_continue }}\n  eof\n}}\n",
+            secret.user, host
+        );
+        let mut child = Command::new("/usr/bin/expect")
+            .arg("-c")
+            .arg(script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("起 expect");
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(format!("{}\n", secret.password).as_bytes())
+            .expect("喂密码");
+        let out = child.wait_with_output().expect("等 expect");
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.contains("Password") || line.contains("Share") || line.to_ascii_lowercase().contains("authentication") {
+                eprintln!("probe line: {line}");
+            }
+        }
+        let verdict = if text.contains("Share") {
+            "shares-listed"
+        } else if text.to_ascii_lowercase().contains("authentication") {
+            "auth-rejected"
+        } else {
+            "unknown"
+        };
+        eprintln!("probe verdict: {verdict}");
+    }
+
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
