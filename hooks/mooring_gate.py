@@ -1282,7 +1282,10 @@ def _run_local(archive: bytes, plan: list[list[str]], python: str,
     tmp = Path(tempfile.mkdtemp(prefix="mooring-cross-"))
     try:
         with tarfile.open(fileobj=io.BytesIO(archive)) as tf:
-            tf.extractall(tmp)
+            try:
+                tf.extractall(tmp, filter="data")
+            except TypeError:  # 3.11 及更早没有 filter 参数，退回旧行为
+                tf.extractall(tmp)
         plan_path = tmp / "cross-plan.json"
         plan_path.write_text(json.dumps(plan), encoding="utf-8")
         if not runner.is_file():

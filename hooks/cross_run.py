@@ -105,7 +105,10 @@ def main(argv: list[str]) -> int:
     archive = work / "src.tar"
     if archive.is_file():
         with tarfile.open(archive) as tf:
-            tf.extractall(work)
+            try:
+                tf.extractall(work, filter="data")
+            except TypeError:  # 3.11 及更早没有 filter 参数，退回旧行为
+                tf.extractall(work)
 
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     for raw in plan:
