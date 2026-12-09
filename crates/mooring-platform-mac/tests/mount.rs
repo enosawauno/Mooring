@@ -194,3 +194,47 @@ fn real_mount_roundtrip() {
         "卸载之后表里不该再有这条路径"
     );
 }
+
+/// 服务器不回答时，挂载要在时限内返回 `Timeout`，而不是一直等下去。
+///
+/// 默认目标是一个不可路由地址（RFC 5737 的 192.0.2.0/24），TCP 握手就悬在那里，正好造出
+/// 「命令不返回」这个现场。时限压到 2 秒，真跑也只花两三秒。
+///
+/// 同时验第二件事：命令被回收之后**不许留下半条挂载**。挂载命令被杀在半路，如果内核已经
+/// 建了条目而程序没记下来，那份挂载就成了没人认领的僵尸——用户会在 Finder 里看见一个
+/// 打不开的卷，而程序认为那里什么都没有。
+#[ignore = "要造一次不回答的挂载，手动执行"]
+#[test]
+fn real_mount_that_never_answers_times_out_and_leaves_nothing() {
+    let host = std::env::var("MOORING_DEAD_HOST").unwrap_or_else(|_| "192.0.2.1".to_string());
+    let scratch = Scratch::new("mount-timeout");
+    let mountpoint = scratch.path().join("share");
+    fs::create_dir_all(&mountpoint).expect("建挂载点");
+    let target = Target {
+        host: &host,
+        share: "none",
+        username: "nobody",
+        mountpoint: &mountpoint,
+    };
+
+    let started = std::time::Instant::now();
+    let outcome = mount(&target, Duration::from_secs(2));
+    let took = started.elapsed();
+
+    assert_eq!(
+        outcome,
+        MountOutcome::Timeout,
+        "服务器不回答应当报超时而不是别的分类，实际 {outcome:?}"
+    );
+    assert!(
+        took < Duration::from_secs(10),
+        "时限 2 秒，实际用了 {took:?}——说明回收没生效，命令一直没被叫停"
+    );
+
+    let table = mooring_platform_mac::mounts::read().expect("应当读得到挂载表");
+    assert!(
+        !mooring_platform_mac::mounts::mount_present(&table, &mountpoint),
+        "超时返回后不该留下半条挂载：{} 在表里",
+        mountpoint.display()
+    );
+}
