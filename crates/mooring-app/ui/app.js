@@ -17,14 +17,21 @@ const state = {
   /* 删除是两下：第一下把按钮换成「确认删除」，四秒不动就复位。
      不做成弹窗，是因为这一排已经够长，再盖一层反而挡住要看的信息。 */
   pendingDelete: null,
-  /* 锁屏。phase: open（已进入）/ setup / confirm / unlock。
+  /* 锁屏。phase: open（已进入）/ setup / confirm / unlock / recover（输恢复码）
+     / recovery（展示刚生成的恢复码）。
      saved 与 phase 分开记：saved 是「设过没有、几位」，设置页据它决定显示什么，
-     解锁画面的格子数也来自它；phase 只表示这一刻走到了哪一步。 */
+     解锁画面的格子数也来自它；phase 只表示这一刻走到了哪一步。
+     recovery 是明文，只在生成的那一刻存在内存里，保存或完成之后清掉。 */
   lock: {
     phase: "open",
     length: 4,
     saved: null,
+    hasRecovery: false,
     editing: false,
+    resetting: false,
+    recovery: "",
+    recoveryInput: "",
+    savedPath: "",
     digits: "",
     first: "",
     error: "",
@@ -962,18 +969,34 @@ function demoAct(action, id) {
 }
 
 /* 锁屏。它只是界面锁：巡检照跑，配置一处不动，解开就回到原来的界面。
-   忘了密码的唯一出路是删掉状态目录里的 screen-lock.json，这条写不进界面，
-   否则「锁」就成了一扇没关的门。 */
+   恢复码是第二把钥匙，忘了密码时用它重设；它跟 4/6 位密码不是一回事。 */
 function lockFocus() {
+  const field = document.querySelector(".lock-field");
+  if (field) {
+    field.focus({ preventScroll: true });
+    const end = field.value.length;
+    field.setSelectionRange(end, end);
+    return;
+  }
   const input = document.querySelector(".lock-input");
   if (input) input.focus({ preventScroll: true });
 }
 
-/* 设置到一半放弃：状态清干净退回界面。解锁页没有这条路——那才是锁本身。 */
+/* 放弃当前这一步：回到进入这条路之前的界面。
+   - 从设置页开始的设置流程 → 回界面
+   - 解锁页点「忘记密码」进来的 → 回解锁页（不能顺手把锁解开）
+   - 已经看到恢复码 → 没有退路，那串码丢了就再也没了 */
 function cancelLockSetup() {
   const lock = state.lock;
-  if (lock.phase === "unlock") return;
-  lock.phase = "open";
+  if (lock.phase === "unlock" || lock.phase === "recovery") return;
+  if (lock.phase === "recover") {
+    lock.phase = "unlock";
+  } else if (lock.resetting) {
+    lock.phase = "recover";
+  } else {
+    lock.phase = "open";
+  }
+  lock.resetting = false;
   lock.editing = false;
   lock.digits = "";
   lock.first = "";
@@ -1017,21 +1040,39 @@ async function submitLock() {
     }
     lock.busy = true;
     const code = lock.digits;
+    const recovery = lock.recoveryInput;
+    const resetting = lock.resetting;
     try {
-      await bridge.setLock(code);
-      lock.phase = "open";
-      lock.saved = code.length;
+      const result = resetting
+        ? await bridge.resetLock(recovery, code)
+        : await bridge.setLock(code);
+      lock.saved = result.length;
+      lock.length = result.length;
       lock.editing = false;
+      lock.resetting = false;
       lock.first = "";
       lock.digits = "";
       lock.error = "";
       lock.busy = false;
+      // 新生成的恢复码只在内存里存在这一会儿：先摆出来，再问用户往哪存。
+      lock.recovery = result.recovery;
+      lock.savedPath = "";
+      lock.phase = "recovery";
+      if (state.live) {
+        state.lock.hasRecovery = true;
+      }
       render();
-      toast("启动密码已开启，下次打开要输入");
+      window.setTimeout(saveRecoveryToFile, 120);
     } catch (err) {
       lock.busy = false;
       lock.digits = "";
+      lock.first = "";
       lock.error = String(err);
+      if (resetting) {
+        // 恢复码没过：退回输码那一步。让人对着一个已经失效的「设新密码」继续没有意义。
+        lock.phase = "recover";
+        lock.resetting = false;
+      }
       render();
     }
     return;
@@ -1059,11 +1100,80 @@ async function submitLock() {
   }
 }
 
+/* 恢复码是 16 个 Crockford base32 字符。这里只验「形状」：位数对不对、
+   有没有字母表外的字符。真正的校验在重设那一步，与写新密码同一次完成。 */
+const RECOVERY_SHAPE = /^[0-9A-HJKMNP-TV-Z]{16}$/;
+
+function normalizeRecoveryInput(text) {
+  const cleaned = String(text || "")
+    .toUpperCase()
+    .replace(/[-\s]/g, "")
+    .replace(/O/g, "0")
+    .replace(/[IL]/g, "1");
+  return RECOVERY_SHAPE.test(cleaned) ? cleaned : null;
+}
+
+/* 输码这一步只把格式收好，然后进「设新密码」；两步都过了才真正写盘。 */
+async function submitRecovery() {
+  const lock = state.lock;
+  if (lock.busy) return;
+  const normalized = normalizeRecoveryInput(lock.recoveryInput);
+  if (!normalized) {
+    lock.error = "恢复码是 16 位。抄写的空格和连字符无所谓。";
+    render();
+    return;
+  }
+  lock.recoveryInput = normalized;
+  lock.resetting = true;
+  lock.phase = "setup";
+  lock.digits = "";
+  lock.first = "";
+  lock.error = "";
+  render();
+}
+
+/* 恢复码的文本：带生成时间与用途说明。取消保存也没关系——码还在界面上，能抄。 */
+function recoveryFileText(code) {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  return [
+    "Mooring 启动密码恢复码",
+    `生成时间：${stamp}`,
+    "",
+    code,
+    "",
+    "这串码可以重设 Mooring 的启动密码：启动时点「忘记密码」，输入它即可。",
+    "它等同于另一把钥匙：不要放进同步盘，也不要发给别人。",
+    "重新设置密码后，这份文件里的码就失效了。",
+    ""
+  ].join("\n");
+}
+
+/* 弹保存对话框。取消不报错——码已经在屏幕上了。 */
+async function saveRecoveryToFile() {
+  const lock = state.lock;
+  if (lock.phase !== "recovery" || !lock.recovery) return;
+  if (!state.live) {
+    toast("演示模式：不会弹保存对话框");
+    return;
+  }
+  try {
+    const path = await bridge.saveRecovery(recoveryFileText(lock.recovery));
+    if (!path) return;
+    lock.savedPath = path;
+    render();
+  } catch (err) {
+    toast(String(err));
+  }
+}
+
 /* 关掉启动密码：删掉那份摘要文件。删不掉要如实报错——静默失败会让人以为
    关掉了，下次启动却仍停在输入框上，那比报一个错更难解释。 */
 async function clearLock() {
   if (!state.live) {
     state.lock.saved = null;
+    state.lock.hasRecovery = false;
     state.lock.editing = false;
     render();
     toast("演示模式：不会写文件");
@@ -1072,6 +1182,7 @@ async function clearLock() {
   try {
     await bridge.clearLock();
     state.lock.saved = null;
+    state.lock.hasRecovery = false;
     state.lock.editing = false;
     render();
     toast("启动密码已关闭，下次打开不再询问");
@@ -1080,10 +1191,21 @@ async function clearLock() {
   }
 }
 
-/* 锁屏的输入走一个看不见的 input：键盘、粘贴、输入法都能用，格子只负责显示几位。 */
+/* 锁屏的输入走一个看不见的 input：键盘、粘贴、输入法都能用，格子只负责显示几位。
+   恢复码走另一个可见文本框，内容原样记下来，格式到提交时才收。 */
 document.addEventListener("input", (event) => {
   const input = event.target;
-  if (!input.classList || !input.classList.contains("lock-input")) return;
+  if (!input.classList) return;
+  if (input.classList.contains("lock-field")) {
+    state.lock.recoveryInput = input.value;
+    if (state.lock.error) {
+      state.lock.error = "";
+      const note = document.querySelector(".lock-err");
+      if (note) note.textContent = "";
+    }
+    return;
+  }
+  if (!input.classList.contains("lock-input")) return;
   const lock = state.lock;
   const digits = input.value.replace(/\D/g, "").slice(0, lock.length);
   input.value = digits;
@@ -1100,12 +1222,23 @@ document.addEventListener("input", (event) => {
 
 document.addEventListener("keydown", (event) => {
   if (state.lock.phase === "open") return;
-  if (event.key === "Escape" && state.lock.phase !== "unlock") {
+  // 恢复码那一屏与展示恢复码那一屏都不能用 Esc 退掉：前者退到解锁页，
+  // 后者退掉就把唯一一次显示的码丢了。
+  if (
+    event.key === "Escape" &&
+    state.lock.phase !== "unlock" &&
+    state.lock.phase !== "recovery"
+  ) {
     event.preventDefault();
     cancelLockSetup();
     return;
   }
   if (event.key !== "Enter") return;
+  if (event.target.classList && event.target.classList.contains("lock-field")) {
+    event.preventDefault();
+    submitRecovery();
+    return;
+  }
   if (event.target.classList && event.target.classList.contains("lock-input")) {
     event.preventDefault();
     submitLock();
@@ -1132,6 +1265,8 @@ async function dispatch(action, id) {
   if (action === "lock-length") {
     state.lock.length = id === "6" ? 6 : 4;
     state.lock.editing = false;
+    state.lock.resetting = false;
+    state.lock.recoveryInput = "";
     state.lock.phase = "setup";
     state.lock.digits = "";
     state.lock.first = "";
@@ -1141,6 +1276,31 @@ async function dispatch(action, id) {
   }
   if (action === "lock-cancel") {
     cancelLockSetup();
+    return;
+  }
+  if (action === "lock-forgot") {
+    state.lock.phase = "recover";
+    state.lock.recoveryInput = "";
+    state.lock.error = "";
+    render();
+    return;
+  }
+  if (action === "lock-recover") {
+    await submitRecovery();
+    return;
+  }
+  if (action === "lock-save") {
+    await saveRecoveryToFile();
+    return;
+  }
+  if (action === "lock-done") {
+    state.lock.phase = "open";
+    state.lock.recovery = "";
+    state.lock.recoveryInput = "";
+    state.lock.savedPath = "";
+    state.lock.resetting = false;
+    state.lock.error = "";
+    render();
     return;
   }
   if (action === "lock-off") {
@@ -1822,6 +1982,7 @@ async function boot() {
     // 启动时不拿一个「选几位」的界面拦人。查询本身失败就不锁。
     try {
       const known = await bridge.lockState();
+      state.lock.hasRecovery = await bridge.lockHasRecovery().catch(() => false);
       if (known) {
         state.lock.saved = known;
         state.lock.length = known;

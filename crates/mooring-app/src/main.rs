@@ -18,6 +18,7 @@ mod login;
 mod notify;
 mod reclaim;
 mod resize;
+mod save_file;
 mod secrets;
 
 use std::path::{Path, PathBuf};
@@ -215,8 +216,11 @@ fn main() {
             commands::window_close,
             commands::window_resize,
             commands::screen_lock,
+            commands::screen_lock_recovery,
             commands::set_screen_lock,
             commands::check_screen_lock,
+            commands::reset_screen_lock,
+            commands::save_recovery_file,
             commands::clear_screen_lock
         ])
         .setup(move |app| {

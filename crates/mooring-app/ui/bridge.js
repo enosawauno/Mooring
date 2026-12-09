@@ -95,6 +95,21 @@ const bridge = {
     return TAURI.core.invoke("set_screen_lock", { code });
   },
 
+  /* 用恢复码重设密码。后端在同一步里校验并写入，回的是新的恢复码。 */
+  async resetLock(recovery, code) {
+    return TAURI.core.invoke("reset_screen_lock", { recovery, code });
+  },
+
+  /* 文件里有没有恢复码。旧版本的锁文件没有，界面据此决定要不要显示「忘记密码」。 */
+  async lockHasRecovery() {
+    return TAURI.core.invoke("screen_lock_recovery");
+  },
+
+  /* 让用户挑位置保存恢复码。回写入路径，取消时 null。 */
+  async saveRecovery(body) {
+    return TAURI.core.invoke("save_recovery_file", { body });
+  },
+
   async checkLock(code) {
     return TAURI.core.invoke("check_screen_lock", { code });
   },

@@ -509,15 +509,53 @@ pub fn screen_lock(host: State<'_, Arc<Host>>) -> Option<usize> {
     crate::lock::length(&host.state_dir)
 }
 
-/// 设锁屏密码，返回位数。只认 4 位与 6 位，其余当场拒绝。
+/// 有没有恢复码。旧版本的锁文件没有这一段，界面据此决定要不要显示「忘记密码」。
 #[tauri::command]
-pub fn set_screen_lock(host: State<'_, Arc<Host>>, code: String) -> Result<usize, String> {
-    crate::lock::set(&host.state_dir, &code)
+pub fn screen_lock_recovery(host: State<'_, Arc<Host>>) -> bool {
+    crate::lock::has_recovery(&host.state_dir)
+}
+
+/// 设锁的结果：位数，以及**只在这一次**交出去的恢复码明文。
+#[derive(serde::Serialize)]
+pub struct LockSetView {
+    pub length: usize,
+    pub recovery: String,
+}
+
+impl From<(usize, String)> for LockSetView {
+    fn from((length, recovery): (usize, String)) -> Self {
+        Self { length, recovery }
+    }
+}
+
+/// 设锁屏密码，返回位数与新生成的恢复码。只认 4 位与 6 位，其余当场拒绝。
+#[tauri::command]
+pub fn set_screen_lock(
+    host: State<'_, Arc<Host>>,
+    code: String,
+) -> Result<LockSetView, String> {
+    crate::lock::set(&host.state_dir, &code).map(LockSetView::from)
 }
 
 #[tauri::command]
 pub fn check_screen_lock(host: State<'_, Arc<Host>>, code: String) -> Result<bool, String> {
     crate::lock::verify(&host.state_dir, &code)
+}
+
+/// 用恢复码重设密码。校验与写入是同一步，前端拿不到「已验过」的中间状态。
+#[tauri::command]
+pub fn reset_screen_lock(
+    host: State<'_, Arc<Host>>,
+    recovery: String,
+    code: String,
+) -> Result<LockSetView, String> {
+    crate::lock::reset_with_recovery(&host.state_dir, &recovery, &code).map(LockSetView::from)
+}
+
+/// 把恢复码交给用户挑的位置保存。返回写入路径；取消时 `None`。
+#[tauri::command]
+pub fn save_recovery_file(body: String) -> Result<Option<String>, String> {
+    crate::save_file::save_text("Mooring 恢复码.txt", &body)
 }
 
 /// 取消锁屏。下次启动直接进，不再问密码。

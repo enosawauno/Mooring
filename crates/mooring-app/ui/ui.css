@@ -1317,6 +1317,78 @@ body.is-row-dragging {
   color: var(--text-tertiary);
 }
 
+/* 恢复码的可见输入框：密码那 4/6 格用透明输入，这一条得真的能看见、能选中。
+   等宽字号让 16 位分组对齐，抄错时也容易一眼看出哪一组不对。 */
+.lock-field {
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--ui-inset);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-primary);
+  font-family: var(--font-numeric);
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  text-align: center;
+  outline: none;
+}
+
+.lock-field::placeholder {
+  color: var(--text-faint);
+  letter-spacing: 0.06em;
+}
+
+.lock-field:focus {
+  box-shadow: inset 0 0 0 1px var(--border-glow);
+}
+
+/* 恢复码本体。选中要能复制，所以 user-select 明确开着。 */
+.lock-code {
+  padding: 14px 10px;
+  border-radius: 10px;
+  background: var(--ui-inset);
+  color: var(--text-primary);
+  font-family: var(--font-numeric);
+  font-size: 17px;
+  letter-spacing: 0.12em;
+  text-align: center;
+  user-select: text;
+}
+
+/* 说明段落限宽：不限的话这一行会被长句撑到卡片很宽，读起来要横着扫。 */
+.lock-note {
+  margin: -6px 0 0;
+  max-width: 340px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-tertiary);
+}
+
+/* 解锁页右下角的「忘记密码」：文字按钮，不能抢「解锁」的位置与分量。 */
+.lock-link {
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.lock-link:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+/* 恢复码保存成功的那一行提示，与左贴边的错误提示同位置。 */
+.lock-ok {
+  margin-right: auto;
+  font-size: 11.5px;
+  color: var(--accent-green);
+}
+
 .lock-boxes {
   display: flex;
   justify-content: center;

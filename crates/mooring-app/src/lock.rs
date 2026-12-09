@@ -6,6 +6,11 @@
 //!
 //! 文件读不懂时按「没设过」处理：宁可有一次不锁，也不要把用户永久关在门外。
 //! 这条取舍与凭据文件相反，因为两者的代价不对称——那边丢的是密码，这边丢的是入口。
+//!
+//! 恢复码是第二把钥匙：16 个 Crockford base32 字符（80 bit），设密码时生成一次，
+//! 忘记密码时拿它重设。它同样只存摘要，明文只在生成的那一刻出现一次。
+//! 字母表与容错照 Helix（HilthonTT/Helix）：去掉 I L O U，输入时把 O 读成 0、
+//! I/L 读成 1，大小写与分隔符都不计较——手抄下来的码还能用。
 
 use std::path::{Path, PathBuf};
 
@@ -18,11 +23,21 @@ const SALT_LEN: usize = 16;
 /// 允许的位数。只认 4 与 6。
 pub const LENGTHS: [usize; 2] = [4, 6];
 
-/// 一份锁设置：几位、盐、摘要。
+/// 恢复码的字母表。Crockford base32：没有 I、L、O、U（抄写时最容易认错的那几个）。
+const RECOVERY_ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/// 16 个字符 = 80 bit。比 Helix 的 25 位短一半：够抗猜，又能在一行里抄完。
+const RECOVERY_LEN: usize = 16;
+const RECOVERY_GROUP: usize = 4;
+
+/// 一份锁设置：几位、盐、摘要，以及恢复码的盐与摘要。
+///
+/// 恢复码是 `Option`：这一版之前的文件没有它，读出来就是「这份密码没有恢复码」，
+/// 锁照常能解，只是界面上不显示「忘记密码」。
 pub struct Lock {
     pub length: usize,
     salt: Vec<u8>,
     digest: Vec<u8>,
+    recovery: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 fn path(state_dir: &Path) -> PathBuf {
@@ -81,10 +96,17 @@ pub fn load(state_dir: &Path) -> Option<Lock> {
     if salt.len() != SALT_LEN || digest.len() != 32 {
         return None;
     }
+    // 恢复码读不懂不算致命：锁还解得开，只是没有「忘记密码」这条路。
+    let recovery = value.get("recovery").and_then(|node| {
+        let salt = unhex(node.get("salt")?.as_str()?)?;
+        let digest = unhex(node.get("digest")?.as_str()?)?;
+        (salt.len() == SALT_LEN && digest.len() == 32).then_some((salt, digest))
+    });
     Some(Lock {
         length,
         salt,
         digest,
+        recovery,
     })
 }
 
@@ -93,23 +115,103 @@ pub fn length(state_dir: &Path) -> Option<usize> {
     load(state_dir).map(|lock| lock.length)
 }
 
-/// 设锁。返回位数，界面据此画格子的数量。
-pub fn set(state_dir: &Path, code: &str) -> Result<usize, String> {
+/// 这份密码有没有恢复码。旧文件没有，界面上就不显示「忘记密码」。
+pub fn has_recovery(state_dir: &Path) -> bool {
+    load(state_dir)
+        .map(|lock| lock.recovery.is_some())
+        .unwrap_or(false)
+}
+
+/// 把 16 个字符按四个一组排开：`XXXX-XXXX-XXXX-XXXX`。
+fn format_recovery(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + raw.len() / RECOVERY_GROUP);
+    for (index, ch) in raw.chars().enumerate() {
+        if index > 0 && index % RECOVERY_GROUP == 0 {
+            out.push('-');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// 生成一枚恢复码，返回带连字符的展示形式。
+fn random_recovery() -> Result<String, String> {
+    let mut bytes = vec![0u8; RECOVERY_LEN];
+    getrandom::getrandom(&mut bytes).map_err(|err| format!("取不到随机数：{err}"))?;
+    // 32 个字符正好整除 256，逐字节取模没有偏。
+    let raw: String = bytes
+        .iter()
+        .map(|byte| RECOVERY_ALPHABET[*byte as usize % RECOVERY_ALPHABET.len()] as char)
+        .collect();
+    Ok(format_recovery(&raw))
+}
+
+/// 把用户输入的恢复码收成 16 个标准字符。
+///
+/// 抄写会出错，所以这里比输入框宽容：大小写、空格、连字符都不计较，
+/// `O` 读成 `0`、`I` 与 `L` 读成 `1`。位数不对或出现字母表外的字符就判无效——
+/// 半对半错的码不该被当成「差一点就对」。
+pub fn normalize_recovery(input: &str) -> Option<String> {
+    let mut out = String::with_capacity(RECOVERY_LEN);
+    for raw in input.chars() {
+        if raw == '-' || raw.is_whitespace() {
+            continue;
+        }
+        let ch = match raw.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            other => other,
+        };
+        // 非 ASCII 一律拒掉：`char as u8` 会截断，撞进字母表就成了「悄悄接受」。
+        if !ch.is_ascii() || !RECOVERY_ALPHABET.contains(&(ch as u8)) {
+            return None;
+        }
+        out.push(ch);
+    }
+    (out.len() == RECOVERY_LEN).then_some(out)
+}
+
+/// 设锁。返回位数与**一次性**显示的恢复码明文。
+///
+/// 每次设锁都换一枚新恢复码：改密码之后旧码自动作废，不会留下第二把没人管的钥匙。
+pub fn set(state_dir: &Path, code: &str) -> Result<(usize, String), String> {
     let length = check_shape(code)?;
     let mut salt = vec![0u8; SALT_LEN];
+    let mut recovery_salt = vec![0u8; SALT_LEN];
     getrandom::getrandom(&mut salt).map_err(|err| format!("取不到随机数：{err}"))?;
-    let digest = digest(&salt, code);
+    getrandom::getrandom(&mut recovery_salt).map_err(|err| format!("取不到随机数：{err}"))?;
+
+    let recovery = random_recovery()?;
+    let canonical = normalize_recovery(&recovery).expect("刚生成的恢复码必然可规范化");
+    let code_digest = digest(&salt, code);
+    let recovery_digest = digest(&recovery_salt, &canonical);
+
     let text = format!(
-        "{{\n  \"length\": {length},\n  \"salt\": \"{}\",\n  \"digest\": \"{}\"\n}}\n",
+        "{{\n  \"length\": {length},\n  \"salt\": \"{}\",\n  \"digest\": \"{}\",\n  \"recovery\": {{ \"salt\": \"{}\", \"digest\": \"{}\" }}\n}}\n",
         hex(&salt),
-        hex(&digest)
+        hex(&code_digest),
+        hex(&recovery_salt),
+        hex(&recovery_digest)
     );
     std::fs::create_dir_all(state_dir).map_err(|err| format!("建不出状态目录：{err}"))?;
     let file = path(state_dir);
     let tmp = file.with_extension("json.tmp");
     std::fs::write(&tmp, text).map_err(|err| format!("写不了 {}：{err}", tmp.display()))?;
     std::fs::rename(&tmp, &file).map_err(|err| format!("改名失败：{err}"))?;
-    Ok(length)
+    Ok((length, recovery))
+}
+
+/// 用恢复码重设密码。校验与写入是同一步：中间不留「已经验过、还没改」的窗口，
+/// 否则两个请求可以各走一半。
+pub fn reset_with_recovery(
+    state_dir: &Path,
+    input: &str,
+    new_code: &str,
+) -> Result<(usize, String), String> {
+    if !verify_recovery(state_dir, input) {
+        return Err("恢复码不对".to_string());
+    }
+    set(state_dir, new_code)
 }
 
 /// 关掉锁屏：删掉摘要文件，下次启动直接进。
@@ -137,6 +239,27 @@ pub fn verify(state_dir: &Path, code: &str) -> Result<bool, String> {
     Ok(digest(&lock.salt, code) == lock.digest)
 }
 
+/// 恢复码校验。没设过锁、旧文件没存恢复码、格式不对，一律 `false`。
+pub fn verify_recovery(state_dir: &Path, input: &str) -> bool {
+    let Some(canonical) = normalize_recovery(input) else {
+        return false;
+    };
+    let Some(lock) = load(state_dir) else {
+        return false;
+    };
+    let Some((salt, expected)) = lock.recovery else {
+        return false;
+    };
+    // 逐字节异或累加：不因为第几位不同就提前返回，比较耗时与内容无关。
+    let actual = digest(&salt, &canonical);
+    actual.len() == expected.len()
+        && actual
+            .iter()
+            .zip(expected.iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,7 +285,8 @@ mod tests {
         let dir = scratch("verify");
         assert_eq!(length(&dir), None);
 
-        assert_eq!(set(&dir, "4821").unwrap(), 4);
+        let (len, _) = set(&dir, "4821").unwrap();
+        assert_eq!(len, 4);
         assert_eq!(length(&dir), Some(4));
         assert!(verify(&dir, "4821").unwrap());
         assert!(!verify(&dir, "4822").unwrap());
@@ -215,6 +339,104 @@ mod tests {
         assert_eq!(length(&dir), Some(6));
         assert!(!verify(&dir, "1111").unwrap());
         assert!(verify(&dir, "222222").unwrap());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_recovery_code_is_sixteen_characters_in_four_groups() {
+        let dir = scratch("recovery-shape");
+        let (_, recovery) = set(&dir, "4821").unwrap();
+
+        let groups: Vec<&str> = recovery.split('-').collect();
+        assert_eq!(groups.len(), 4, "恢复码应分成四组：{recovery}");
+        assert!(groups.iter().all(|group| group.len() == 4));
+        assert!(recovery
+            .chars()
+            .filter(|ch| *ch != '-')
+            .all(|ch| RECOVERY_ALPHABET.contains(&(ch as u8))));
+        assert!(has_recovery(&dir));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_recovery_code_survives_lookalike_typing() {
+        let dir = scratch("recovery-typing");
+        let (_, recovery) = set(&dir, "4821").unwrap();
+        assert!(verify_recovery(&dir, &recovery));
+
+        // 手抄回来常常是这个样子：小写、没连字符、多了空格、0 写成 O、1 写成 I。
+        let sloppy = recovery
+            .to_lowercase()
+            .replace('-', " ")
+            .replace('0', "o")
+            .replace('1', "i");
+        assert!(verify_recovery(&dir, &format!("  {sloppy}  ")));
+
+        assert!(!verify_recovery(&dir, &recovery[..10]));
+        assert!(!verify_recovery(&dir, ""));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_file_holds_no_plain_text_recovery_code() {
+        let dir = scratch("recovery-plain");
+        let (_, recovery) = set(&dir, "135790").unwrap();
+        let canonical = normalize_recovery(&recovery).unwrap();
+        let text = std::fs::read_to_string(path(&dir)).unwrap();
+        // 两种写法都不该出现：带连字符的展示形式，和 16 个字符连在一起的。
+        assert!(!text.contains(&recovery));
+        assert!(!text.contains(&canonical));
+        assert!(text.contains("\"recovery\""));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resetting_needs_the_right_recovery_code() {
+        let dir = scratch("recovery-reset");
+        let (_, recovery) = set(&dir, "4821").unwrap();
+
+        assert!(reset_with_recovery(&dir, "0000-0000-0000-0000", "123456").is_err());
+        // 拒绝之后旧密码与旧恢复码都还在：失败不该把入口弄坏。
+        assert!(verify(&dir, "4821").unwrap());
+        assert!(verify_recovery(&dir, &recovery));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reset_issues_a_new_recovery_code_and_retires_the_old_one() {
+        let dir = scratch("recovery-rotate");
+        let (_, first) = set(&dir, "4821").unwrap();
+
+        let (len, second) = reset_with_recovery(&dir, &first, "246810").unwrap();
+        assert_eq!(len, 6);
+        assert!(verify(&dir, "246810").unwrap());
+        assert!(!verify(&dir, "4821").unwrap());
+        // 旧码用完即废：被重设过一次的那串不该还能再开门。
+        assert!(!verify_recovery(&dir, &first));
+        assert!(verify_recovery(&dir, &second));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_older_file_without_a_recovery_section_still_unlocks() {
+        let dir = scratch("recovery-legacy");
+        let salt = hex(&vec![7u8; SALT_LEN]);
+        let digest = hex(&digest(&vec![7u8; SALT_LEN], "4821"));
+        std::fs::write(
+            path(&dir),
+            format!("{{\n  \"length\": 4,\n  \"salt\": \"{salt}\",\n  \"digest\": \"{digest}\"\n}}\n"),
+        )
+        .unwrap();
+
+        assert!(verify(&dir, "4821").unwrap());
+        assert!(!has_recovery(&dir));
+        assert!(!verify_recovery(&dir, "0000-0000-0000-0000"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
