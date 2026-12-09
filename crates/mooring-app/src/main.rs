@@ -25,6 +25,9 @@ use host::Host;
 /// 面板宽度。与界面里的 `.panel` 同宽，改一处要改两处。
 const PANEL_WIDTH: f64 = 380.0;
 
+/// 面板高度。弹窗定位要用它算上边缘，与 `build_windows` 里的高度保持一致。
+const PANEL_HEIGHT: f64 = 560.0;
+
 /// 拿单实例锁。锁文件放在状态目录里，和意图表同一处，用户找得到也清得掉。
 fn single_instance() -> Option<instance::Guard> {
     let dir = std::env::var_os("MOORING_STATE_DIR")
@@ -185,13 +188,68 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>) {
     let Some(panel) = app.get_webview_window("panel") else {
         return;
     };
-    if let Some((x, y, width)) = rect_in_physical(rect) {
-        let scale = panel.scale_factor().unwrap_or(1.0);
-        let left = x + width / 2.0 - (PANEL_WIDTH * scale) / 2.0;
-        let _ = panel.set_position(PhysicalPosition::new(left, y));
+    let scale = panel.scale_factor().unwrap_or(1.0);
+    let size = (PANEL_WIDTH * scale, PANEL_HEIGHT * scale);
+    let work = panel.current_monitor().ok().flatten().map(|monitor| {
+        let area = monitor.work_area();
+        (
+            area.position.x as f64,
+            area.position.y as f64,
+            area.size.width as f64,
+            area.size.height as f64,
+        )
+    });
+
+    if let Some(work) = work {
+        let origin = match rect_in_physical(rect) {
+            Some((x, y, w, h)) => panel_origin((x, y), (w, h), size, work),
+            // 没有图标位置（键盘唤起、调试直开）时摆在工作区正中，至少不会挂到屏幕外。
+            None => (
+                work.0 + (work.2 - size.0) / 2.0,
+                work.1 + (work.3 - size.1) / 2.0,
+            ),
+        };
+        let _ = panel.set_position(PhysicalPosition::new(origin.0, origin.1));
     }
+
     let _ = panel.show();
     let _ = panel.set_focus();
+}
+
+/// 面板左上角该落在哪。
+///
+/// 托盘在两端的屏幕位置相反：macOS 的菜单栏在顶部，Windows 的任务栏在底部。照搬
+/// 「从图标往下展开」在 Windows 上会把面板整个顶到屏幕外，只剩顶端一条压在任务栏
+/// 边缘上——看起来就像赖在任务栏里。所以按图标落在上半屏还是下半屏决定向上还是向下
+/// 展开，再把结果夹进工作区（工作区本身已扣掉任务栏/菜单栏）。
+fn panel_origin(
+    tray: (f64, f64),
+    tray_size: (f64, f64),
+    panel: (f64, f64),
+    work: (f64, f64, f64, f64),
+) -> (f64, f64) {
+    let (wx, wy, ww, wh) = work;
+    const GAP: f64 = 8.0;
+    const MARGIN: f64 = 4.0;
+
+    let tray_center_x = tray.0 + tray_size.0 / 2.0;
+    let tray_center_y = tray.1 + tray_size.1 / 2.0;
+    let expand_up = tray_center_y > wy + wh / 2.0;
+
+    let top = if expand_up {
+        tray.1 - panel.1 - GAP
+    } else {
+        tray.1 + tray_size.1 + GAP
+    };
+
+    // 先夹上界再夹下界：面板比工作区还大时，先夹下界会被上界那次 min 覆盖成负数。
+    let left = (tray_center_x - panel.0 / 2.0)
+        .min(wx + ww - panel.0 - MARGIN)
+        .max(wx + MARGIN);
+    let top = top
+        .min(wy + wh - panel.1 - MARGIN)
+        .max(wy + MARGIN);
+    (left, top)
 }
 
 /// 把主窗口叫出来。面板上的「打开窗口」与托盘菜单都走这里。
@@ -205,15 +263,61 @@ pub fn show_main_window(app: &AppHandle) {
 }
 
 /// 托盘图标在屏幕上的位置，统一换算成物理像素。
-fn rect_in_physical(rect: Option<tauri::Rect>) -> Option<(f64, f64, f64)> {
+fn rect_in_physical(rect: Option<tauri::Rect>) -> Option<(f64, f64, f64, f64)> {
     let rect = rect?;
     match (rect.position, rect.size) {
-        (tauri::Position::Physical(pos), tauri::Size::Physical(size)) => {
-            Some((pos.x as f64, pos.y as f64, size.width as f64))
-        }
+        (tauri::Position::Physical(pos), tauri::Size::Physical(size)) => Some((
+            pos.x as f64,
+            pos.y as f64,
+            size.width as f64,
+            size.height as f64,
+        )),
         (tauri::Position::Logical(pos), tauri::Size::Logical(size)) => {
-            Some((pos.x, pos.y, size.width))
+            Some((pos.x, pos.y, size.width, size.height))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::panel_origin;
+
+    // 一台 1080p、任务栏 40 px 的 Windows：工作区 1920×1040，图标落在工作区下方。
+    const WORK_WIN: (f64, f64, f64, f64) = (0.0, 0.0, 1920.0, 1040.0);
+
+    #[test]
+    fn a_tray_at_the_bottom_puts_the_panel_above_it() {
+        let tray = (1800.0, 1044.0);
+        let (_, y) = panel_origin(tray, (24.0, 24.0), (380.0, 560.0), WORK_WIN);
+        // 面板底边必须落在图标顶边之上：越过就是压在任务栏里。
+        assert!(y + 560.0 <= tray.1, "面板底边 {} 越过了图标顶边 {}", y + 560.0, tray.1);
+        assert!(y >= 0.0, "面板上边缘跑到屏幕外：{y}");
+    }
+
+    #[test]
+    fn a_tray_at_the_top_puts_the_panel_below_it() {
+        // 菜单栏在顶部：工作区从 y=25 开始。
+        let work = (0.0, 25.0, 1440.0, 875.0);
+        let tray = (1200.0, 0.0);
+        let (_, y) = panel_origin(tray, (22.0, 22.0), (380.0, 560.0), work);
+        assert!(y >= tray.1 + 22.0, "面板应当落在图标下方：{y}");
+    }
+
+    #[test]
+    fn a_tray_at_the_right_edge_does_not_push_the_panel_off_screen() {
+        let tray = (1912.0, 1044.0);
+        let (x, _) = panel_origin(tray, (24.0, 24.0), (380.0, 560.0), WORK_WIN);
+        assert!(x + 380.0 <= WORK_WIN.2, "面板右边越界：{}", x + 380.0);
+        assert!(x >= 0.0, "面板左边越界：{x}");
+    }
+
+    #[test]
+    fn a_panel_taller_than_the_work_area_still_starts_below_the_top_edge() {
+        // 图标在上半屏、面板比工作区还高：上边缘要被夹住，而不是变成负数。
+        let work = (0.0, 0.0, 1280.0, 400.0);
+        let tray = (600.0, 0.0);
+        let (_, y) = panel_origin(tray, (24.0, 24.0), (380.0, 560.0), work);
+        assert!(y >= 0.0, "上边缘跑到屏幕外：{y}");
     }
 }

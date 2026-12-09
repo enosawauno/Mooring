@@ -187,8 +187,8 @@ namespace Mooring.Setup
             }
             else
             {
-                hint = "Mooring 常驻通知区域，不在任务栏占地\r\n" +
-                       "启动后在通知区域找到图标，左键弹出面板、右键出菜单";
+                hint = "入口在通知区域：任务栏右侧，可能折叠在 ^ 里\r\n" +
+                       "左键弹面板，右键出菜单；关掉窗口不退出，巡检仍在后台跑";
             }
 
             content.Children.Add(new TextBlock
