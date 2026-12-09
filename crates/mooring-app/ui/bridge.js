@@ -47,6 +47,10 @@ const bridge = {
     return TAURI.core.invoke("set_login", { on });
   },
 
+  async setNotify(on) {
+    return TAURI.core.invoke("set_notify", { on });
+  },
+
   async addTarget(draft) {
     return TAURI.core.invoke("add_target", { draft });
   },
@@ -173,6 +177,7 @@ function liveModel(snap, selected) {
     stateDir: snap.state_dir,
     targets,
     disabled: snap.disabled || [],
+    notify: snap.notify !== false,
     selected: selected || (targets[0] && targets[0].id),
     timeline: [],
     timelineStats: null,
@@ -234,6 +239,7 @@ function demoModel(selected) {
     stateDir: "~/Library/Application Support/Mooring",
     targets,
     disabled: [],
+    notify: true,
     selected: selected || "media",
     timeline: tl.rows,
     timelineStats: tl.stats,

@@ -14,6 +14,11 @@ use crate::json::{self, Value};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub targets: Vec<TargetConfig>,
+    /// 状态变化时是否弹系统通知。
+    ///
+    /// 缺省为真：老配置文件里没有这一项，不该因为少写一个键就把提醒关掉——
+    /// 掉线没人知道，比多弹一次更糟。
+    pub notify: bool,
 }
 
 /// 一个目标。
@@ -41,9 +46,11 @@ pub fn parse(text: &str) -> Result<Config, String> {
         .ok_or_else(|| format!("顶层应该是对象，实际是{}", root.kind()))?;
 
     let mut targets = Vec::new();
+    let mut notify = true;
     let mut seen_ids: Vec<String> = Vec::new();
     for (name, value) in fields {
         match name.as_str() {
+            "notify" => notify = flag(value, "notify")?,
             "targets" => {
                 let items = value
                     .as_arr()
@@ -63,7 +70,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
     if targets.is_empty() {
         return Err("`targets` 是空的：没有目标就没有可巡检的东西".to_string());
     }
-    Ok(Config { targets })
+    Ok(Config { targets, notify })
 }
 
 fn target(value: &Value) -> Result<TargetConfig, String> {

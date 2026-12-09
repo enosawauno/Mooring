@@ -8,6 +8,7 @@ const state = {
   model: null,
   live: bridge.live,
   login: false,
+  notify: true,
   signature: ""
 };
 
@@ -61,7 +62,8 @@ function signatureOf(model) {
     rows: model.targets.map((t) => [t.id, t.state, t.sub, t.meter, t.latency, t.series.length]),
     doctor: model.doctor ? model.doctor.steps.map((s) => s.result).join("") : "",
     timeline: model.timeline ? model.timeline.length : 0,
-    login: model.login
+    login: model.login,
+    notify: model.notify
   });
 }
 
@@ -88,6 +90,7 @@ async function pull() {
   if (!state.selected && state.model.selected) state.selected = state.model.selected;
   state.model.selected = state.selected;
   state.model.login = state.login;
+  if (!state.live) state.model.notify = state.notify;
 
   if (signatureOf(state.model) !== state.signature) render();
   else patchLive();
@@ -215,6 +218,10 @@ function demoAct(action, id) {
       state.login = !state.login;
       toast(state.login ? "已设为登录时启动（演示）" : "已取消登录时启动（演示）");
       break;
+    case "notify":
+      state.notify = !state.notify;
+      toast(state.notify ? "会通知状态变化（演示）" : "已关掉状态变化通知（演示）");
+      break;
     case "add-shared":
       state.stage = "main";
       state.view = "add";
@@ -279,6 +286,13 @@ async function dispatch(action, id) {
         await bridge.setLogin(next);
         state.login = next;
         toast(next ? "已设为登录时启动" : "已取消登录时启动");
+        break;
+      }
+      case "notify": {
+        const next = !state.model.notify;
+        await bridge.setNotify(next);
+        await pull();
+        toast(next ? "状态变化会通知" : "已关掉状态变化通知");
         break;
       }
       case "open":

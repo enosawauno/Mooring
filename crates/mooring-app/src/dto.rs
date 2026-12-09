@@ -48,6 +48,8 @@ pub struct SnapshotView {
     /// 配置里有、但停用了的目标。它们不参与巡检，所以不进 `targets`——
     /// 但设置页必须看得见，否则用户不知道自己停过什么。
     pub disabled: Vec<TargetMeta>,
+    /// 状态变化时是否弹系统通知。设置页的开关读它。
+    pub notify: bool,
 }
 
 /// 时间线的一行。`at` 是毫秒时间戳，本地时间交给前端格式化——

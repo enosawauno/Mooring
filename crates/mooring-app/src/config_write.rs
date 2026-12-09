@@ -70,6 +70,16 @@ pub fn set_enabled(path: &Path, id: &str, on: bool) -> Result<(), String> {
     save(path, &config)
 }
 
+/// 打开/关掉状态变化通知。与其它偏好写在同一个文件里：用户手改也认，不必猜程序藏在哪。
+pub fn set_notify(path: &Path, on: bool) -> Result<(), String> {
+    let mut config = load(path)?;
+    if config.notify == on {
+        return Ok(());
+    }
+    config.notify = on;
+    save(path, &config)
+}
+
 fn interval_of(secs: u64) -> Result<Interval, String> {
     match secs {
         15 => Ok(Interval::Secs15),
@@ -82,7 +92,7 @@ fn load(path: &Path) -> Result<mooring_cli::Config, String> {
     // 首次安装时没有配置文件。这时不该拒绝「加第一个共享」——那正是空状态上的按钮。
     // 文件存在但读不懂则相反：绝不覆盖，让人先修好自己写的东西。
     if !path.exists() {
-        return Ok(mooring_cli::Config { targets: Vec::new() });
+        return Ok(mooring_cli::Config { targets: Vec::new(), notify: true });
     }
     let text =
         std::fs::read_to_string(path).map_err(|err| format!("读不到 {}：{err}", path.display()))?;
@@ -98,7 +108,9 @@ fn save(path: &Path, config: &mooring_cli::Config) -> Result<(), String> {
 }
 
 fn render(config: &mooring_cli::Config) -> String {
-    let mut out = String::from("{\n  \"targets\": [\n");
+    let mut out = String::from("{\n  \"notify\": ");
+    out.push_str(if config.notify { "true" } else { "false" });
+    out.push_str(",\n  \"targets\": [\n");
     for (index, target) in config.targets.iter().enumerate() {
         out.push_str("    {\n");
         out.push_str(&format!("      \"id\": {},\n", quote(&target.id)));

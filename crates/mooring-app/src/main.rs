@@ -12,6 +12,7 @@ mod dto;
 mod host;
 mod instance;
 mod login;
+mod notify;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -113,6 +114,7 @@ fn main() {
     let watcher_dir = dir.clone();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .manage(Arc::new(Host::boot()))
         .invoke_handler(tauri::generate_handler![
             commands::snapshot,
@@ -127,7 +129,8 @@ fn main() {
             commands::set_login,
             commands::add_target,
             commands::set_target_enabled,
-            commands::reload
+            commands::reload,
+            commands::set_notify
         ])
         .setup(move |app| {
             // 只在菜单栏里待着，不进 Dock / 任务栏：挂载工具常驻，不该占一个图标位。
@@ -136,6 +139,15 @@ fn main() {
 
             build_windows(app)?;
             build_tray(app)?;
+
+            // 通知在后台线程里看状态：窗口关着也照样报掉线。
+            let host = Arc::clone(app.state::<Arc<Host>>().inner());
+            notify::spawn(host, app.handle().clone());
+
+            #[cfg(debug_assertions)]
+            if std::env::var_os("MOORING_NOTIFY_TEST").is_some() {
+                notify::probe(app.handle());
+            }
 
             if !hidden {
                 // 等一拍再显示：setup 里窗口的 HWND 刚建好，这时 show() 在 Windows 上会被吞掉，

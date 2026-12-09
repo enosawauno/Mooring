@@ -238,3 +238,30 @@ fn errors_from_the_parser_are_passed_through_with_position() {
     let err = parse("{\"targets\": [ }").expect_err("应当报错");
     assert!(err.contains("字节"), "{err}");
 }
+
+// ── 通知开关 ──────────────────────────────────────────────────────────
+
+const ONE_TARGET: &str =
+    r#"{"id":"a","host":"h","share":"s","mountpoint":"/mnt/a"}"#;
+
+#[test]
+fn a_missing_notify_key_means_on() {
+    // 老配置文件里没有这一项。少写一个键就把提醒静音，等于把「掉线没人知道」当默认。
+    let config = parse(&format!(r#"{{"targets":[{ONE_TARGET}]}}"#)).expect("应当解析成功");
+    assert!(config.notify, "缺省应当是开的");
+}
+
+#[test]
+fn notify_can_be_turned_off_explicitly() {
+    let config =
+        parse(&format!(r#"{{"notify":false,"targets":[{ONE_TARGET}]}}"#)).expect("应当解析成功");
+    assert!(!config.notify);
+}
+
+#[test]
+fn notify_must_be_a_boolean() {
+    // 写成字符串 "false" 会被当成真值，用户以为自己关掉了。这条宁可报错。
+    let err = parse(&format!(r#"{{"notify":"false","targets":[{ONE_TARGET}]}}"#))
+        .expect_err("应当报错");
+    assert!(err.contains("notify"), "{err}");
+}

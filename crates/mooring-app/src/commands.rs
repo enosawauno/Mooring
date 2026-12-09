@@ -110,3 +110,9 @@ pub fn set_target_enabled(host: State<'_, Arc<Host>>, id: String, on: bool) -> R
 pub fn reload(host: State<'_, Arc<Host>>) -> Result<(), String> {
     host.reload()
 }
+
+/// 状态变化时要不要弹系统通知。写回配置再热重载，界面开关与文件不会说法不一。
+#[tauri::command]
+pub fn set_notify(host: State<'_, Arc<Host>>, on: bool) -> Result<(), String> {
+    host.set_notify(on)
+}

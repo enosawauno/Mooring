@@ -389,6 +389,15 @@ function settingsView(model) {
       </div>
 
       <div class="set-group">
+        <div class="set-label">提醒</div>
+        ${setRowHTML(
+          "状态变化时通知",
+          "只报掉线与卡住，恢复时补一条，不报每次探针成功。",
+          `<button class="toggle ${model.notify ? "on" : ""}" data-act="notify" role="switch" aria-checked="${model.notify ? "true" : "false"}"><i></i></button>`
+        )}
+      </div>
+
+      <div class="set-group">
         <div class="set-label">凭据</div>
         ${setRowHTML("只在真正挂载时读取", "启动路径不碰钥匙串，避免每次开机弹授权框。", '<span class="set-state">已启用</span>')}
         ${setRowHTML("密码不写进配置", "配置里只有引用名，真密码在钥匙串里。", "")}

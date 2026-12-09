@@ -39,6 +39,8 @@ struct Live {
     history: Vec<Vec<u64>>,
     seen: Vec<u32>,
     degraded: Option<String>,
+    /// 配置里那一项：状态变化时要不要弹系统通知。跟着热重载一起换。
+    notify: bool,
 }
 
 impl Live {
@@ -51,6 +53,8 @@ impl Live {
             history: Vec::new(),
             seen: Vec::new(),
             degraded: reason,
+            // 配置读不出来时按"开"算：掉线没人知道，比多弹一次更糟。
+            notify: true,
         }
     }
 }
@@ -66,6 +70,7 @@ struct Prepared {
     marks: Vec<Intent>,
     goals: Vec<Goal>,
     policies: Vec<Policy>,
+    notify: bool,
 }
 
 /// 读配置、算目标表与意图，不起引擎。
@@ -109,6 +114,7 @@ fn prepare(config_path: &Path, state_dir: &Path) -> Result<Prepared, String> {
         marks,
         goals: plan.goals,
         policies: plan.policies,
+        notify: config.notify,
     })
 }
 
@@ -132,6 +138,7 @@ fn start(prepared: Prepared, recorder: Arc<FileRecorder>) -> Live {
         history: vec![Vec::new(); count],
         seen: vec![0; count],
         degraded: None,
+        notify: prepared.notify,
     }
 }
 
@@ -200,6 +207,13 @@ impl Host {
         }
     }
 
+    /// 打开/关掉通知。先写回配置，再让新配置生效——写失败就不改内存里的值，
+    /// 否则界面显示的开关状态会与文件对不上。
+    pub fn set_notify(&self, on: bool) -> Result<(), String> {
+        crate::config_write::set_notify(&self.config_path, on)?;
+        self.reload()
+    }
+
     /// 配置改完之后重来一遍，不重启进程。
     ///
     /// 顺序是刻意的：先把新配置读通，通了才动旧引擎。配置写坏了就保留原来那个继续巡检，
@@ -259,6 +273,7 @@ impl Host {
             uptime: self.started.elapsed().as_secs(),
             targets,
             disabled: live.disabled.clone(),
+            notify: live.notify,
         }
     }
 
@@ -449,6 +464,7 @@ mod tests {
                 history: vec![Vec::new(); count],
                 seen: vec![0; count],
                 degraded: None,
+                notify: true,
             }),
             recorder: Arc::new(FileRecorder::open(&dir)),
             started: Instant::now(),
@@ -557,6 +573,7 @@ mod tests {
                 history: Vec::new(),
                 seen: Vec::new(),
                 degraded: None,
+                notify: true,
             }),
             recorder: Arc::new(FileRecorder::open(&dir)),
             started: Instant::now(),
