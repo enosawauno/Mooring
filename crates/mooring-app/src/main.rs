@@ -13,8 +13,10 @@ mod host;
 mod instance;
 mod login;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -28,21 +30,87 @@ const PANEL_WIDTH: f64 = 380.0;
 /// 面板高度。弹窗定位要用它算上边缘，与 `build_windows` 里的高度保持一致。
 const PANEL_HEIGHT: f64 = 560.0;
 
-/// 拿单实例锁。锁文件放在状态目录里，和意图表同一处，用户找得到也清得掉。
-fn single_instance() -> Option<instance::Guard> {
-    let dir = std::env::var_os("MOORING_STATE_DIR")
+/// 状态目录。与意图表、单实例锁同一处，用户找得到也清得掉。
+fn state_dir() -> PathBuf {
+    std::env::var_os("MOORING_STATE_DIR")
         .map(PathBuf::from)
-        .or_else(mooring_cli::default_state_dir)?;
-    let _ = std::fs::create_dir_all(&dir);
+        .or_else(mooring_cli::default_state_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// 第二个实例留给正在跑的那个实例的请求：把主窗口抬出来。
+///
+/// 单实例锁只保证「不会有两个引擎同时写意图表」，但如果第二个实例什么都不做就退出，
+/// 用户点了快捷方式或安装器的「打开」会**毫无反应**——看起来就是程序坏了。留一张纸条，
+/// 让已经在跑的那个把窗口抬起来，是这条路上最省事也最不容易出错的通信方式。
+fn show_request_path(dir: &Path) -> PathBuf {
+    dir.join("show.request")
+}
+
+/// 有新请求返回 true，并把请求内容记进 `seen`。用内容而不是修改时间：
+/// 文件系统的时间粒度可能是 1 秒，连续两次点击会看不出差别。
+fn take_show_request(path: &Path, seen: &mut String) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    if text.is_empty() || text == *seen {
+        return false;
+    }
+    *seen = text;
+    true
+}
+
+fn write_show_request(dir: &Path) {
+    let stamp = format!(
+        "{} {}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    );
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(show_request_path(dir), stamp);
+}
+
+/// 每秒看一眼请求文件。轮询而不是监听：一个文件、一个线程，两端行为一致，
+/// 出问题也只需要看这个文件在不在。
+fn spawn_show_watcher(app: AppHandle, dir: PathBuf) {
+    thread::spawn(move || {
+        let path = show_request_path(&dir);
+        let mut seen = std::fs::read_to_string(&path).unwrap_or_default();
+        loop {
+            thread::sleep(Duration::from_millis(700));
+            if take_show_request(&path, &mut seen) {
+                show_main_window(&app);
+            }
+        }
+    });
+}
+
+/// 拿单实例锁。锁文件放在状态目录里，和意图表同一处，用户找得到也清得掉。
+fn single_instance(dir: &Path) -> Option<instance::Guard> {
+    let _ = std::fs::create_dir_all(dir);
     instance::acquire(&dir.join("instance.lock"))
 }
 
 fn main() {
+    // 登录项带 --hidden：开机只驻留托盘。手动启动（快捷方式、安装器的「打开」）不带参数，
+    // 直接把主窗口亮出来——启动一个什么都没有的进程是说不通的。
+    let hidden = std::env::args().any(|arg| arg == "--hidden");
+    let dir = state_dir();
+
     // 锁要在引擎之前拿：第二个实例连启动都不该启动，否则两边会互相覆盖意图表。
-    let Some(_single) = single_instance() else {
-        eprintln!("Mooring 已经在运行，这个实例直接退出");
+    let Some(_single) = single_instance(&dir) else {
+        // 已经在跑：把「抬窗口」的请求留给它，然后自己退出。
+        if !hidden {
+            write_show_request(&dir);
+        }
+        eprintln!("Mooring 已经在运行，已请它把窗口抬出来");
         return;
     };
+
+    let watcher_dir = dir.clone();
 
     tauri::Builder::default()
         .manage(Arc::new(Host::boot()))
@@ -60,13 +128,24 @@ fn main() {
             commands::add_target,
             commands::set_target_enabled
         ])
-        .setup(|app| {
+        .setup(move |app| {
             // 只在菜单栏里待着，不进 Dock / 任务栏：挂载工具常驻，不该占一个图标位。
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             build_windows(app)?;
             build_tray(app)?;
+
+            if !hidden {
+                // 等一拍再显示：setup 里窗口的 HWND 刚建好，这时 show() 在 Windows 上会被吞掉，
+                // 结果是进程活着、窗口 vis=False——用户点了「打开」却什么都没出现。
+                let handle = app.handle().clone();
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(400));
+                    show_main_window(&handle);
+                });
+            }
+            spawn_show_watcher(app.handle().clone(), watcher_dir.clone());
 
             // 冒烟用：调试构建下指定哪个窗口亮出来，省得每次去点托盘图标。
             #[cfg(debug_assertions)]
@@ -281,7 +360,7 @@ fn rect_in_physical(rect: Option<tauri::Rect>) -> Option<(f64, f64, f64, f64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::panel_origin;
+    use super::{panel_origin, show_request_path, take_show_request, write_show_request};
 
     // 一台 1080p、任务栏 40 px 的 Windows：工作区 1920×1040，图标落在工作区下方。
     const WORK_WIN: (f64, f64, f64, f64) = (0.0, 0.0, 1920.0, 1040.0);
@@ -319,5 +398,41 @@ mod tests {
         let tray = (600.0, 0.0);
         let (_, y) = panel_origin(tray, (24.0, 24.0), (380.0, 560.0), work);
         assert!(y >= 0.0, "上边缘跑到屏幕外：{y}");
+    }
+}
+
+#[cfg(test)]
+mod show_request_tests {
+    use super::{show_request_path, take_show_request, write_show_request};
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("mooring-show-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("建不出临时目录");
+        dir
+    }
+
+    #[test]
+    fn a_missing_request_does_not_raise_the_window() {
+        let dir = scratch("missing");
+        let mut seen = String::new();
+        assert!(!take_show_request(&show_request_path(&dir), &mut seen));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_request_raises_the_window_exactly_once() {
+        let dir = scratch("once");
+        let path = show_request_path(&dir);
+        let mut seen = String::new();
+
+        write_show_request(&dir);
+        assert!(take_show_request(&path, &mut seen), "第一次请求应当抬窗口");
+        assert!(!take_show_request(&path, &mut seen), "同一个请求不该抬第二次");
+
+        // 再点一次「打开」会写下新的内容，必须能再抬一次。
+        write_show_request(&dir);
+        assert!(take_show_request(&path, &mut seen), "新请求应当再抬一次");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

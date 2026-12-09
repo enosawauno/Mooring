@@ -55,7 +55,7 @@ mod platform {
 <dict>
   <key>Label</key><string>{LABEL}</string>
   <key>ProgramArguments</key>
-  <array><string>{}</string></array>
+  <array><string>{}</string><string>--hidden</string></array>
   <key>RunAtLoad</key><true/>
   <key>ProcessType</key><string>Interactive</string>
   <key>LimitLoadToSessionType</key><string>Aqua</string>
@@ -100,7 +100,9 @@ mod platform {
                     "/t",
                     "REG_SZ",
                     "/d",
-                    &format!("\"{}\"", exe.display()),
+                    // 登录启动只驻留托盘：不带 --hidden 就会在开机时弹一个主窗口，
+                    // 那不是"开机自启"该有的样子。
+                    &format!("\"{}\" --hidden", exe.display()),
                     "/f",
                 ])
                 .status()

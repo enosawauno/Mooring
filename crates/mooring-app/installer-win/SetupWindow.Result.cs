@@ -178,31 +178,29 @@ namespace Mooring.Setup
                 Margin = new Thickness(0, 10, 0, 0)
             });
 
-            string hint;
+            string hint = string.Empty;
             if (_uninstall)
             {
                 hint = _keepSettings != null && _keepSettings.IsChecked == true
                     ? "设置与意图记录按选择保留在 " + InstallerCore.SettingsDir
                     : "设置与意图记录已一并删除";
             }
-            else
-            {
-                hint = "入口在通知区域：任务栏右侧，可能折叠在 ^ 里\r\n" +
-                       "左键弹面板，右键出菜单；关掉窗口不退出，巡检仍在后台跑";
-            }
 
-            content.Children.Add(new TextBlock
+            if (!string.IsNullOrEmpty(hint))
             {
-                Text = hint,
-                Foreground = Theme.TextTertiaryBrush,
-                FontSize = 11.5,
-                LineHeight = 19,
-                TextWrapping = TextWrapping.Wrap,
-                TextAlignment = TextAlignment.Center,
-                MaxWidth = 512,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 10, 0, 0)
-            });
+                content.Children.Add(new TextBlock
+                {
+                    Text = hint,
+                    Foreground = Theme.TextTertiaryBrush,
+                    FontSize = 11.5,
+                    LineHeight = 19,
+                    TextWrapping = TextWrapping.Wrap,
+                    TextAlignment = TextAlignment.Center,
+                    MaxWidth = 512,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 10, 0, 0)
+                });
+            }
 
             StackPanel buttons = new StackPanel
             {
