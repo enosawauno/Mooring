@@ -262,12 +262,6 @@ impl Host {
         }
     }
 
-    /// 记一条探针耗时。只在「探针次数涨了」的时候记：一秒一次的快照读的是同一份结论，
-    /// 每次都记会把折线压成一条直线，看上去像延迟稳定，其实只是我们在重复采样。
-    fn remember(&self, entries: &[Entry]) {
-        remember(&mut lock(&self.live), entries);
-    }
-
     /// 用户动作。找不到 id 就明确报错：界面点了没反应比报错更难查。
     pub fn act(&self, id: &str, action: &str) -> Result<(), String> {
         let live = lock(&self.live);
@@ -521,11 +515,11 @@ mod tests {
 
         let mut pending = entry(State::Adrift, None, None);
         pending.probes = 1;
-        host.remember(&[pending]);
+        remember(&mut lock(&host.live), &[pending]);
 
         let mut settled = entry(State::Adrift, Some(ProbeOutcome::HostDown), Some(12));
         settled.probes = 1;
-        host.remember(&[settled]);
+        remember(&mut lock(&host.live), &[settled]);
 
         assert_eq!(lock(&host.live).history[0], vec![12]);
     }
@@ -537,7 +531,7 @@ mod tests {
         for probes in 1..=20u32 {
             let mut sample = entry(State::Moored, Some(ProbeOutcome::Ok), Some(probes as u64));
             sample.probes = probes;
-            host.remember(&[sample]);
+            remember(&mut lock(&host.live), &[sample]);
         }
 
         let history = lock(&host.live);
