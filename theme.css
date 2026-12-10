@@ -3,48 +3,55 @@
  * 取自 Mooring 自己的设计规范（files/internal/design-tokens.md），值与那份文档同源。
  * 两端共用：Tauri 前端直接引入；将来换 SwiftUI 壳时按同一组名字映射。
  *
- * 基调：近无彩的深色工具。95% 的面积由中性灰承担，颜色只用来标状态
- * （已挂载 / 挂载中 / 需处理 / 断开），主按钮走中性高对比而不是品牌色。
- * 圆角只有两种：窗口与卡片 12，控件 8；药丸只给计数徽标。
+ * 基调：深灰工具。绝大部分面积由中性灰承担，颜色只用来标状态
+ * （已挂载 / 挂载中 / 需处理 / 断开）；主按钮与选中态共用一处冷调高光——
+ * 操作密集的工具需要一处焦点，满屏中性灰本身也会变成新的廉价感。
+ * 圆角三档：窗口壳 25、卡片 12、控件 8；药丸只给计数徽标。
  * 阴影两级，不发光。
  */
 
 :root {
-  /* 表面。深色不是纯黑：底色略低于卡片，卡片靠明度差而不是描边浮起。 */
-  --bg-base: #0e0f11;
-  --bg-elevated: #131417;
-  --surface-card: #191a1e;
-  --surface-hover: #202226;
-  --surface-raised: #1d1e22;
-  --border-subtle: #26282d;
-  --border-strong: #32353b;
-  --border-glow: #4c8df6;
+  /* 表面。底色 #1a1a1a、卡片 #303030：靠明度差分区，不靠描边。
+     标题栏与页面同色，窗口看上去是一整块，而不是顶了一条更黑的横带。 */
+  --bg-base: #1a1a1a;
+  --bg-elevated: #1a1a1a;
+  --surface-card: #303030;
+  --surface-hover: #262626;
+  --surface-raised: #2a2a2a;
+  --border-subtle: #383838;
+  --border-strong: #4a4a4a;
+  --border-glow: #3fbf7f;
 
   /* 文字。三层足够：主、次、辅助；不用纯白，长盯不刺眼。 */
   --text-primary: #ecedef;
-  --text-secondary: #9a9fa8;
-  --text-tertiary: #6e7278;
-  --text-faint: #565a60;
+  --text-secondary: #a8adb6;
+  --text-tertiary: #868a91;
+  --text-faint: #6a6e74;
+  /* 标题栏右侧齿轮与反馈的线条色。它们只是入口，不该和标题一样重；
+     亮色下单独再浅一档。 */
+  --tb-icon-soft: var(--text-secondary);
 
   /* 状态色。都退到苔绿 / 灰蓝 / 陶土 / 砖红这一档：能认出来，但不抢画面。
      它们只用在状态点、行首细条与关键数值上，不用作按钮底色。 */
   --accent-green: #3fbf7f;
   --accent-green-fill: var(--accent-green);
   --accent-green-edge: #2f9d66;
-  --accent-blue: #3fa9c9;
-  --accent-orange: #d9963f;
-  --accent-red: #d25757;
-  --accent-red-deep: #a83f3f;
-  --accent-cyan: #5fa3a3;
+  --accent-blue: #6fadc0;
+  --accent-orange: #cfa06b;
+  --accent-red: #cc8080;
+  --accent-red-deep: #a86464;
+  --accent-cyan: #7bafaf;
   --track-grey: #2c2f35;
+  --switch-knob: #ffffff;
   --button-grey: #202226;
 
-  /* 主按钮：中性高对比（近白底 + 近黑字）。绿色退出按钮，只留在状态里。 */
-  --btn-solid-bg: #4c8df6;
+  /* 主按钮用品牌绿：与侧栏选中、聚焦圈、开关同一个颜色。
+     蓝只剩「重连中」一处语义，不再参与按钮和选中。 */
+  --btn-solid-bg: #3fbf7f;
   --btn-solid-fg: #08111f;
-  --btn-solid-edge: #4c8df6;
-  --btn-solid-hover: #6aa1f8;
-  --on-accent: #08111f;
+  --btn-solid-edge: #2f9d66;
+  --btn-solid-hover: #4fd08f;
+  --on-accent: #0b1310;
 
   /* 挂载状态 */
   --state-moored: var(--accent-green);
@@ -59,15 +66,18 @@
   --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.4);
   --scrim: rgba(6, 7, 9, 0.6);
 
+  /* 卡片底色：与右侧详情面板同一块实色，不描边、不叠光影。
+     分区只靠 10px 留白与明度差，多一层边或影就会和右边的面板不是一套。 */
+  --card-face: #303030;
+
   /* 降级横幅的底衬与状态计数的轨道：跟着主题走，不单独写值。 */
   --banner-warn-bg: color-mix(in srgb, var(--accent-orange) 14%, var(--bg-base));
   --meter-track: var(--ui-track);
   --text-count: var(--text-secondary);
 
-  /* 形状。两种半径：窗口/卡片 12，控件 8。 */
+  /* 形状。窗口壳、卡片、详情、弹窗都走 25 这一条弧线；控件 8。 */
   /* 两端都用自绘窗壳：macOS 已去掉系统边框，半径才会真正露出来。 */
-  --radius-window: 12px;
-  --radius-card: 12px;
+  --radius-window: 25px;
   --radius-control: 8px;
   --hairline: 0.5px;
 
@@ -108,29 +118,32 @@
   --surface-raised: #ffffff;
   --border-subtle: #e3e3e7;
   --border-strong: #d0d0d7;
-  --border-glow: #2563eb;
+  --border-glow: #1f7a4d;
 
   --text-primary: #16171a;
-  --text-secondary: #5b5f66;
-  --text-tertiary: #70747b;
-  --text-faint: #8d9198;
+  --text-secondary: #4e525a;
+  --text-tertiary: #5f6369;
+  --text-faint: #6e727a;
+  /* 浅底上 #4E525A 的线条太重（与标题同重），向白混 30% 得 #83868B。 */
+  --tb-icon-soft: #83868b;
 
   --accent-green: #1f7a4d;
   --accent-green-fill: var(--accent-green);
   --accent-green-edge: #1a6640;
-  --accent-blue: #1f6e86;
-  --accent-orange: #a35f1f;
-  --accent-red: #a63a3a;
-  --accent-red-deep: #853030;
-  --accent-cyan: #2e7a7a;
+  --accent-blue: #46798a;
+  --accent-orange: #a1703c;
+  --accent-red: #a55c5c;
+  --accent-red-deep: #8a5050;
+  --accent-cyan: #487a7a;
   --track-grey: #d5d5db;
+  --switch-knob: #ffffff;
   --button-grey: #ececf0;
 
-  /* 浅底上的主按钮反过来：近黑底 + 白字。 */
-  --btn-solid-bg: #2563eb;
+  /* 浅底上的主按钮：深绿底 + 白字，与深色同一个语义。 */
+  --btn-solid-bg: #1f7a4d;
   --btn-solid-fg: #ffffff;
-  --btn-solid-edge: #2563eb;
-  --btn-solid-hover: #1d4ed8;
+  --btn-solid-edge: #1a6640;
+  --btn-solid-hover: #25935c;
   --on-accent: #ffffff;
 
   /* 投影在浅底上淡两档，遮罩也跟着收。 */
@@ -140,6 +153,9 @@
   --shadow-menu: 0 8px 24px rgba(20, 20, 24, 0.12);
   --scrim: rgba(20, 20, 24, 0.32);
   --banner-warn-bg: #f7efe3;
+
+  /* 卡片底色：与右侧详情面板同一块实色，只有圆角，没有边、高光与投影。 */
+  --card-face: #ffffff;
 
   /* 界面中性色。浅底上发丝线要比卡片深一档才看得见。 */
   --ui-line: #dcdce1;
@@ -160,7 +176,8 @@ body {
   font-family: var(--font-ui);
   font-size: var(--text-body);
   line-height: 1.55;
-  -webkit-font-smoothing: antialiased;
+  /* 不强制 -webkit-font-smoothing：灰度抗锯齿会把浅底上的小字压细一档，
+     而 WebKit 在透明窗里本来就按平台默认走。缺笔画是小字发糊的主因之一。 */
 }
 
 .card {
