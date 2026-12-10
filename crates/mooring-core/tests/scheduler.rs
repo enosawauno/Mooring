@@ -508,9 +508,13 @@ fn a_recheck_does_not_wake_an_unmoored_target() {
 fn a_second_recheck_within_ten_seconds_is_merged() {
     let mut sched = Scheduler::new(vec![goal("nas", "/mnt/a")], Policy::new(Interval::Secs15));
     sched.tick(Tick::ZERO);
-    sched.recheck_all(Tick::ZERO);
-    sched.tick(Tick::ZERO);
     sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::HostDown);
+
+    // 第一次重检真的排到了东西，才算用掉这个窗口。
+    sched.recheck_all(secs(1));
+    assert_eq!(sched.next_probe(TargetId(0)), Some(secs(1)));
+    sched.tick(secs(1));
+    sched.on_probe(secs(1), TargetId(0), ProbeOutcome::HostDown);
     let scheduled = sched.next_probe(TargetId(0)).expect("失败后还会再试");
 
     sched.recheck_all(secs(5));
@@ -520,10 +524,65 @@ fn a_second_recheck_within_ten_seconds_is_merged() {
         "十秒内的第二次开窗不该改探期"
     );
 
-    sched.recheck_all(secs(11));
+    sched.recheck_all(secs(12));
     assert_eq!(
         sched.next_probe(TargetId(0)),
-        Some(secs(11)),
+        Some(secs(12)),
         "过了十秒才真的重检"
+    );
+}
+
+/// 首轮探针全在途时，重检什么也没排到；这次不该占掉十秒窗口，
+/// 否则解锁那一刻（通常紧跟在启动之后）会被吞掉。
+#[test]
+fn a_recheck_that_schedules_nothing_does_not_use_up_the_window() {
+    let mut sched = Scheduler::new(vec![goal("nas", "/mnt/a")], Policy::new(Interval::Secs15));
+    sched.tick(Tick::ZERO);
+    sched.recheck_all(Tick::from_millis(1));
+    sched.on_probe(secs(2), TargetId(0), ProbeOutcome::HostDown);
+    assert_eq!(sched.next_probe(TargetId(0)), Some(secs(17)));
+
+    sched.recheck_all(secs(3));
+    assert_eq!(
+        sched.next_probe(TargetId(0)),
+        Some(secs(3)),
+        "首轮在途不该占掉十秒窗口"
+    );
+}
+
+/// 重检不能把在途探针当成「没回来」：它还没到 3 秒超时。
+/// 开窗常发生在首轮探针在途的那几百毫秒里，误记一次失败会让界面闪一下「无响应」，
+/// 还会把退避往前推一格。
+#[test]
+fn a_recheck_during_an_in_flight_probe_does_not_call_it_hung() {
+    let mut sched = Scheduler::new(vec![goal("nas", "/mnt/a")], Policy::new(Interval::Secs15));
+    sched.tick(Tick::ZERO);
+    assert!(sched.is_busy(TargetId(0)), "首轮探针应当在途");
+
+    sched.recheck_all(Tick::from_millis(1));
+    let commands = sched.tick(Tick::from_millis(1));
+    assert!(probed(&commands).is_empty(), "在途时不许再派一个");
+    assert_eq!(sched.fails(TargetId(0)), 0, "还没到超时，不算失败");
+    assert_eq!(
+        sched.next_probe(TargetId(0)),
+        Some(secs(15)),
+        "原来的到点时刻不该被提前"
+    );
+}
+
+/// 动作在途时也不能被重检排上一个「马上到点」的探针：
+/// 那样主循环会每一圈都醒来、每圈都撞回 acting，白转两分钟。
+#[test]
+fn a_recheck_during_an_action_leaves_no_busy_next_probe() {
+    let mut sched = two_goals();
+    sched.tick(Tick::ZERO);
+    sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok);
+    assert!(sched.is_busy(TargetId(0)), "挂载应当在途");
+
+    sched.recheck_all(secs(1));
+    assert_eq!(
+        sched.next_probe(TargetId(0)),
+        None,
+        "动作在途不该排一个马上到点的探针"
     );
 }

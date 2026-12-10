@@ -392,6 +392,9 @@ impl Scheduler {
     /// 等于窗口打开时仍显示旧的判断。只动探期，不动退避计数与状态——
     /// 重置计数会让同一段断线在时间线上记成两次。`Snagged` 与 `Unmoored`
     /// 不在巡检里，自然不动：它们只能由用户动作离开。
+    ///
+    /// 在途的探针与动作一律跳过：把它们的到点时刻提前，等于把「还没回来」判成失败，
+    /// 动作在途时还会让主循环每圈空转。它们本来就会各自回一个新鲜结论。
     pub fn recheck_all(&mut self, now: Tick) {
         if self
             .last_recheck
@@ -399,12 +402,21 @@ impl Scheduler {
         {
             return;
         }
-        self.last_recheck = Some(now);
+        let mut touched = false;
         for index in 0..self.slots.len() {
-            if self.slots[index].machine.state().is_polled() {
-                self.slots[index].next_probe = Some(now);
-                self.cache.remove(&self.goals[index].host);
+            if !self.slots[index].machine.state().is_polled()
+                || self.slots[index].probing
+                || self.slots[index].acting
+            {
+                continue;
             }
+            self.slots[index].next_probe = Some(now);
+            self.cache.remove(&self.goals[index].host);
+            touched = true;
+        }
+        // 一个都没排到（全在途/全停手）就不算用过这次窗口：解锁那一刻不该被首轮探针吞掉。
+        if touched {
+            self.last_recheck = Some(now);
         }
     }
 
