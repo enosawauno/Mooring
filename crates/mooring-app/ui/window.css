@@ -385,6 +385,9 @@
 
 .content {
   overflow-y: auto;
+  /* 1fr 轨道的下限是内容的最小宽度，长挂载点会把整列撑到窗口外面，
+     右内边距和卡片右边一起被推出去。这里允许它缩到可用宽度，长串在卡片里折行。 */
+  min-width: 0;
   min-height: 0;
 }
 
@@ -412,6 +415,8 @@
   display: grid;
   /* 列表 40%、详情 60%，也不提供拖动：分栏宽度是可预期的一部分，不随一次误拖漂移。 */
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  /* 行高锁在页面高度里：默认 auto 会被详情内容顶高，整页跟着滚，底部内边距被推出窗口。 */
+  grid-template-rows: minmax(0, 1fr);
   gap: 24px;
   padding: 16px 32px 28px;
   height: 100%;
