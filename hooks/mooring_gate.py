@@ -1225,6 +1225,8 @@ CROSS_CONFIG_HINT = "~/.mooring/cross-targets.tsv"
 CROSS_SUITE: list[list[str]] = [
     ["{py}", "hooks/selftest.py", "--no-cross"],
     ["{py}", "hooks/mooring_gate.py", "repo", "--all"],
+    ["{py}", "hooks/mooring_gate.py", "surface", "--all"],
+    ["{py}", "hooks/mooring_gate.py", "deps", "--all"],
     ["{py}", "hooks/mooring_gate.py", "privacy", "--all"],
     ["{py}", "hooks/mooring_gate.py", "naming", "--all"],
     ["{py}", "hooks/mooring_gate.py", "comment", "--all"],
@@ -1651,33 +1653,10 @@ def load_ui_rules(root: Path):
 
 
 def gate_ui_tokens(root: Path, mode: str, paths: list[str]) -> int:
-    """色值只能来自 token 文件，样式里不许出现裸色。
+    """薄封装：实现已拆到 gate_extras.py（主文件规模受限，见 size-allow.tsv）。"""
+    from gate_extras import run_ui_tokens
 
-    一旦允许随手写十六进制，主题就分裂成两套：改 token 的地方不生效，
-    真正生效的是散落在组件里的那些字面量，最后没人知道界面到底用哪个色。
-    """
-    tokens, scan, deny = load_ui_rules(root)
-    if not scan or not deny:
-        print("[ui-tokens] 规则表缺失，无法判定（不要当成通过）", file=sys.stderr)
-        return 2
-
-    report = Report("ui-tokens")
-    files = paths if paths else walk_files(root)
-    checked = 0
-    for path in files:
-        if not any(rx.search(path) for rx in scan):
-            continue
-        if any(rx.search(path) for rx in tokens):
-            continue
-        checked += 1
-        text = read_work(root, path)
-        for idx, line in enumerate(text.splitlines(), start=1):
-            for rule_id, rx, note in deny:
-                if rx.search(line):
-                    report.add(path, idx, rule_id, note, line)
-    if not checked:
-        print("[ui-tokens] 跳过：没有需要检查的样式文件")
-    return report.finish()
+    return run_ui_tokens(root, mode, paths)
 
 
 # ── 功能下线残留（retired） ──────────────────────────────────────────
@@ -1695,6 +1674,26 @@ def gate_handoff(root: Path, mode: str, paths: list[str]) -> int:
     from gate_extras import run_handoff
 
     return run_handoff(root, mode, paths)
+
+
+def gate_deps(root: Path, mode: str, paths: list[str]) -> int:
+    """薄封装：实现已拆到 gate_extras.py。"""
+    from gate_extras import run_deps
+
+    return run_deps(root, mode, paths)
+
+
+def gate_danger(root: Path, mode: str, paths: list[str]) -> int:
+    """薄封装：实现已拆到 gate_extras.py。"""
+    from gate_extras import run_danger
+
+    return run_danger(root, mode, paths)
+
+
+def gate_surface(root: Path, mode: str, paths: list[str]) -> int:
+    from gate_extras import run_surface
+
+    return run_surface(root, mode, paths)
 
 
 def gate_mirror(root: Path, mode: str, paths: list[str]) -> int:
@@ -2104,10 +2103,14 @@ def run_chain(root: Path, mode: str) -> int:
         # 先查钩子本身是否真的在跑：它失效时后面的结论都不成立
         gate_hygiene(root, mode, [])
         or gate_repo(root, mode, [])
+        # 私有面与公开面：暂存区里出现 files/ 或 spikes/ 即失败
+        or gate_surface(root, mode, [])
         or gate_privacy(root, mode, [], None)
         # 文件名与是否入库无关，始终扫整个工作区
         or gate_naming(root, "all", [])
         or gate_rule_index(root, "all", [])
+        # 依赖边界是整棵树属性：核心层的 Cargo.toml 一改就得重判
+        or gate_deps(root, "all", [])
         or gate_size(root, "all", [])
         or gate_ui_tokens(root, "all", [])
         or gate_retired(root, "all", [])
@@ -2115,6 +2118,8 @@ def run_chain(root: Path, mode: str) -> int:
         or gate_mirror(root, "all", [])
         # 启动路径是跨文件属性，只跑「已改动文件」等于没查
         or gate_startup_keychain(root, "all", [])
+        # 递归删除只看暂存新增行：整棵树扫会命中几百行测试夹具
+        or gate_danger(root, mode, [])
         or gate_comment(root, mode, [])
     )
 
@@ -2208,6 +2213,12 @@ def main(argv: list[str]) -> int:
         return gate_privacy(root, mode, paths, message_file)
     if cmd == "repo":
         return gate_repo(root, mode, paths)
+    if cmd == "surface":
+        return gate_surface(root, mode, paths)
+    if cmd == "danger":
+        return gate_danger(root, mode, paths)
+    if cmd == "deps":
+        return gate_deps(root, mode, paths)
     if cmd == "rule-index":
         return gate_rule_index(root, mode, paths)
     if cmd == "hygiene":

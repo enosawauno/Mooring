@@ -1,0 +1,10 @@
+﻿# 公开面规则表：`docs/` 是要推出去的东西，里面不许有本机痕迹。
+# 列：类型 <TAB> 规则ID <TAB> 正则（对文件内容匹配）<TAB> 说明
+#
+# `files/` 与 `spikes/` 整条路径就失败，不走这张表（见 gate_surface）。
+
+D	surface-ipv4-private	\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|127\.\d{1,3})\.\d{1,3}\.\d{1,3}\b	真实内网地址
+D	surface-home-path	/Users/[A-Za-z0-9._-]+	本机用户路径
+D	surface-win-home	[A-Za-z]:\\+Users\\+	本机用户路径（Windows）
+D	surface-date	\b(?:19|20)\d{2}-\d{2}-\d{2}\b	日期：对外文档不按日期版本
+D	surface-task-id	\b[A-Z]{3,8}-\d{3,6}\b	任务编号

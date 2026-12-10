@@ -5,7 +5,7 @@
 用例正文在 hooks/selftest/*.txt，自动枚举时被跳过（否则每次提交都会自己拦自己）。
 
 用例本体按门禁类别分在 hooks/tests/ 下：
-    test_static.py  comment / naming / privacy / repo
+    test_static.py  comment / naming / privacy / repo / surface / deps / danger
     test_git.py     testlock / oracleack / commitmsg / push / cross
     test_docs.py    rule-index / handoff
     test_scan.py    startup-keychain / hygiene / size / ui-tokens / retired
@@ -36,6 +36,9 @@ RUNNERS = {
     "naming": test_static.run_naming,
     "privacy": test_static.run_privacy,
     "repo": test_static.run_repo,
+    "surface": test_static.run_surface,
+    "deps": test_static.run_deps,
+    "danger": test_static.run_danger,
     "rule-index": test_docs.run_rule_index,
     "handoff": test_docs.run_handoff,
     "startup-keychain": test_scan.run_startup_keychain,

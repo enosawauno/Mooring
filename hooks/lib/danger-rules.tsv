@@ -1,0 +1,10 @@
+﻿# 危险删除的规则表。
+# 列：类型 <TAB> 规则ID <TAB> 正则（对一行源码匹配）<TAB> 说明
+#
+# 判据不是「有没有删」，而是「这一行有没有写清楚为什么可以删」：
+# 命中后要求同一行或其上方三行内有 SAFETY(...) 说明，否则拦下。
+# 测试代码与测试目录整体放行（见 danger-allow.tsv）：它们删的是自己刚建的临时目录。
+
+D	danger-remove-dir-all	remove_dir_all\s*\(	递归删除目录
+D	danger-rmtree	(?:shutil\.)?rmtree\s*\(	递归删除目录（Python）
+D	danger-rm-rf	rm\s+-r[fl]*\s+-[fl]*r?\s+[^\s]|rm\s+-rf\s	递归删除（shell）

@@ -1,0 +1,13 @@
+﻿# 依赖边界规则表：核心层不得出现的平台绑定 crate。
+# 列：类型 <TAB> 规则ID <TAB> 正则（对依赖名匹配）<TAB> 说明
+#
+# 只在 `crates/mooring-core/Cargo.toml` 上判定。names 与 dev-dependencies 一起看：
+# 测试里能用的依赖，同样会被下游代码间接带上。
+
+D	deps-platform	mooring-platform-	核心层不得反向依赖平台层
+D	deps-objc	^objc2	Objective-C 绑定只属于平台层
+D	deps-corefoundation	core-foundation	CoreFoundation 绑定只属于平台层
+D	deps-cocoa	^cocoa$	AppKit 绑定只属于平台层
+D	deps-windows	^windows(?:-|$)|^windows-sys$	Win32 绑定只属于平台层
+D	deps-winapi	^winapi	Win32 绑定只属于平台层
+D	deps-libc	^libc$	libc 是平台 ABI 绑定

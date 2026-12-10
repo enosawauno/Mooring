@@ -177,3 +177,91 @@ def run_repo(work: Path) -> None:
 
     staged = skip_root / "release" / "artifact.bin"
     expect_code("强行暂存的产物仍被拦", 1, mg.gate_repo, ROOT, "paths", [str(staged)])
+
+
+def run_surface(work: Path) -> None:
+    print("\n== surface")
+    out = expect_code(
+        "私有面文件进暂存区即失败", 1, mg.gate_surface, ROOT, "paths", ["files/handoff/note.md"]
+    )
+    expect_hit("报出 surface-private", r"surface-private", out)
+
+    docs = work / "docs"
+    docs.mkdir(parents=True, exist_ok=True)
+    (docs / "clean.md").write_text("# 使用说明\n\n只讲怎么用。\n", encoding="utf-8")
+    expect_code("干净的对外文档放行", 0, mg.gate_surface, work, "paths", ["docs/clean.md"])
+
+    # 内网地址在运行时拼出来：写死在源码里会被隐私门禁拦下，而这条用例要验的
+    # 是公开面规则，不是隐私规则。
+    lan = "192." + "168.1.20"
+    (docs / "leaky.md").write_text(
+        f"# 说明\n\n连 {lan}，路径 /Users/alice/x，2026-12-11，MOOR-1234。\n",
+        encoding="utf-8",
+    )
+    out = expect_code(
+        "对外文档里的本机痕迹被拦", 1, mg.gate_surface, work, "paths", ["docs/leaky.md"]
+    )
+    for rule in ("surface-ipv4-private", "surface-home-path", "surface-date", "surface-task-id"):
+        expect_hit(f"{rule} 命中", rule, out)
+
+    src = work / "src"
+    src.mkdir(exist_ok=True)
+    (src / "a.py").write_text(f"HOST = '{lan}'\n", encoding="utf-8")
+    expect_code("源码里的地址不归这道管", 0, mg.gate_surface, work, "paths", ["src/a.py"])
+
+
+def run_deps(work: Path) -> None:
+    print("\n== deps")
+    crate = work / "crates" / "mooring-core"
+    crate.mkdir(parents=True, exist_ok=True)
+    manifest = crate / "Cargo.toml"
+
+    manifest.write_text('[package]\nname = "mooring-core"\n\n[dependencies]\nserde = "1"\n', encoding="utf-8")
+    expect_code("纯数据依赖放行", 0, mg.gate_deps, work, "paths", [str(manifest)])
+
+    manifest.write_text(
+        '[dependencies]\nmooring-platform-mac = { path = "../mooring-platform-mac" }\n', encoding="utf-8"
+    )
+    out = expect_code("核心依赖平台层被拦", 1, mg.gate_deps, work, "paths", [str(manifest)])
+    expect_hit("报出 deps-platform", "deps-platform", out)
+
+    manifest.write_text('[target.\'cfg(unix)\'.dependencies]\nlibc = "0.2"\n', encoding="utf-8")
+    out = expect_code("cfg 门控的绑定依赖同样被拦", 1, mg.gate_deps, work, "paths", [str(manifest)])
+    expect_hit("报出 deps-libc", "deps-libc", out)
+
+    manifest.unlink()
+    expect_code("没有核心层清单时不算失败", 0, mg.gate_deps, work, "paths", [])
+
+
+def run_danger(work: Path) -> None:
+    print("\n== danger")
+    src = work / "src"
+    src.mkdir(parents=True, exist_ok=True)
+
+    (src / "a.rs").write_text(
+        "fn f(dir: &std::path::Path) {\n    let _ = std::fs::remove_dir_all(dir);\n}\n", encoding="utf-8"
+    )
+    out = expect_code("裸的递归删除被拦", 1, mg.gate_danger, work, "paths", ["src/a.rs"])
+    expect_hit("报出 danger-remove-dir-all", "danger-remove-dir-all", out)
+
+    (src / "b.rs").write_text(
+        "fn g(dir: &std::path::Path) {\n"
+        "    // SAFETY(只删自己刚建出来的临时目录)\n"
+        "    let _ = std::fs::remove_dir_all(dir);\n}\n",
+        encoding="utf-8",
+    )
+    expect_code("写了 SAFETY 就放行", 0, mg.gate_danger, work, "paths", ["src/b.rs"])
+
+    (src / "c.rs").write_text(
+        "#[cfg(test)]\nmod tests {\n    fn h(d: &std::path::Path) { let _ = std::fs::remove_dir_all(d); }\n}\n",
+        encoding="utf-8",
+    )
+    expect_code("测试块里删临时目录放行", 0, mg.gate_danger, work, "paths", ["src/c.rs"])
+
+    (src / "d.py").write_text("import shutil\ndef wipe(p):\n    shutil.rmtree(p)\n", encoding="utf-8")
+    expect_code("Python 的 rmtree 同样被拦", 1, mg.gate_danger, work, "paths", ["src/d.py"])
+
+    (work / "tmp_tests.rs").write_text(
+        "fn f(dir: &std::path::Path) { let _ = std::fs::remove_dir_all(dir); }\n", encoding="utf-8"
+    )
+    expect_code("测试文件名走放行清单", 0, mg.gate_danger, work, "paths", ["tmp_tests.rs"])

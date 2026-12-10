@@ -66,3 +66,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-app/src/host_util_tests.rs` | 4 例：跨共享配对、未恢复不进平均、缺文件、共享日志顺序 | 5 例，新增 `a_recovery_without_a_dropout_is_not_counted` | 恢复次数改为只算接上一次断开的，否则页面会写出「0 次断开、1 次恢复」；既有四例断言未改
 `crates/mooring-core/tests/engine.rs` | `Fixed` 测试替身与 `impl Platform` 不分平台编译，另一端无人使用 | 两者加 `cfg(unix)`，与唯一的使用用例同生同灭 | 只移动门控，断言与期望值一字未改；Windows 上该替身本来就是死代码
 `crates/mooring-app/src/save_file.rs` | `escape_applescript` 与其断言在另一端照样编译 | 函数、导入与那条断言加 `cfg(target_os = "macos")` | 只有访达那条问路分支调用它，另一端走 PowerShell；断言内容与期望值一字未改
+`hooks/tests/test_static.py` | 没有这三道门禁的任何用例 | 新增 surface 9 例、deps 6 例、danger 6 例 | 三道此前只有文档承诺、没有实现；每条都给出「违规输入必须失败」的反向用例：私有面入暂存区、对外文档带内网痕迹、核心依赖平台层、无 SAFETY 的递归删除，以及各自的放行边界

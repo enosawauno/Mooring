@@ -10,11 +10,22 @@
 
 import json as _json
 import os as _os
+import re as _re
 import subprocess as _subprocess
 import sys
 from pathlib import Path
 
-from mooring_gate import Report, read_work
+from mooring_gate import (
+    Report,
+    _git,
+    _git_text,
+    file_list,
+    load_rules,
+    load_ui_rules,
+    read_work,
+    slurp,
+    walk_files,
+)
 
 # 交接文档的六个必需章节。改动这里必须同步改 templates 与 AGENTS.md，
 # 否则下一个人会照着模板写出「门禁认不出」的文档。
@@ -197,4 +208,228 @@ def run_mirror(root: Path, mode: str, paths: list[str]) -> int:
         code = report.finish()
         print("[mirror] 下一步：python3 scripts/pc_mirror.py sync")
         return code
+    return report.finish()
+
+
+# ── 依赖边界 / 危险删除 / 公开面 ────────────────────────────────────────
+#
+# 三道都只读规则表、文件与 git 索引，不依赖其它门禁的内部状态，所以放在主文件之外。
+# 判据一律来自 hooks/lib 下的 TSV：改规则不改代码，改行为才改代码。
+
+PLATFORM_MANIFEST = "crates/mooring-core/Cargo.toml"
+
+# 规则表跟着门禁自己走，不跟被检查的目录走：`--root` 指向别处时仍然读这一份规则。
+LIB = Path(__file__).resolve().parent / "lib"
+
+# 这几行里出现 SAFETY(...) 就认为已经写清楚「为什么可以删」。
+SAFETY_WINDOW = 3
+TEST_BLOCK_WINDOW = 80
+
+# 只看这些扩展名：规则表与文档里会原样引用删除命令的字面量，扫进来只会让门禁拦自己。
+CODE_SUFFIXES = (".rs", ".py", ".sh", ".mjs", ".cjs", ".js", ".ts", ".ps1")
+
+
+def _rel(root: Path, path: str) -> str:
+    """报错里只留仓库相对路径：绝对路径会把本机目录带进日志与提交信息。"""
+    p = Path(path)
+    if p.is_absolute():
+        try:
+            return p.resolve().relative_to(Path(root).resolve()).as_posix()
+        except ValueError:
+            return p.as_posix()
+    return p.as_posix()
+
+
+def _load_allow(path: Path) -> list[tuple[_re.Pattern, str]]:
+    """两列格式：路径正则 <TAB> 理由。缺表就当成不放行任何路径。"""
+    out: list[tuple[_re.Pattern, str]] = []
+    if not path.is_file():
+        return out
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = line.split("\t")
+        if len(cols) < 2:
+            continue
+        try:
+            out.append((_re.compile(cols[0]), cols[1].strip()))
+        except _re.error as exc:
+            raise SystemExit(f"[rules] {path.name}: 正则无效 {cols[0]}\n  {exc}")
+    return out
+
+
+def run_deps(root: Path, mode: str, paths: list[str]) -> int:
+    """核心层不得依赖平台绑定 crate。
+
+    只看 `crates/mooring-core/Cargo.toml` 的依赖段（含 dev 与 target 段）：一次反向
+    依赖就足以让核心被平台层绑死，而这类问题编译期不报错、要到换端时才发作。
+    """
+    report = Report("deps")
+    manifest = Path(paths[0]) if paths else Path(root) / PLATFORM_MANIFEST
+    if not manifest.is_file():
+        print("[deps] 通过（树里没有核心层清单，无此项）")
+        return 0
+    deny, _ = load_rules(LIB / "deps-rules.tsv")
+
+    section = ""
+    text = manifest.read_text(encoding="utf-8", errors="replace")
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if stripped.startswith("["):
+            section = stripped
+            continue
+        if "dependencies" not in section or "=" not in stripped or stripped.startswith("#"):
+            continue
+        name = stripped.split("=", 1)[0].strip().strip('"')
+        for rule_id, rx, note, _scope in deny:
+            if rx.search(name):
+                report.add(_rel(root, str(manifest)), lineno, rule_id, f"{name}：{note}", stripped)
+    return report.finish()
+
+
+def _added_lines(root: Path, path: str) -> dict[int, str] | None:
+    """暂存 diff 里的新增行：行号 → 内容。拿不到 diff 就返回 None。"""
+    text = _git_text(root, ["diff", "--cached", "-U0", "--", path])
+    if not text.strip():
+        return None
+    out: dict[int, str] = {}
+    lineno = 0
+    for line in text.splitlines():
+        if line.startswith("@@"):
+            match = _re.search(r"\+(\d+)", line)
+            if match:
+                lineno = int(match.group(1))
+            continue
+        if line.startswith("+") and not line.startswith("+++"):
+            out[lineno] = line[1:]
+            lineno += 1
+    return out
+
+
+def _has_safety(lines: list[str], lineno: int) -> bool:
+    start = max(0, lineno - 1 - SAFETY_WINDOW)
+    window = lines[start:lineno]
+    return any(_re.search(r"SAFETY\s*\(", text) for text in window)
+
+
+def _in_test_block(lines: list[str], lineno: int) -> bool:
+    """删自己刚建的东西多半写在测试块里；往上 80 行内见到 cfg(test) 就算。"""
+    start = max(0, lineno - 1 - TEST_BLOCK_WINDOW)
+    window = lines[start:lineno]
+    return any("#[cfg(test)]" in text for text in window)
+
+
+def _code_part(line: str) -> str:
+    """去掉行尾注释：注释里提到删除函数是说明，不是真的在删。"""
+    for marker in ("//", "#"):
+        cut = line.find(marker)
+        if cut > 0:
+            line = line[:cut]
+    return line
+
+
+def run_danger(root: Path, mode: str, paths: list[str]) -> int:
+    """递归删除必须写清楚为什么可以删。
+
+    判据不是「有没有删」，而是「这一行有没有交代凭什么删」：命中危险调用后要求
+    同一行或上方三行内有 SAFETY(...)。测试目录与测试文件整体放行，它们删的是
+    自己刚建的临时目录；整棵树扫描不做，那会命中几百行夹具，最后谁都不看报告。
+    """
+    report = Report("danger")
+    if mode != "staged" and not paths:
+        print("[danger] 跳过：只看暂存新增行；整棵树扫会命中大量测试夹具")
+        return 0
+
+    deny, _ = load_rules(LIB / "danger-rules.tsv")
+    allow = _load_allow(LIB / "danger-allow.tsv")
+
+    for path in file_list(root, mode, paths):
+        rel = _rel(root, path)
+        if not rel.lower().endswith(CODE_SUFFIXES):
+            continue
+        if any(rx.search(rel) for rx, _ in allow):
+            continue
+        text = slurp(root, mode, path) if mode == "staged" else read_work(root, path)
+        if not text:
+            continue
+        lines = text.splitlines()
+        added = _added_lines(root, rel) if mode == "staged" else None
+        if added is None:
+            # 自测与手工指明文件时没有暂存 diff：按整文件看，宁严不放。
+            added = {i: line for i, line in enumerate(lines, start=1)}
+        for lineno, line in sorted(added.items()):
+            code = _code_part(line)
+            for rule_id, rx, note, _scope in deny:
+                if not rx.search(code):
+                    continue
+                if _has_safety(lines, lineno) or _in_test_block(lines, lineno):
+                    continue
+                report.add(rel, lineno, rule_id, note, line)
+                break
+    return report.finish()
+
+
+def run_surface(root: Path, mode: str, paths: list[str]) -> int:
+    """私有面不许入库，公开面不许带本机痕迹。
+
+    `files/` 与 `spikes/` 是给自己看的，进暂存区就失败；`docs/` 是要推出去的，
+    里面出现内网地址、本机路径、日期或任务编号同样失败。整棵树模式看的是已入库
+    文件（`git ls-files`），所以历史上的越线也能被抓出来。
+    """
+    report = Report("surface")
+    if paths:
+        files = [p for p in paths]
+    elif mode == "staged":
+        files = file_list(root, "staged", [])
+    else:
+        files = [p for p in _git(root, ["ls-files", "-z"]) if p]
+        if not files:
+            # 另一端的镜像树没有 .git：没有索引就没有「已入库」这个概念，
+            # 空列表不等于干净，必须说出来。
+            print("[surface] 跳过：这棵树没有 git 索引（镜像副本），无法判断已入库内容")
+            return 0
+
+    deny, _ = load_rules(LIB / "surface-rules.tsv")
+    for path in files:
+        rel = _rel(root, path)
+        if rel.startswith("files/") or rel.startswith("spikes/"):
+            report.add(rel, 0, "surface-private", "私有面不入库：这些目录永不推送", rel)
+            continue
+        if not rel.startswith("docs/"):
+            continue
+        text = slurp(root, mode, rel) if mode == "staged" else read_work(root, rel)
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            for rule_id, rx, note, _scope in deny:
+                if rx.search(line):
+                    report.add(rel, lineno, rule_id, note, line.strip())
+    return report.finish()
+
+
+def run_ui_tokens(root: Path, mode: str, paths: list[str]) -> int:
+    """色值只能来自 token 文件，样式里不许出现裸色。
+
+    一旦允许随手写十六进制，主题就分裂成两套：改 token 的地方不生效，
+    真正生效的是散落在组件里的那些字面量，最后没人知道界面到底用哪个色。
+    """
+    tokens, scan, deny = load_ui_rules(Path(root))
+    if not scan or not deny:
+        print("[ui-tokens] 规则表缺失，无法判定（不要当成通过）", file=sys.stderr)
+        return 2
+
+    report = Report("ui-tokens")
+    files = paths if paths else walk_files(Path(root))
+    checked = 0
+    for path in files:
+        if not any(rx.search(path) for rx in scan):
+            continue
+        if any(rx.search(path) for rx in tokens):
+            continue
+        checked += 1
+        text = read_work(Path(root), path)
+        for idx, line in enumerate(text.splitlines(), start=1):
+            for rule_id, rx, note in deny:
+                if rx.search(line):
+                    report.add(path, idx, rule_id, note, line)
+    if not checked:
+        print("[ui-tokens] 跳过：没有需要检查的样式文件")
     return report.finish()
