@@ -319,6 +319,45 @@ fn build_windows(app: &mut tauri::App) -> tauri::Result<()> {
                 let _ = hide_on_blur.hide();
             }
         });
+
+        // 指针离开也收起。网页层拿不到窗口外的鼠标位置，mouseleave 在 WKWebView 里
+        // 又不一定派发，所以直接读全局光标，和面板矩形比对。
+        let watcher = panel.clone();
+        std::thread::spawn(move || {
+            let mut armed = false;
+            let mut outside = 0;
+            loop {
+                std::thread::sleep(Duration::from_millis(120));
+                if !watcher.is_visible().unwrap_or(false) {
+                    armed = false;
+                    outside = 0;
+                    continue;
+                }
+                let (Ok(cursor), Ok(origin), Ok(size)) = (
+                    watcher.cursor_position(),
+                    watcher.outer_position(),
+                    watcher.inner_size(),
+                ) else {
+                    continue;
+                };
+                let inside = cursor_inside(
+                    (cursor.x, cursor.y),
+                    (origin.x, origin.y),
+                    (size.width, size.height),
+                );
+                if inside {
+                    armed = true;
+                    outside = 0;
+                } else if armed {
+                    outside += 1;
+                    if outside >= 2 {
+                        let _ = watcher.hide();
+                        armed = false;
+                        outside = 0;
+                    }
+                }
+            }
+        });
     }
 
     let mut main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(main_route().into()))
@@ -432,6 +471,14 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
     tray.build(app)?;
 
     Ok(())
+}
+
+/// 指针是否还在面板矩形内。面板无边框，outer 左上角就是内容左上角。
+fn cursor_inside(cursor: (f64, f64), origin: (i32, i32), size: (u32, u32)) -> bool {
+    cursor.0 >= origin.0 as f64
+        && cursor.1 >= origin.1 as f64
+        && cursor.0 < origin.0 as f64 + size.0 as f64
+        && cursor.1 < origin.1 as f64 + size.1 as f64
 }
 
 fn toggle_panel(app: &AppHandle, rect: Option<tauri::Rect>) {
@@ -616,5 +663,21 @@ mod show_request_tests {
         write_show_request(&dir);
         assert!(take_show_request(&path, &mut seen), "新请求应当再抬一次");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::cursor_inside;
+
+    #[test]
+    fn the_cursor_is_inside_only_within_the_panel_rect() {
+        let origin = (100, 200);
+        let size = (380, 560);
+        assert!(cursor_inside((100.0, 200.0), origin, size));
+        assert!(cursor_inside((479.0, 759.0), origin, size));
+        assert!(!cursor_inside((99.0, 300.0), origin, size));
+        assert!(!cursor_inside((300.0, 760.0), origin, size));
+        assert!(!cursor_inside((480.0, 300.0), origin, size));
     }
 }

@@ -1877,24 +1877,6 @@ function schedulePanelHide() {
 document.documentElement.addEventListener("mouseleave", schedulePanelHide);
 document.documentElement.addEventListener("mouseenter", cancelPanelHide);
 
-/* WKWebView 里指针移出窗口不一定给 mouseleave（没点别的窗口时尤其如此）。
-   每秒几次看指针是否还悬在页面上，离开就收；鼠标回来由 mouseenter/mousemove 取消。 */
-let panelHovered = false;
-document.addEventListener(
-  "mousemove",
-  () => {
-    panelHovered = true;
-    cancelPanelHide();
-  },
-  { passive: true }
-);
-setInterval(() => {
-  if (!state.live || state.stage !== "panel" || !panelHovered) return;
-  if (!document.body.matches(":hover")) {
-    panelHovered = false;
-    schedulePanelHide();
-  }
-}, 120);
 
 document.addEventListener("mousedown", (event) => {
   if (!state.live || event.button !== 0) return;
