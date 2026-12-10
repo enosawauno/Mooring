@@ -391,13 +391,13 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
         app,
         &[
             &MenuItem::with_id(app, "panel", "打开面板", true, None::<&str>)?,
-            &MenuItem::with_id(app, "main", "共享与设置", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "退出 Mooring", true, None::<&str>)?,
         ],
     )?;
 
-    // 托盘用原色图：macOS 菜单栏 30×30（与 Wallsbian 同尺寸），Windows 22×22。
+    // macOS 菜单栏用 30×30 模板图（与 Wallsbian 同尺寸），系统按明暗反白；
+    // Windows 托盘没有模板概念，用 22×22 原色图。
     #[cfg(target_os = "macos")]
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-mac.png"))?;
     #[cfg(not(target_os = "macos"))]
@@ -409,7 +409,6 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "panel" => show_panel(app, None),
-            "main" => show_main_window(app),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -425,6 +424,9 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
             }
         });
 
+    #[cfg(target_os = "macos")]
+    let tray = tray.icon_templated(icon);
+    #[cfg(not(target_os = "macos"))]
     let tray = tray.icon(icon);
 
     tray.build(app)?;
