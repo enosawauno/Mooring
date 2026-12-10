@@ -397,12 +397,11 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
         ],
     )?;
 
-    // macOS 菜单栏按 template 图处理：只取形状的 alpha，颜色交给系统按菜单栏明暗决定，
-    // 浅底黑、深底白，不必自己做反色。44×44 供 22pt 的状态栏按 2x 取样。
+    // 托盘用原色图：macOS 菜单栏 30×30（与 Wallsbian 同尺寸），Windows 22×22。
     #[cfg(target_os = "macos")]
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-mac.png"))?;
     #[cfg(not(target_os = "macos"))]
-    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-win.png"))?;
 
     let tray = TrayIconBuilder::with_id("tray")
         .tooltip("Mooring")
@@ -426,9 +425,6 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
             }
         });
 
-    #[cfg(target_os = "macos")]
-    let tray = tray.icon_templated(icon);
-    #[cfg(not(target_os = "macos"))]
     let tray = tray.icon(icon);
 
     tray.build(app)?;
