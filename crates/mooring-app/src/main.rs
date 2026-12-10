@@ -182,6 +182,7 @@ fn main() {
             commands::act,
             commands::recheck,
             commands::timeline,
+            commands::share_log,
             commands::diagnose,
             commands::check,
             commands::scan_shares,

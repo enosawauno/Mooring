@@ -915,11 +915,35 @@
 }
 
 .events-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   font-size: 12px;
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--text-faint);
   margin-bottom: 6px;
+}
+
+.event-copy {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.event-copy:hover {
+  color: var(--accent-blue);
+}
+
+.event-copy:disabled {
+  color: var(--text-faint);
+  cursor: default;
 }
 
 .event {
@@ -948,6 +972,53 @@
 .event.empty-row {
   display: block;
   color: var(--text-faint);
+}
+
+.event-log {
+  max-height: 240px;
+  overflow-y: auto;
+  margin-top: 2px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.event-line {
+  display: grid;
+  grid-template-columns: 64px 34px 1fr;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.event-line .event-at {
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.event-kind {
+  color: var(--text-faint);
+}
+
+.event-text {
+  overflow-wrap: anywhere;
+}
+
+.k-warn .event-kind {
+  color: var(--accent-orange);
+}
+
+.k-dropout .event-kind {
+  color: var(--accent-red);
+}
+
+.k-recovered .event-kind,
+.k-connected .event-kind {
+  color: var(--accent-green);
+}
+
+.k-intent .event-kind {
+  color: var(--accent-blue);
 }
 
 /* ── 时间线 ───────────────────────────────────────────────────── */

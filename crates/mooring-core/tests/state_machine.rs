@@ -597,3 +597,16 @@ fn a_manual_target_still_hauls_when_the_user_asks() {
     assert_eq!(outcome.to, State::Hauling);
     assert!(has(&outcome.actions, &Action::BeginHaul));
 }
+
+/// 首次挂载成功没有掉线记录，也要在事件里留一条「已连接」，
+/// 否则健康共享的「最近事件」永远是空的，用户看不到任何连接记录。
+#[test]
+fn a_first_successful_mount_is_recorded_as_connected() {
+    let mut m = machine(State::Hauling);
+    let outcome = m.apply(probe_with(ProbeOutcome::Ok, true));
+    assert_eq!(outcome.to, State::Moored);
+    assert!(has(
+        &outcome.actions,
+        &Action::Record(Timeline::Connected)
+    ));
+}

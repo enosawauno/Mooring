@@ -363,9 +363,24 @@ function sparkHTML(t) {
     </div>`;
 }
 
+const LOG_KIND = {
+  dropout: "断开",
+  recovered: "恢复",
+  connected: "连接",
+  warn: "警告",
+  intent: "意图",
+  other: "记录"
+};
+
+function logClock(at) {
+  const d = new Date(at);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 function detailHTML(t, model) {
   const m = stateMeta(t);
-  const events = (model.timeline || []).filter((e) => e.share === t.share).slice(0, 4);
+  const events = model.shareLog || [];
   return `
     <div class="detail">
       <div class="detail-head">
@@ -423,19 +438,24 @@ function detailHTML(t, model) {
       </div>
 
       <div class="events">
-        <div class="events-head">最近事件</div>
+        <div class="events-head">
+          <span>最近事件</span>
+          <button class="event-copy" data-act="copy-share-log" ${events.length ? "" : "disabled"}>复制</button>
+        </div>
         ${
           events.length
-            ? events
-                .map(
-                  (e) => `
-          <div class="event">
-            <span class="event-at">${esc(e.clock)}</span>
-            <span class="event-move">${esc(e.what)}</span>
-            <span class="event-reason">${esc(e.gap)}</span>
-          </div>`
-                )
-                .join("")
+            ? `<div class="event-log" role="log">
+                ${events
+                  .map(
+                    (e) => `
+                <div class="event-line k-${esc(e.kind)}">
+                  <span class="event-at">${esc(logClock(e.at))}</span>
+                  <span class="event-kind">${esc(LOG_KIND[e.kind] || "记录")}</span>
+                  <span class="event-text">${esc(e.text)}</span>
+                </div>`
+                  )
+                  .join("")}
+              </div>`
             : '<div class="event empty-row">这个共享还没有记录</div>'
         }
       </div>

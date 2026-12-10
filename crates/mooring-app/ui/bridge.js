@@ -19,6 +19,11 @@ const bridge = {
     return TAURI.core.invoke("timeline", { limit });
   },
 
+  /* 单个共享的事件日志，给详情页的「最近事件」用。 */
+  async shareLog(id, limit) {
+    return TAURI.core.invoke("share_log", { id, limit });
+  },
+
   async diagnose(id) {
     return TAURI.core.invoke("diagnose", { id });
   },

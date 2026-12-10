@@ -72,6 +72,14 @@ pub struct TimelineRow {
     pub what: String,
 }
 
+/// 共享详情里的一行事件日志。`kind` 只用于分类与配色，`text` 是给人看的整句。
+#[derive(Debug, Clone, Serialize)]
+pub struct ShareLogRow {
+    pub at: u64,
+    pub kind: String,
+    pub text: String,
+}
+
 /// 诊断的一步。
 #[derive(Debug, Clone, Serialize)]
 pub struct Step {

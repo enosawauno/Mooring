@@ -6,6 +6,9 @@ const state = {
   view: "shares",
   selected: null,
   model: null,
+  /* 详情页的逐行日志按共享缓存；切换选中或刚做过动作时重取。 */
+  shareLog: null,
+  shareLogLoading: null,
   /* 诊断结果按共享缓存：轮询每秒整体换一次模型，不留一份在这里就等于没做。 */
   doctors: {},
   live: bridge.live,
@@ -234,6 +237,11 @@ async function pull() {
   }
   if (!state.selected && state.model.selected) state.selected = state.model.selected;
   state.model.selected = state.selected;
+  state.model.shareLog =
+    state.shareLog && state.shareLog.id === state.selected ? state.shareLog.rows : [];
+  if (state.selected && (!state.shareLog || state.shareLog.id !== state.selected)) {
+    loadShareLog(state.selected);
+  }
   // 诊断结果只在「同一个共享、同一个状态」下还算数：状态变了就得重新诊断，
   // 否则页面上会留着一份和当前事实对不上的结论。
   const cached = state.doctors[state.selected];
@@ -1425,18 +1433,22 @@ async function dispatch(action, id) {
         break;
       case "retry":
         await bridge.act(id, "retry");
+        loadShareLog(id || state.selected);
         toast("已排入下一次探测");
         break;
       case "resolve":
         await bridge.act(id, "resolve");
+        loadShareLog(id || state.selected);
         toast("已重置，等它重试");
         break;
       case "mount":
         await bridge.act(id, "mount");
+        loadShareLog(id || state.selected);
         toast("已要求挂载");
         break;
       case "unmount":
         await bridge.act(id, "unmount");
+        loadShareLog(id || state.selected);
         toast("已卸载，不会自动挂回");
         break;
       case "scan":
@@ -1450,6 +1462,21 @@ async function dispatch(action, id) {
         state.model.doctor = view;
         render();
         return;
+      }
+      case "copy-share-log": {
+        const rows = (state.shareLog && state.shareLog.id === state.selected && state.shareLog.rows) || [];
+        if (!rows.length) {
+          toast("还没有可复制的事件");
+          break;
+        }
+        const text = rows.map((row) => `${logStamp(row.at)}  ${row.text}`).join("\n");
+        try {
+          await copyText(text);
+          toast("事件日志已复制");
+        } catch (err) {
+          toast("复制失败");
+        }
+        break;
       }
       case "open-release":
         await bridge.openRelease();
@@ -1916,10 +1943,36 @@ document.addEventListener("focusout", (event) => {
   }
 });
 
+/* 拉某个共享的逐行日志。失败就留空，不让详情区因为读不到日志整块消失。 */
+async function loadShareLog(id) {
+  if (!state.live || !id || state.shareLogLoading === id) return;
+  state.shareLogLoading = id;
+  try {
+    const rows = await bridge.shareLog(id, 50);
+    if (state.selected === id) {
+      state.shareLog = { id, rows };
+      if (state.model) state.model.shareLog = rows;
+      render();
+    }
+  } catch (err) {
+    if (state.selected === id) state.shareLog = { id, rows: [] };
+  } finally {
+    if (state.shareLogLoading === id) state.shareLogLoading = null;
+  }
+}
+
+function logStamp(at) {
+  const d = new Date(at);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 function selectTarget(id) {
   // 面板没有详情区：点行不切页，弹层不能变成主界面。
   if (state.stage === "panel") return;
   state.selected = id;
+  state.shareLog = null;
+  loadShareLog(id);
   if (state.model) {
     state.model.selected = id;
     const cached = state.doctors[id];

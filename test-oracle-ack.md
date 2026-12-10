@@ -60,3 +60,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-core/tests/store.rs` | 原有 13 例，断言未变 | 新增 2 例：挂载清单的字段与 `table_ok=false`；既有断言一处未改 | 新增对外只读挂载清单（ADR-039），只加用例，不改任何期望值
 `crates/mooring-cli/tests/run.rs` | 原有 6 例，断言未变 | 新增 `an_old_unmoored_manual_target_is_migrated_once` 1 例；既有断言一处未改 | 旧 `auto_mount=false` 播种成解缆的目标需要一次性迁移（ADR-038 第 6 条），只加用例不改期望值
 `crates/mooring-core/tests/scheduler.rs` | 原有 33 例，断言未变 | 新增 `the_snapshot_remembers_how_the_last_mount_went` 1 例；既有断言一处未改 | 快照新增 `last_mount`，用来区分「待手动挂载」与「上次挂载失败」（ADR-038 第 7 条），只加用例
+`crates/mooring-core/tests/state_machine.rs` | 原有 33 例，无「已连接」断言 | 新增 `a_first_successful_mount_is_recorded_as_connected` 1 例；既有断言未改 | 首次挂载成功此前不写时间线，健康共享的事件区永远是空的；补 Connected 事件让「连接成功」可见

@@ -283,6 +283,7 @@ impl Recorder for FileRecorder {
         let name = match what {
             Timeline::Dropout => "dropout",
             Timeline::Recovered => "recovered",
+            Timeline::Connected => "connected",
         };
         self.append(&self.line(goal, name));
     }

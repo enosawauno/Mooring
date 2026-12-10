@@ -12,6 +12,7 @@ use mooring_core::store::FileRecorder;
 use mooring_core::{Engine, Entry, Goal, Intent, Policy, State, TargetId, Tick, UserAction};
 
 use crate::host_util::{interval_secs, lock, open_path};
+mod log;
 mod platform;
 
 use crate::secrets::Vault;

@@ -187,6 +187,9 @@ pub enum Timeline {
     Dropout,
     /// 从脱缆恢复到已挂载。
     Recovered,
+    /// 卷挂上了、验证也通过，但此前没有掉线记录。首次挂载与手动挂载走这条，
+    /// 让「连接成功」也能在事件里看见。
+    Connected,
 }
 
 /// 迁移之后要做的事。状态机只说要做什么，不自己做。
@@ -453,6 +456,8 @@ impl Machine {
                     self.reset_counts();
                     if lost {
                         actions.push(Action::Record(Timeline::Recovered));
+                    } else {
+                        actions.push(Action::Record(Timeline::Connected));
                     }
                     actions.push(Action::ProbeAfter(self.policy.base()));
                     State::Moored
