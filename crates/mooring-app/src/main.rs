@@ -285,15 +285,6 @@ fn main() {
                 api.prevent_close();
                 let _ = window.hide();
             }
-            // 点 Dock 图标把窗口切到前台走的是焦点事件，不会调 show_main。
-            // 进窗口就说「现在查一遍」，与托盘打开同一条路。
-            if let tauri::WindowEvent::Focused(true) = event {
-                if window.label() == "main" {
-                    if let Some(host) = window.app_handle().try_state::<Arc<Host>>() {
-                        host.recheck();
-                    }
-                }
-            }
         })
         .run(tauri::generate_context!())
         .expect("Tauri 起不来");
