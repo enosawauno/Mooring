@@ -990,6 +990,11 @@ body.is-row-dragging {
   grid-template-rows: auto 1fr auto;
 }
 
+/* 弹窗是程序聚焦的落点，不是可编辑区域：给它描边只会让人以为整块能输入。 */
+.fb-panel:focus {
+  outline: none;
+}
+
 /* 结果态没有标题行，网格只剩「内容 + 底部动作」两行。 */
 .fb-panel.is-result {
   grid-template-rows: 1fr auto;

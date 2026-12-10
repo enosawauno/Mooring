@@ -798,6 +798,9 @@ async function openFeedback() {
   state.feedback.copied = false;
   if (!state.feedback.loaded) await loadFeedback();
   else render();
+  /* 焦点落在对话框本身，输入框不当第一响应者：一打开就出现光标，像是已经替人开写了。 */
+  const panel = document.querySelector(".fb-panel");
+  if (panel) panel.focus({ preventScroll: true });
 }
 
 function closeFeedback() {
