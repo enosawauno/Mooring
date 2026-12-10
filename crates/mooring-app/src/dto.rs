@@ -110,7 +110,11 @@ pub struct DoctorView {
 }
 
 /// 配置里跟着界面走的那几项。
+///
+/// 序列化按 camelCase：这个结构直接进了 `disabled` 数组，界面读的是 `autoMount` /
+/// `interval`。不写这条就会漏成 `auto_mount`，界面上只剩默认值。
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TargetMeta {
     pub id: String,
     pub host: String,

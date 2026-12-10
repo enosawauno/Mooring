@@ -6,7 +6,7 @@
 //! 不做「悄悄开着」：状态能从界面上读到、能关掉。写进去的路径是**当前这个可执行文件**，
 //! 换了位置（比如从仓库里直接跑）就会指向旧路径——所以每次开启都重写一遍。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 与 `tauri.conf.json` 里的 identifier 同一个，便于用户认出来是谁写的。
 ///
@@ -162,6 +162,22 @@ mod platform {
 }
 
 pub use platform::{enabled, migrate, set};
+
+/// 首次启动把"登录时自动启动"打开。
+///
+/// 这是默认值，不是"悄悄开"：设置里能看见、也能关掉。状态目录里落一枚标记，
+/// 记的是"默认值已经落过"——之后用户在设置页关掉，再启动也不会被强行打开。
+pub fn ensure_default(state_dir: &Path) {
+    let marker = state_dir.join("autostart-default");
+    if marker.exists() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(state_dir);
+    let _ = std::fs::write(&marker, b"1");
+    if !enabled() {
+        let _ = set(true);
+    }
+}
 
 #[cfg(test)]
 mod tests {

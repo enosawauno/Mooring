@@ -23,7 +23,7 @@ mod save_file;
 mod secrets;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -236,6 +236,9 @@ fn main() {
             // 自启项的标签换过名字，老机器上那份要搬过来，否则两个入口同时存在。
             login::migrate();
 
+            // 首次启动默认打开登录自启（之后用户关掉就不再强行打开）。
+            login::ensure_default(&app.state::<Arc<Host>>().inner().state_dir);
+
             build_windows(app)?;
             build_tray(app)?;
 
@@ -295,8 +298,12 @@ fn main() {
 }
 
 fn build_windows(app: &mut tauri::App) -> tauri::Result<()> {
-    // 冒烟模式：面板常亮，失焦也不收，方便截图与手动点。只在调试构建里存在。
-    let dev_show = cfg!(debug_assertions) && std::env::var_os("MOORING_DEV_SHOW").is_some();
+    // 截屏常亮只在调试构建、且明确要求时成立。`MOORING_DEV_SHOW` 只决定亮哪个窗口，
+    // 指针离开照旧收起——要验那段行为，用它唤起面板就行，不必再为它关掉收起逻辑。
+    let pinned = pin_for_screenshots(
+        cfg!(debug_assertions),
+        std::env::var_os("MOORING_DEV_PIN").is_some(),
+    );
 
     let panel = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("index.html#panel".into()))
         .title("Mooring")
@@ -312,7 +319,7 @@ fn build_windows(app: &mut tauri::App) -> tauri::Result<()> {
         .build()?;
 
     // 失焦即收起：面板是「看一眼就走」的东西，挡在别人窗口前面没有道理。
-    if !dev_show {
+    if !pinned {
         let hide_on_blur = panel.clone();
         panel.on_window_event(move |event| {
             if let tauri::WindowEvent::Focused(false) = event {
@@ -323,14 +330,12 @@ fn build_windows(app: &mut tauri::App) -> tauri::Result<()> {
         // 指针离开也收起。网页层拿不到窗口外的鼠标位置，mouseleave 在 WKWebView 里
         // 又不一定派发，所以直接读全局光标，和面板矩形比对。
         let watcher = panel.clone();
-        std::thread::spawn(move || {
-            let mut armed = false;
-            let mut outside = 0;
+        thread::spawn(move || {
+            let mut presence = Presence::default();
             loop {
-                std::thread::sleep(Duration::from_millis(120));
+                thread::sleep(Duration::from_millis(120));
                 if !watcher.is_visible().unwrap_or(false) {
-                    armed = false;
-                    outside = 0;
+                    presence.reset();
                     continue;
                 }
                 let (Ok(cursor), Ok(origin), Ok(size)) = (
@@ -340,21 +345,19 @@ fn build_windows(app: &mut tauri::App) -> tauri::Result<()> {
                 ) else {
                     continue;
                 };
-                let inside = cursor_inside(
-                    (cursor.x, cursor.y),
-                    (origin.x, origin.y),
-                    (size.width, size.height),
+                let panel_rect = (
+                    origin.x as f64,
+                    origin.y as f64,
+                    size.width as f64,
+                    size.height as f64,
                 );
-                if inside {
-                    armed = true;
-                    outside = 0;
-                } else if armed {
-                    outside += 1;
-                    if outside >= 2 {
-                        let _ = watcher.hide();
-                        armed = false;
-                        outside = 0;
-                    }
+                // 托盘图标那一片也算「没离开」：刚点开时指针还停在图标上，
+                // 那一下不算走出面板，否则面板会在弹出瞬间被自己收掉。
+                let anchor = PANEL_ANCHOR.lock().map(|a| *a).unwrap_or(None);
+                let inside = in_rect((cursor.x, cursor.y), panel_rect)
+                    || anchor.is_some_and(|a| in_rect((cursor.x, cursor.y), a));
+                if presence.observe(inside) {
+                    let _ = watcher.hide();
                 }
             }
         });
@@ -473,12 +476,59 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// 指针是否还在面板矩形内。面板无边框，outer 左上角就是内容左上角。
-fn cursor_inside(cursor: (f64, f64), origin: (i32, i32), size: (u32, u32)) -> bool {
-    cursor.0 >= origin.0 as f64
-        && cursor.1 >= origin.1 as f64
-        && cursor.0 < origin.0 as f64 + size.0 as f64
-        && cursor.1 < origin.1 as f64 + size.1 as f64
+/// 面板是否要为了截屏常亮。发布构建里没有这个分支，免得留一个能让面板不收的开关。
+fn pin_for_screenshots(debug: bool, asked: bool) -> bool {
+    debug && asked
+}
+
+/// 面板正下方那个托盘图标的矩形（物理坐标），面板显示时写入。
+///
+/// 它参与「指针还在不在」的判定：点开面板时指针停在图标上，面板却在图标下方，
+/// 只比面板矩形的话，那一下就被当成离开。
+static PANEL_ANCHOR: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
+
+/// 指针是否落在矩形内。矩形是 (x, y, 宽, 高)，左闭右开。
+fn in_rect(cursor: (f64, f64), rect: (f64, f64, f64, f64)) -> bool {
+    cursor.0 >= rect.0
+        && cursor.1 >= rect.1
+        && cursor.0 < rect.0 + rect.2
+        && cursor.1 < rect.1 + rect.3
+}
+
+/// 「指针还在不在面板上」的两格判定。
+///
+/// 进入过一次才算数：面板刚弹出、指针还在托盘图标上时，不该判成离开。
+/// 离开要连续两次采样，拖过面板边缘的抖动不该把面板收掉。
+#[derive(Default)]
+struct Presence {
+    armed: bool,
+    outside: u8,
+}
+
+impl Presence {
+    /// 喂一次采样，返回「现在该收起」。
+    fn observe(&mut self, inside: bool) -> bool {
+        if inside {
+            self.armed = true;
+            self.outside = 0;
+            false
+        } else if self.armed {
+            self.outside += 1;
+            if self.outside >= 2 {
+                self.reset();
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    }
+
+    fn reset(&mut self) {
+        self.armed = false;
+        self.outside = 0;
+    }
 }
 
 fn toggle_panel(app: &AppHandle, rect: Option<tauri::Rect>) {
@@ -498,6 +548,11 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>) {
     };
     let scale = panel.scale_factor().unwrap_or(1.0);
     let size = (PANEL_WIDTH * scale, PANEL_HEIGHT * scale);
+    let anchor = rect_in_physical(rect, scale);
+    // 托盘图标的位置留给「指针离开」的判定：它在图标上时不算离开。
+    if let Ok(mut slot) = PANEL_ANCHOR.lock() {
+        *slot = anchor;
+    }
     let work = panel.current_monitor().ok().flatten().map(|monitor| {
         let area = monitor.work_area();
         (
@@ -509,7 +564,7 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>) {
     });
 
     if let Some(work) = work {
-        let origin = match rect_in_physical(rect) {
+        let origin = match anchor {
             Some((x, y, w, h)) => panel_origin((x, y), (w, h), size, work),
             // 没有图标位置（键盘唤起、调试直开）时摆在工作区正中，至少不会挂到屏幕外。
             None => (
@@ -571,7 +626,7 @@ pub fn show_main_window(app: &AppHandle) {
 }
 
 /// 托盘图标在屏幕上的位置，统一换算成物理像素。
-fn rect_in_physical(rect: Option<tauri::Rect>) -> Option<(f64, f64, f64, f64)> {
+fn rect_in_physical(rect: Option<tauri::Rect>, scale: f64) -> Option<(f64, f64, f64, f64)> {
     let rect = rect?;
     match (rect.position, rect.size) {
         (tauri::Position::Physical(pos), tauri::Size::Physical(size)) => Some((
@@ -580,9 +635,14 @@ fn rect_in_physical(rect: Option<tauri::Rect>) -> Option<(f64, f64, f64, f64)> {
             size.width as f64,
             size.height as f64,
         )),
-        (tauri::Position::Logical(pos), tauri::Size::Logical(size)) => {
-            Some((pos.x, pos.y, size.width, size.height))
-        }
+        // 逻辑值必须乘上缩放再和面板矩形比：Retina 上两者差一倍，
+        // 托盘那一片就永远算不进去。
+        (tauri::Position::Logical(pos), tauri::Size::Logical(size)) => Some((
+            pos.x * scale,
+            pos.y * scale,
+            size.width * scale,
+            size.height * scale,
+        )),
         _ => None,
     }
 }
@@ -668,16 +728,41 @@ mod show_request_tests {
 
 #[cfg(test)]
 mod cursor_tests {
-    use super::cursor_inside;
+    use super::{in_rect, Presence};
 
     #[test]
     fn the_cursor_is_inside_only_within_the_panel_rect() {
-        let origin = (100, 200);
-        let size = (380, 560);
-        assert!(cursor_inside((100.0, 200.0), origin, size));
-        assert!(cursor_inside((479.0, 759.0), origin, size));
-        assert!(!cursor_inside((99.0, 300.0), origin, size));
-        assert!(!cursor_inside((300.0, 760.0), origin, size));
-        assert!(!cursor_inside((480.0, 300.0), origin, size));
+        let rect = (100.0, 200.0, 380.0, 560.0);
+        assert!(in_rect((100.0, 200.0), rect));
+        assert!(in_rect((479.0, 759.0), rect));
+        assert!(!in_rect((99.0, 300.0), rect));
+        assert!(!in_rect((300.0, 760.0), rect));
+        assert!(!in_rect((480.0, 300.0), rect));
+    }
+
+    #[test]
+    fn a_panel_the_pointer_never_entered_stays_open() {
+        let mut presence = Presence::default();
+        for _ in 0..10 {
+            assert!(!presence.observe(false), "从未进入过，不能收");
+        }
+    }
+
+    #[test]
+    fn leaving_needs_two_samples_and_a_single_jitter_does_not_close_it() {
+        let mut presence = Presence::default();
+        assert!(!presence.observe(true), "进入过一次");
+        assert!(!presence.observe(false), "第一次离开只是采样");
+        assert!(!presence.observe(true), "又回来了，计数归零");
+        assert!(!presence.observe(false));
+        assert!(presence.observe(false), "连续两次在外才收");
+        assert!(!presence.observe(false), "收起后重置，不再重复收");
+    }
+
+    #[test]
+    fn the_panel_is_pinned_only_in_debug_builds_that_ask_for_it() {
+        assert!(super::pin_for_screenshots(true, true));
+        assert!(!super::pin_for_screenshots(true, false));
+        assert!(!super::pin_for_screenshots(false, true));
     }
 }
