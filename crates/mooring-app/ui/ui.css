@@ -1529,7 +1529,7 @@ body.is-row-dragging {
   background: transparent;
   color: transparent;
   caret-color: transparent;
-  cursor: text;
+  cursor: text; outline: none;
 }
 
 .lock-foot > * {
