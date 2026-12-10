@@ -1527,8 +1527,6 @@
 .verdict,
 .set-d,
 .set-state,
-.about-k,
-.about-v,
 .field input,
 .page-head p {
   font-size: 13px;
@@ -1542,7 +1540,6 @@
 .set-k,
 .stat-v.small,
 .about-card h2,
-.about-primary,
 .fb-text {
   font-size: 15px;
 }
