@@ -1013,9 +1013,9 @@ function feedbackOverlayHTML() {
           fb.result
             ? ""
             : `<div class="fb-head">
-          <span class="fb-title">反馈</span>
+          <span class="fb-title">提交反馈和需求</span>
           <button class="fb-close" data-act="fb-close" title="关闭" aria-label="关闭">
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
           </button>
         </div>`
         }

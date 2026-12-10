@@ -985,7 +985,8 @@ body.is-row-dragging {
   box-sizing: border-box;
   background: var(--surface-card);
   border-radius: var(--radius-card);
-  padding: 24px;
+  /* 顶部比其余三边少 8：标题行贴着卡口，正文区也顺势多出一点高度。 */
+  padding: 16px 24px 24px;
   display: grid;
   grid-template-rows: auto 1fr auto;
 }
@@ -1012,8 +1013,9 @@ body.is-row-dragging {
 
 .fb-close {
   margin-left: auto;
-  width: 26px;
-  height: 26px;
+  /* 30 的命中区托住 16 的字形：图标放大后仍要保持与标题同一行的视觉重量。 */
+  width: 30px;
+  height: 30px;
   display: grid;
   place-items: center;
   border: 0;
