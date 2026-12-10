@@ -1008,7 +1008,7 @@ function feedbackOverlayHTML() {
 
   return `
     <div class="overlay">
-      <div class="fb-panel ${fb.result ? "is-result" : ""}" role="dialog" aria-modal="true" aria-label="反馈" tabindex="-1">
+      <div class="fb-panel ${fb.result ? "is-result" : ""}" role="dialog" aria-modal="true" aria-label="反馈">
         ${
           fb.result
             ? ""
