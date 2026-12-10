@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from _support import ROOT, bad, expect_code, expect_hit, gen_secrets, mg, ok, read_cases, write
@@ -308,6 +309,11 @@ def run_release(work: Path) -> None:
     out = expect_code("清单没有签名即失败", 1, mg.gate_release, good, "all", [])
     expect_hit("报出 rel-unsigned", "rel-unsigned", out)
 
+    if not shutil.which("openssl"):
+        # 另一台机器没有 openssl：验签在这里判不了，明确跳过而不是假装通过。
+        print("  [skip] 这一端没有 openssl，签名相关用例跳过")
+        return
+
     key = work / "manifest-key.pem"
     pub = work / "manifest-key.pub.pem"
     subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(key)],
@@ -342,7 +348,6 @@ def run_release(work: Path) -> None:
             os.environ["MOORING_RELEASE_PUBKEY"] = previous
 
     # 公钥入库：镜像树与另一台机器都用仓库里那份验签，私钥不出本机。
-    import shutil
 
     signed = work / "release-repo-pubkey"
     (signed / "release").mkdir(parents=True, exist_ok=True)

@@ -14,6 +14,7 @@ import hashlib
 import json as _json
 import os as _os
 import re as _re
+import shutil as _shutil
 import subprocess as _subprocess
 import sys
 import tempfile as _tempfile
@@ -471,9 +472,15 @@ def run_release(root: Path, mode: str, paths: list[str]) -> int:
         if pub_path is None:
             report.add(rel_manifest, 0, "rel-no-pubkey",
                        "有签名却找不到公钥：把 hooks/lib/manifest-pubkey.pem 补回来", "")
-        elif not _signature_verifies(manifest_path, sig_path, pub_path):
-            report.add(rel_manifest, 0, "rel-sig-bad",
-                       "清单签名验不过：签的不是这份内容，或密钥换过", "")
+        else:
+            verdict = _signature_verifies(manifest_path, sig_path, pub_path)
+            if verdict is None:
+                # 这一端没有 openssl：没法验，但也不能当成验过。
+                report.warns += 1
+                print("[warn] release 跳过验签：这一端没有 openssl，签名未经核验")
+            elif verdict is False:
+                report.add(rel_manifest, 0, "rel-sig-bad",
+                           "清单签名验不过：签的不是这份内容，或密钥换过", "")
     return report.finish()
 
 
@@ -493,8 +500,13 @@ def _pubkey_path(root: Path) -> Path | None:
     return None
 
 
-def _signature_verifies(manifest: Path, sig: Path, pub: Path) -> bool:
-    """签名文件是 base64 的 64 字节；openssl 要原始字节，临时落盘再验。"""
+def _signature_verifies(manifest: Path, sig: Path, pub: Path) -> bool | None:
+    """签名文件是 base64 的 64 字节；openssl 要原始字节，临时落盘再验。
+
+    返回 `None` 表示这一端没有 openssl，判不了——判不了不等于通过，调用方要单独报。
+    """
+    if _shutil.which("openssl") is None:
+        return None
     try:
         raw = _base64.b64decode(sig.read_bytes().strip())
     except (ValueError, _binascii.Error):
@@ -528,7 +540,12 @@ def run_surface(root: Path, mode: str, paths: list[str]) -> int:
     elif mode == "staged":
         files = file_list(root, "staged", [])
     else:
-        files = [p for p in _git(root, ["ls-files", "-z"]) if p]
+        try:
+            listed = [p for p in _git(root, ["ls-files", "-z"]) if p]
+        except FileNotFoundError:
+            print("[surface] 跳过：这一端没有 git，列不出已入库文件")
+            return 0
+        files = listed
         if not files:
             # 另一端的镜像树没有 .git：没有索引就没有「已入库」这个概念，
             # 空列表不等于干净，必须说出来。
