@@ -14,7 +14,9 @@ const state = {
   /* 诊断结果按共享缓存：轮询每秒整体换一次模型，不留一份在这里就等于没做。 */
   doctors: {},
   live: bridge.live,
-  login: false,
+  /* 与后端同一个默认：首次启动就把登录自启打开，界面在这里先按"开"画，
+     真实的 plist 状态由启动时的 login_state 校正。 */
+  login: true,
   notify: true,
   /* dark / light。默认深色，开关只做二态切换。 */
   theme: "dark",
@@ -67,6 +69,11 @@ const state = {
     pending: 0,
     busy: false,
     status: ""
+  },
+  /* 设置是浮层，不是侧栏里的一页：打开时盖在当前页上，关掉回到原处。
+     它不参与 hash 路由——路由换页会把下面那层也换掉。 */
+  settings: {
+    open: false
   }
 };
 
@@ -195,13 +202,15 @@ function signatureOf(model) {
     });
   }
   // 表单类页面、添加/编辑弹窗与反馈浮层里有正在输入的内容，每秒重绘会把光标和文字一起冲掉。
-  if (state.feedback.open || state.add.open || ["add", "password"].includes(state.view)) {
+  if (state.feedback.open || state.add.open || state.settings.open || ["add", "password"].includes(state.view)) {
     return JSON.stringify({
       view: state.view,
       stage: state.stage,
       selected: state.selected,
       addOpen: state.add.open,
       feedbackOpen: state.feedback.open
+      // 注意：不要把 login/notify 加回来。开关的视觉状态就是那个原生 checkbox，
+      // 不需要重绘；一重绘，0.4s 的过渡就被掐断。
     });
   }
   return JSON.stringify({
@@ -222,7 +231,11 @@ function patchLive() {
   document.querySelectorAll(".row[data-id]").forEach((row) => {
     const target = model.targets.find((t) => t.id === row.dataset.id);
     const sub = row.querySelector(".row-sub");
-    if (target && sub) sub.textContent = target.sub;
+    if (!target || !sub) return;
+    // 卡片副行是「地址｜共享名｜延迟」三段结构，整段重写会把分隔线和前两段抹掉，
+    // 只剩一句延迟文字——下次整页重绘又长回来，看上去就是小字在跳。
+    if (sub.classList.contains("row-sub-meta")) sub.innerHTML = rowMetaHTML(target);
+    else sub.textContent = target.sub;
   });
   const note = document.querySelector(".panel-foot-note");
   if (note && model.uptime !== null) {
@@ -829,6 +842,20 @@ function closeFeedback() {
   render();
 }
 
+/* 同一块遮罩上只留一个卡片：设置与反馈、添加共享三者互斥，
+   两个都开着会看见两层标题栏叠在一起。 */
+function openSettings() {
+  if (state.add.open) closeAdd();
+  if (state.feedback.open) closeFeedback();
+  state.settings.open = true;
+  render();
+}
+
+function closeSettings() {
+  state.settings.open = false;
+  render();
+}
+
 /* 服务端编号是唯一能对上收件端那条记录的东西，放按钮里免得用户手动抄。 */
 function copyText(text) {
   if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -947,14 +974,6 @@ function demoAct(action, id) {
       if (WINDOW_STAGE === "main") state.stage = "main";
       else toast("演示模式：主窗口在「主窗口」标签里");
       break;
-    case "login":
-      state.login = !state.login;
-      toast(state.login ? "已设为登录时启动（演示）" : "已取消登录时启动（演示）");
-      break;
-    case "notify":
-      state.notify = !state.notify;
-      toast(state.notify ? "会通知状态变化（演示）" : "已关掉状态变化通知（演示）");
-      break;
     case "add-shared":
       // 演示态的面板也不换成主界面；真实应用里这一步走 show_main("add")。
       if (WINDOW_STAGE === "main") {
@@ -971,7 +990,7 @@ function demoAct(action, id) {
       openEdit(id);
       break;
     case "settings-back":
-      state.view = "settings";
+      openSettings();
       break;
     case "delete-target":
       toast("演示模式：不会删配置");
@@ -1352,9 +1371,12 @@ async function dispatch(action, id) {
     return;
   }
   if (action === "tb-settings") {
-    if (state.feedback.open) closeFeedback();
-    state.view = "settings";
-    render();
+    if (state.settings.open) closeSettings();
+    else openSettings();
+    return;
+  }
+  if (action === "set-close") {
+    closeSettings();
     return;
   }
   if (action === "tb-feedback") {
@@ -1383,8 +1405,7 @@ async function dispatch(action, id) {
         openAdd();
         return;
       case "settings-back":
-        state.view = "settings";
-        render();
+        openSettings();
         return;
       case "delete-target": {
         if (state.pendingDelete !== id) {
@@ -1419,23 +1440,9 @@ async function dispatch(action, id) {
         await bridge.setEnabled(id, true);
         await reloadAfterWrite();
         return;
-      case "login": {
-        const next = !state.login;
-        await bridge.setLogin(next);
-        state.login = next;
-        toast(next ? "已设为登录时启动" : "已取消登录时启动");
-        break;
-      }
       case "edit-target":
         openEdit(id);
         return;
-      case "notify": {
-        const next = !state.model.notify;
-        await bridge.setNotify(next);
-        await pull();
-        toast(next ? "状态变化会通知" : "已关掉状态变化通知");
-        break;
-      }
       case "open":
         await bridge.openTarget(id);
         toast("已在访达中打开");
@@ -1851,9 +1858,51 @@ document.addEventListener("click", (event) => {
     return;
   }
 
+  // 开关自己的点击由原生 checkbox 处理（label 会把点击转给 input 并触发 change）：
+  // 这里放过去，否则一次点击会切换两次等于没切。
+  if (event.target.closest(".switch")) return;
+
+  // 开关行其余部分（标签、说明）也可点：替用户点一下这一行的 checkbox，
+  // 和直接点开关走同一条路，动画照常。
+  const rowAct = event.target.closest("[data-row-act]");
+  if (rowAct) {
+    const box = rowAct.querySelector(".switch input");
+    if (box) box.click();
+    return;
+  }
+
   const row = event.target.closest(".row");
   if (row) selectTarget(row.dataset.id);
 });
+
+/* 设置里的胶囊开关：原生 checkbox 自己翻，:checked 一变 CSS 就播 0.4s 过渡。
+   这里只做三件事——记下状态、写后端、失败时把 input 拨回去（同样有过渡）。
+   绝不在这里 render()：重建 DOM 会让圆钮跳到终点，动画就没了。 */
+document.addEventListener("change", async (event) => {
+  const box = event.target.closest && event.target.closest(".switch input");
+  if (!box) return;
+  const row = box.closest("[data-row-act]");
+  if (!row || row.dataset.rowAct !== "login") return;
+  const next = box.checked;
+  state.model.login = next;
+  state.login = next;
+  if (!state.live) {
+    toast(next ? "已设为登录时启动" : "已取消登录时启动");
+    return;
+  }
+  try {
+    await bridge.setLogin(next);
+  } catch (err) {
+    box.checked = !next;
+    state.model.login = !next;
+    state.login = !next;
+    toast(String(err));
+    return;
+  }
+  await pull();
+  toast(next ? "已设为登录时启动" : "已取消登录时启动");
+});
+
 
 /* 菜单栏面板：鼠标移开就收。失焦只在点了别处时才发生，鼠标只是移开不会失焦。 */
 let panelHideTimer = 0;
@@ -1896,6 +1945,11 @@ document.addEventListener("keydown", (event) => {
     }
     event.preventDefault();
     closeAdd();
+    return;
+  }
+  if (event.key === "Escape" && state.settings.open && !state.lock.editing && state.lock.phase === "open") {
+    event.preventDefault();
+    closeSettings();
     return;
   }
   if (event.key === "Escape" && state.feedback.open) {
@@ -2045,6 +2099,10 @@ window.addEventListener("hashchange", () => {
     state.add.animate = true;
   }
   if (state.view === "password") state.view = "shares";
+  if (state.view === "settings") {
+    state.view = "shares";
+    state.settings.open = true;
+  }
   if (state.view === "feedback") {
     state.view = "shares";
     state.feedback.open = true;
@@ -2055,6 +2113,13 @@ window.addEventListener("hashchange", () => {
   }
   render();
 });
+
+/* 详情宽度：上次拖到哪就恢复哪。写在 :root 上，重绘不会丢，
+   也不用每次 render 都把它塞进模板。 */
+try {
+  const savedSplit = localStorage.getItem("mooring.split");
+  if (savedSplit) document.documentElement.style.setProperty("--split-left", savedSplit);
+} catch (err) {}
 
 async function boot() {
   state.theme = storedTheme();
@@ -2068,6 +2133,10 @@ async function boot() {
     state.add.animate = true;
   }
   if (state.view === "password") state.view = "shares";
+  if (state.view === "settings") {
+    state.view = "shares";
+    state.settings.open = true;
+  }
   if (state.view === "feedback") {
     state.view = "shares";
     state.feedback.open = true;
@@ -2116,6 +2185,68 @@ async function boot() {
 
 // 托盘面板的「添加共享」跳到主窗口后要能直接把浮层叫出来，见 show_main。
 window.__mooringOpenAdd = openAdd;
+
+/* 详情卡的左边缘就是拖拽条：拖它改的是列表列宽（--split-left），详情吃剩下的。
+   宽度存进 localStorage，下次打开还是这个比例。 */
+let splitDrag = null;
+
+function splitListOf(handle) {
+  const page = handle && handle.closest(".page.split");
+  return page ? page.querySelector(".list-col") : null;
+}
+
+document.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0) return;
+  const handle = event.target.closest && event.target.closest(".detail-grip");
+  const list = splitListOf(handle);
+  if (!handle || !list) return;
+  splitDrag = { x: event.clientX, w: list.getBoundingClientRect().width, handle, list };
+  handle.classList.add("is-dragging");
+  if (handle.setPointerCapture) handle.setPointerCapture(event.pointerId);
+  event.preventDefault();
+});
+
+document.addEventListener("pointermove", (event) => {
+  if (!splitDrag) return;
+  const page = splitDrag.handle.closest(".page.split");
+  const max = Math.max(320, Math.min(720, page.clientWidth - 360));
+  const w = Math.max(260, Math.min(max, splitDrag.w + event.clientX - splitDrag.x));
+  document.documentElement.style.setProperty("--split-left", `${Math.round(w)}px`);
+});
+
+function endSplitDrag() {
+  if (!splitDrag) return;
+  splitDrag.handle.classList.remove("is-dragging");
+  try {
+    localStorage.setItem(
+      "mooring.split",
+      getComputedStyle(document.documentElement).getPropertyValue("--split-left").trim()
+    );
+  } catch (err) {}
+  splitDrag = null;
+}
+
+document.addEventListener("pointerup", endSplitDrag);
+document.addEventListener("pointercancel", endSplitDrag);
+
+/* 键盘也能调：聚焦到手柄，左右方向键各走 16px。 */
+document.addEventListener("keydown", (event) => {
+  const handle = event.target.closest && event.target.closest(".detail-grip");
+  if (!handle || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+  event.preventDefault();
+  const list = splitListOf(handle);
+  const page = handle.closest(".page.split");
+  if (!list || !page) return;
+  const max = Math.max(320, page.clientWidth - 360);
+  const w = Math.max(
+    260,
+    Math.min(max, list.getBoundingClientRect().width + (event.key === "ArrowRight" ? 16 : -16))
+  );
+  document.documentElement.style.setProperty("--split-left", `${Math.round(w)}px`);
+  try {
+    localStorage.setItem("mooring.split", `${Math.round(w)}px`);
+  } catch (err) {}
+});
 
 /* 两个窗口共用一份 localStorage：在任意一边拨开关，另一边要一起换。 */
 window.addEventListener("storage", (event) => {

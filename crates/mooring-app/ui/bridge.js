@@ -436,7 +436,7 @@ function demoCapacity(t) {
 function demoSub(t) {
   switch (t.state) {
     case "moored":
-      return `${t.used} / ${t.total} ${t.unit} · 延迟 ${t.latency} ms`;
+      return `延迟 ${t.latency} ms`;
     case "adrift":
       return `${t.reason} · ${t.next} 秒后重试`;
     case "hauling":
