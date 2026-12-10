@@ -9,9 +9,14 @@ use tauri::State;
 
 use crate::dto::{
     DoctorView, FeedbackDraftInput, FeedbackLoaded, FeedbackOutcomeView, FeedbackPreviewView,
-    HostSession, ShareLogRow, SnapshotView, Step, TimelineRow,
+    HostSession, ShareLogRow, SnapshotView, Step, TimelineView,
 };
 use crate::host::Host;
+
+// 自动分配位置的判据必须被外部测试文件锁住：判错一边就会悄悄改掉别人的路径。
+#[cfg(all(test, target_os = "macos"))]
+#[path = "commands_tests.rs"]
+mod tests;
 
 #[tauri::command]
 pub fn snapshot(host: State<'_, Arc<Host>>) -> SnapshotView {
@@ -54,9 +59,17 @@ pub fn clear_host_sessions(
     host.clear_host_sessions(&id)
 }
 
+/// 读时间线要把整份文件解析一遍，和诊断同一种风险：同步命令会占住主线程。
 #[tauri::command]
-pub fn timeline(host: State<'_, Arc<Host>>, limit: Option<usize>) -> Vec<TimelineRow> {
-    host.timeline(limit.unwrap_or(50))
+pub async fn timeline(
+    host: State<'_, Arc<Host>>,
+    id: Option<String>,
+    limit: Option<usize>,
+) -> Result<TimelineView, String> {
+    let host = host.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || host.timeline(id.as_deref(), limit.unwrap_or(50)))
+        .await
+        .map_err(|err| format!("时间线没能读出来：{err}"))
 }
 
 /// 诊断要等网络，不能放在主线程上跑：同步命令是在 IPC 回调里直接执行的，
@@ -195,10 +208,11 @@ pub struct ConnectResult {
 
 /// 挂载点留空时由后端分配：用户不该为了「挂到哪」去学两端的路径写法。
 ///
-/// macOS 是 `/Volumes/<共享名>`，重名时加 `-1`、`-2`；Windows 从 Z 往下找
-/// 第一个空盘符。已占用的位置一律不碰——那是状态机的「挂载点非空」判据。
+/// **位置被占就报错，绝不改名。** 配置里的路径是对外承诺：别的程序按它找文件，
+/// 悄悄换成 `-1` 等于把承诺改了，那边会当文件不存在。空目录可以复用——挂载本来
+/// 就要建出这个目录，空壳和新建的没有区别。
 #[cfg(target_os = "macos")]
-fn automatic_mountpoint(share: &str, id: &str) -> String {
+fn automatic_mountpoint(share: &str, id: &str) -> Result<String, String> {
     use std::path::PathBuf;
 
     let raw = if share.trim().is_empty() {
@@ -223,18 +237,44 @@ fn automatic_mountpoint(share: &str, id: &str) -> String {
         .map(|home| PathBuf::from(home).join("mountmate").join(name))
         .unwrap_or_else(|| PathBuf::from("/Users/Shared/mountmate").join(name));
 
-    if !base.exists() {
-        return base.display().to_string();
+    // 「是不是已经被挂上了」只能问挂载表：那张表是 getfsstat 带 NOWAIT 取的，不会阻塞。
+    pick_mountpoint(&base, mooring_platform_mac::mounts::read().as_deref())
+}
+
+/// 按挂载表与目录内容判定 `base` 能不能当挂载点。
+///
+/// 挂载表是 `None` 表示读不到，一律拒绝：在不知道这里有没有挂着卷的情况下去读目录，
+/// 踩上死挂载会一直等在内核里，添加共享就卡住了。宁可让人自己填一个。
+#[cfg(target_os = "macos")]
+fn pick_mountpoint(
+    base: &std::path::Path,
+    entries: Option<&[mooring_core::MountEntry]>,
+) -> Result<String, String> {
+    let Some(entries) = entries else {
+        return Err(format!(
+            "读不到挂载表，没法判断 {} 有没有被占用；请在「挂载点」里自己填一个空目录",
+            base.display()
+        ));
+    };
+    if mooring_platform_mac::mounts::mount_present(entries, base) || !path_is_free(base) {
+        return Err(format!(
+            "{} 已经被占用，自动分配不会替你改路径。请在「挂载点」里填一个空目录，或先把它清空。",
+            base.display()
+        ));
     }
-    for n in 1..100 {
-        let candidate = base.with_file_name(format!("{name}-{n}"));
-        if !candidate.exists() {
-            return candidate.display().to_string();
-        }
+    Ok(base.display().to_string())
+}
+
+/// 空目录或不存在才算空着。只读目录项，不对它做 `stat`/`statfs`。
+///
+/// 只有挂载表确认「这里没有挂着卷」之后才允许调用：压在死挂载上的目录读起来
+/// 会卡在内核里，没有超时。
+#[cfg(target_os = "macos")]
+fn path_is_free(path: &std::path::Path) -> bool {
+    match std::fs::read_dir(path) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
     }
-    base.with_file_name(format!("{name}-{}", std::process::id()))
-        .display()
-        .to_string()
 }
 
 /// 挂载点必须能建出来。这一步在写配置之前做：建不出来就报清楚，别让目标进了配置
@@ -255,20 +295,20 @@ fn ensure_mountpoint(_path: &str) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn automatic_mountpoint(_share: &str, _id: &str) -> String {
+fn automatic_mountpoint(_share: &str, _id: &str) -> Result<String, String> {
     // 跳过 A/B（软驱位）与 C/D（系统盘常见位置），从 Z 往下找。
     for code in (b'E'..=b'Z').rev() {
         let letter = code as char;
         if !mooring_platform_win::connect::is_taken(letter) {
-            return format!("{letter}:");
+            return Ok(format!("{letter}:"));
         }
     }
-    "Z:".to_string()
+    Err("没有空闲盘符了，请在「挂载点」里自己填一个".to_string())
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn automatic_mountpoint(share: &str, _id: &str) -> String {
-    format!("/mnt/{share}")
+fn automatic_mountpoint(share: &str, _id: &str) -> Result<String, String> {
+    Ok(format!("/mnt/{share}"))
 }
 
 /// 添加共享的完整动作：先存密码，再写配置，最后热重载。
@@ -285,7 +325,7 @@ pub async fn connect_share(
     let host = Arc::clone(host.inner());
     tauri::async_runtime::spawn_blocking(move || {
         let mountpoint = if draft.mountpoint.trim().is_empty() {
-            automatic_mountpoint(&draft.share, &draft.id)
+            automatic_mountpoint(&draft.share, &draft.id)?
         } else {
             crate::config_write::normalize_mountpoint(&draft.mountpoint)
         };
@@ -329,7 +369,7 @@ pub async fn update_share(
     let host = Arc::clone(host.inner());
     tauri::async_runtime::spawn_blocking(move || {
         let mountpoint = if draft.mountpoint.trim().is_empty() {
-            automatic_mountpoint(&draft.share, &draft.id)
+            automatic_mountpoint(&draft.share, &draft.id)?
         } else {
             crate::config_write::normalize_mountpoint(&draft.mountpoint)
         };
