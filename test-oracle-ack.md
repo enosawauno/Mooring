@@ -64,3 +64,5 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-cli/tests/config.rs` | 原有 26 例，断言未变 | 新增 3 例：同主机两账号拒绝、同账号通过、停用目标不拦；既有断言一处未改 | 配置层新增「同一台服务器只允许一个用户名」校验（ADR-041），只加用例
 `crates/mooring-app/src/host/doctor_tests.rs` | 并发断言包在 `if ran_concurrently` 里：诊断若提前返回，整条用例空过 | 去掉条件，诊断在 150 毫秒内返回即失败，并追加「诊断本身必须成功」 | 弱绿与通过长得一样。文档保留地址的连接一旦立刻失败，这条用例就再也验不到锁，宁可当场报出来
 `crates/mooring-app/src/host_util_tests.rs` | 4 例：跨共享配对、未恢复不进平均、缺文件、共享日志顺序 | 5 例，新增 `a_recovery_without_a_dropout_is_not_counted` | 恢复次数改为只算接上一次断开的，否则页面会写出「0 次断开、1 次恢复」；既有四例断言未改
+`crates/mooring-core/tests/engine.rs` | `Fixed` 测试替身与 `impl Platform` 不分平台编译，另一端无人使用 | 两者加 `cfg(unix)`，与唯一的使用用例同生同灭 | 只移动门控，断言与期望值一字未改；Windows 上该替身本来就是死代码
+`crates/mooring-app/src/save_file.rs` | `escape_applescript` 与其断言在另一端照样编译 | 函数、导入与那条断言加 `cfg(target_os = "macos")` | 只有访达那条问路分支调用它，另一端走 PowerShell；断言内容与期望值一字未改

@@ -366,11 +366,16 @@ fn a_symlinked_mountpoint_is_still_recognised() {
 }
 
 /// 表里固定报一条挂载，挂载与卸载都记账。
+///
+/// 唯一的用处是下面那条软链用例（只在 unix 上跑），所以跟着它一起门控：
+/// 另一端留着这个替身只会变成死代码。
+#[cfg(unix)]
 struct Fixed {
     mountpoint: PathBuf,
     mounted: AtomicBool,
 }
 
+#[cfg(unix)]
 impl Platform for Fixed {
     fn probe(&self, _target: &mooring_core::Target<'_>, _timeout: Duration) -> ProbeOutcome {
         ProbeOutcome::Ok

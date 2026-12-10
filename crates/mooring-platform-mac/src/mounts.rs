@@ -8,7 +8,10 @@
 
 use std::path::{Path, PathBuf};
 
-use mooring_core::{Capacity, MountEntry};
+use mooring_core::MountEntry;
+// 容量只在 `StatFs::to_entry` 里算，那个 impl 是 darwin 专属；另一端不该留着这个导入。
+#[cfg(target_os = "macos")]
+use mooring_core::Capacity;
 
 /// macOS 的 `MNT_NOWAIT`：读缓存，不触发同步。
 #[cfg(target_os = "macos")]

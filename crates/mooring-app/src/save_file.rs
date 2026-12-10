@@ -60,6 +60,9 @@ fn ask_path(suggested: &str) -> Result<Option<String>, String> {
 }
 
 /// AppleScript 字符串里只有 `\` 与 `"` 需要转义；引号不转义会让整条脚本语法错。
+///
+/// 只有访达那条问路分支用得到它；Windows 走 PowerShell，留着会变成死代码。
+#[cfg(target_os = "macos")]
 fn escape_applescript(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
 }
@@ -81,7 +84,9 @@ fn parse_path(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{escape_applescript, parse_path};
+    use super::parse_path;
+    #[cfg(target_os = "macos")]
+    use super::escape_applescript;
 
     #[test]
     fn a_cancelled_dialog_yields_no_path() {
@@ -97,6 +102,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_quote_in_the_suggested_name_does_not_break_the_script() {
         assert_eq!(escape_applescript("a\"b"), "a\\\"b");

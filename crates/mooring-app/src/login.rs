@@ -198,9 +198,9 @@ mod tests {
         set(true).expect("开启失败");
         assert!(enabled(), "写完之后应当读得到");
 
-        let exe = executable().expect("取不到自身路径");
         #[cfg(target_os = "macos")]
         {
+            let exe = executable().expect("取不到自身路径");
             let home = std::env::var("HOME").expect("没有 HOME");
             let path = PathBuf::from(home)
                 .join("Library/LaunchAgents")
