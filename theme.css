@@ -178,8 +178,20 @@ body {
   font-family: var(--font-ui);
   font-size: var(--text-body);
   line-height: 1.55;
+  /* 界面按应用处理，不按文档处理：拖过一行标签会整屏泛起选区色块。 */
+  -webkit-user-select: none;
+  user-select: none;
   /* 不强制 -webkit-font-smoothing：灰度抗锯齿会把浅底上的小字压细一档，
      而 WebKit 在透明窗里本来就按平台默认走。缺笔画是小字发糊的主因之一。 */
+}
+
+/* 输入区单独放行：不能选就没法改字、没法拖光标。 */
+input,
+textarea,
+select,
+[contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .card {
