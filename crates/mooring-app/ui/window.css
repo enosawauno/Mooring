@@ -1041,10 +1041,26 @@
   font-size: 12px;
 }
 
-/* 透明输入没有自己的可见框：焦点落在「下一位」的格子上，这才是可输入的提示。
-   不要再画整张卡片的方框，outline 不跟随圆角。 */
-.lock-card:focus-within .lock-box.is-next {
-  box-shadow: inset 0 0 0 2px var(--border-glow);
+/* 透明输入没有可见的文本光标：在「下一位」的空格里画一根闪烁的竖线，
+   不加任何描边。 */
+.lock-box.is-next i {
+  width: 1.5px;
+  height: 18px;
+  border-radius: 1px;
+  background: var(--text-secondary);
+  opacity: 0.65;
+  animation: lock-caret 1.1s steps(1, end) infinite;
+}
+
+@keyframes lock-caret {
+  0%,
+  49% {
+    opacity: 0.65;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
 }
 
 /* ── 时间线 ───────────────────────────────────────────────────── */
