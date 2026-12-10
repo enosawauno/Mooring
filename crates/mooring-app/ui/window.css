@@ -422,7 +422,8 @@
   /* 行高锁在页面高度里：默认 auto 会被详情内容顶高，整页跟着滚，底部内边距被推出窗口。 */
   grid-template-rows: minmax(0, 1fr);
   gap: 24px;
-  padding: 16px 32px 28px;
+  /* 右、下各留 48：卡片贴到窗口右下角时离圆角与边线太近，上、左保持 16/32。 */
+  padding: 16px 48px 48px 32px;
   height: 100%;
   box-sizing: border-box;
   min-height: 0;
