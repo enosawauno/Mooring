@@ -115,15 +115,22 @@ fn the_initial_intent_is_seeded_once_and_then_left_alone() {
     );
 }
 
+/// `auto_mount=false` 不再等于「用户解缆」：意图照配置播种，闸门落在策略上。
+/// 旧写法把两者混成一个字段，结果是「手动挂载」的目标既不巡检、也不回答在不在线。
 #[test]
-fn a_target_with_auto_mount_off_starts_unmoored() {
+fn a_target_with_auto_mount_off_keeps_its_intent_and_gets_a_manual_policy() {
     let scratch = Scratch::new("autmount");
     let config = parse(
         r#"{"targets":[{"id":"a","host":"h","share":"s","mountpoint":"/mnt/a","auto_mount":false}]}"#,
     )
     .expect("配置应当有效");
     let plan = plan(&config, scratch.path()).expect("应当能准备");
-    assert_eq!(plan.intents.of(&plan.goals[0]), mooring_core::Intent::Unmounted);
+    assert_eq!(
+        plan.intents.of(&plan.goals[0]),
+        mooring_core::Intent::Mounted,
+        "意图表达「想挂」，auto_mount 只决定程序能不能自己挂"
+    );
+    assert!(!plan.policies[0].auto_mount, "自动挂载应当被策略关掉");
 }
 
 #[test]

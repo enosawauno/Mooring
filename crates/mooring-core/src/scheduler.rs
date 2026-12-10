@@ -100,10 +100,14 @@ pub enum Command {
 /// 没给策略时的默认档。只在策略表短于目标表时兜底，正常配置不会走到。
 const DEFAULT_POLICY: Policy = Policy {
     interval: crate::state::Interval::Secs15,
+    auto_mount: true,
 };
 
 /// 缓存窗内复用的探针结论。默认 10 秒：比最短的基础间隔还短，所以最多省掉一轮。
 const DEFAULT_CACHE_WINDOW: Duration = Duration::from_secs(10);
+
+/// 两次「现在查一遍」之间的最小间隔。显示、聚焦、解锁会连着触发同一个动作。
+const RECHECK_GAP: Duration = Duration::from_secs(10);
 
 /// 一个目标的全部调度状态。
 #[derive(Debug, Clone)]
@@ -137,6 +141,8 @@ pub struct Scheduler {
     slots: Vec<Slot>,
     cache: HashMap<String, (Tick, ProbeOutcome)>,
     cache_window: Duration,
+    /// 上一次「现在查一遍」的时刻，用来合并连着的几次触发。
+    last_recheck: Option<Tick>,
 }
 
 impl Scheduler {
@@ -207,6 +213,7 @@ impl Scheduler {
             slots,
             cache: HashMap::new(),
             cache_window: DEFAULT_CACHE_WINDOW,
+            last_recheck: None,
         }
     }
 
@@ -377,6 +384,28 @@ impl Scheduler {
     /// 用户动作。
     pub fn on_user(&mut self, now: Tick, id: TargetId, action: UserAction) -> Vec<Command> {
         self.apply(id, Event::User(action), now)
+    }
+
+    /// 现在就查一遍：把参与巡检的目标的探期拨到现在。
+    ///
+    /// 同时丢掉缓存：这是明确要的一次重新检测，拿十秒前的结论糊弄过去，
+    /// 等于窗口打开时仍显示旧的判断。只动探期，不动退避计数与状态——
+    /// 重置计数会让同一段断线在时间线上记成两次。`Snagged` 与 `Unmoored`
+    /// 不在巡检里，自然不动：它们只能由用户动作离开。
+    pub fn recheck_all(&mut self, now: Tick) {
+        if self
+            .last_recheck
+            .map_or(false, |at| at.until(now) < RECHECK_GAP)
+        {
+            return;
+        }
+        self.last_recheck = Some(now);
+        for index in 0..self.slots.len() {
+            if self.slots[index].machine.state().is_polled() {
+                self.slots[index].next_probe = Some(now);
+                self.cache.remove(&self.goals[index].host);
+            }
+        }
     }
 
     /// 系统事件，只投给一个目标。

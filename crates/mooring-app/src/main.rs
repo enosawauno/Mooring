@@ -180,6 +180,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::snapshot,
             commands::act,
+            commands::recheck,
             commands::timeline,
             commands::diagnose,
             commands::check,

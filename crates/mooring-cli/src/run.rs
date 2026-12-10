@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mooring_core::store::{FileRecorder, Intents};
-use mooring_core::{Engine, Entry, Goal, Intent, Platform, Policy, State, TargetId};
+use mooring_core::{Engine, Entry, Goal, Platform, Policy, State, TargetId};
 
 use crate::config::Config;
 
@@ -54,16 +54,17 @@ pub fn plan(config: &Config, state_dir: &Path) -> io::Result<Plan> {
             mountpoint: target.mountpoint.clone(),
         };
         if intents.find(&goal).is_none() {
-            // 登录后不自动挂的目标，第一次就落在「已解缆」：那是配置表达的意思。
-            let seed = if target.auto_mount {
-                target.intent
-            } else {
-                Intent::Unmounted
-            };
-            intents.set(&goal, seed);
+            // 意图照配置播种。「登录后不自动挂」不写进意图——那是挂载闸门，
+            // 写进意图会把它变成「用户解缆」：既不再巡检，也没法回答在不在线。
+            intents.set(&goal, target.intent);
         }
         ids.push(target.id.clone());
-        policies.push(Policy::new(target.interval));
+        let policy = if target.auto_mount {
+            Policy::new(target.interval)
+        } else {
+            Policy::new(target.interval).manual()
+        };
+        policies.push(policy);
         goals.push(goal);
     }
 

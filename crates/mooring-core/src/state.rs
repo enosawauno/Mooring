@@ -68,11 +68,25 @@ const WAKE_SILENCE: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Policy {
     pub interval: Interval,
+    /// 程序是否可以自己发起挂载。`false` 时探针照跑、状态照判，
+    /// 但「服务器回来、卷不在」不再自动进恢复作业，只有用户动作能挂。
+    pub auto_mount: bool,
 }
 
 impl Policy {
     pub fn new(interval: Interval) -> Self {
-        Policy { interval }
+        Policy {
+            interval,
+            auto_mount: true,
+        }
+    }
+
+    /// 关掉自动挂载：探针照跑，只有用户动作能挂。
+    pub fn manual(self) -> Self {
+        Policy {
+            auto_mount: false,
+            ..self
+        }
     }
 
     /// 基础间隔。
@@ -327,10 +341,15 @@ impl Machine {
                         // 服务器回来了、卷也还在：按迁移表直接回到已挂载。
                         actions.push(Action::ProbeAfter(self.policy.base()));
                         State::Moored
-                    } else {
+                    } else if self.policy.auto_mount {
                         // 服务器回来了但卷不见了，去挂。挂完还要再探一次才算恢复。
                         actions.push(Action::BeginHaul);
                         State::Hauling
+                    } else {
+                        // 手动模式：服务器在、卷不在，也不许自己挂。
+                        // 仍按基础间隔继续探，否则「在不在线」就没人回答了。
+                        actions.push(Action::ProbeAfter(self.policy.base()));
+                        State::Adrift
                     }
                 }
                 ProbeOutcome::AuthRejected => {

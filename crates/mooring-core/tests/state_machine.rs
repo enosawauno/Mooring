@@ -568,3 +568,32 @@ fn unmounting_while_mounted_actually_unmounts() {
         "点卸载只写意图不拆卷，界面会先显示已卸载而盘符还在"
     );
 }
+
+// ── 手动挂载：自动路径不得绕过它 ───────────────────────────────────
+
+/// `auto_mount=false` 的目标，服务器回来、卷不在，也不许自己进恢复作业。
+/// 这条防的是界面上的「手动挂载」变成一个只影响首次播种的摆设：
+/// 一旦自动路径绕过它，用户选了什么就不再有约束力。
+#[test]
+fn a_manual_target_is_probed_but_never_hauls_on_its_own() {
+    let mut m = Machine::new(State::Adrift, Policy::new(Interval::Secs15).manual());
+    let outcome = m.apply(probe_with(ProbeOutcome::Ok, false));
+    assert_eq!(outcome.to, State::Adrift, "手动模式不许自己进恢复作业");
+    assert!(
+        !has(&outcome.actions, &Action::BeginHaul),
+        "自动路径挂了卷，等于「手动挂载」没有约束力"
+    );
+    assert!(
+        has_any(&outcome.actions, &["defer"]),
+        "不挂不等于不探：还要按基础间隔继续看服务器在不在"
+    );
+}
+
+/// 手动模式只关掉自动挂载，不关用户动作。点「立即挂载」仍要进恢复作业。
+#[test]
+fn a_manual_target_still_hauls_when_the_user_asks() {
+    let mut m = Machine::new(State::Adrift, Policy::new(Interval::Secs15).manual());
+    let outcome = m.apply(user(UserAction::Retry));
+    assert_eq!(outcome.to, State::Hauling);
+    assert!(has(&outcome.actions, &Action::BeginHaul));
+}

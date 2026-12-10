@@ -55,6 +55,8 @@ enum Msg {
     Teardown(TargetId, UnmountOutcome),
     User(TargetId, UserAction),
     System(SystemEvent),
+    /// 把全部巡检目标立刻重探一遍。
+    Recheck,
     Stop,
 }
 
@@ -182,6 +184,11 @@ impl<P: Platform + 'static> Engine<P> {
         let _ = self.tx.send(Msg::User(id, action));
     }
 
+    /// 把全部巡检目标立刻重探一遍。停手与解缆的目标不动。
+    pub fn recheck_all(&self) {
+        let _ = self.tx.send(Msg::Recheck);
+    }
+
     /// 网络变化或系统唤醒。只当提示，判断仍然是重新探一遍。
     pub fn system(&self, event: SystemEvent) {
         let _ = self.tx.send(Msg::System(event));
@@ -277,6 +284,10 @@ fn run<P: Platform + 'static>(ctx: Arc<Ctx<P>>, rx: Receiver<Msg>, tx: Sender<Ms
             }
             Msg::User(id, action) => lock(&ctx.sched).on_user(now, id, action),
             Msg::System(event) => lock(&ctx.sched).on_system_all(now, event),
+            Msg::Recheck => {
+                lock(&ctx.sched).recheck_all(now);
+                Vec::new()
+            }
         };
         work = commands.into();
         dispatch(&ctx, &tx, &mut work, &mut budget, &mut queued);

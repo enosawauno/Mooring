@@ -1092,6 +1092,8 @@ async function submitLock() {
       lock.digits = "";
       lock.error = "";
       render();
+      // 进入窗口就把全部共享重检一遍：在线的跳过，没挂的补挂。
+      bridge.recheck().catch(() => {});
       return;
     }
     lock.digits = "";

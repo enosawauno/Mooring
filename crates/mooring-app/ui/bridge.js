@@ -118,6 +118,11 @@ const bridge = {
     return TAURI.core.invoke("clear_screen_lock");
   },
 
+  /* 打开窗口/解锁后的一次全面重检。后端十秒内合并，连着调用没代价。 */
+  async recheck() {
+    return TAURI.core.invoke("recheck");
+  },
+
   /* 拖拽排序：按 id 顺序写回配置，后端顺带重载引擎让快照跟上。 */
   async reorder(ids) {
     return TAURI.core.invoke("reorder_targets", { ids });
@@ -253,6 +258,10 @@ function noteFor(target) {
       : "已暂停自动重试。请检查挂载点或凭据后重试。";
   }
   if (target.state === "adrift") {
+    // 手动挂载的目标探通了也不会自己挂，不能写成「挂载没成功」。
+    if (target.last === "ok" && target.auto_mount === false) {
+      return "探测通过，但这台共享设成了手动挂载。点「立即挂载」挂上。";
+    }
     // 探测成功却已断开，失败在挂载那一步；再说「探测未通过」会自相矛盾。
     if (target.last === "ok") {
       return "探测通过，但挂载没成功。退避重试中，不卸载任何东西。";
@@ -294,6 +303,7 @@ function liveModel(snap, selected) {
       fails: t.fails,
       probes: t.probes,
       next: t.next,
+      mounted: t.mounted,
       last: t.last,
       series: t.series || [],
       interval: t.interval,

@@ -39,8 +39,17 @@ function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
+/* 手动挂载的目标探通了、卷不在，不该显示「已断开」——那不是断线，是等用户点。
+   文案走中性色（与解缆同一档），动作仍是「立即挂载」。 */
+function stateMeta(t) {
+  if (!t.autoMount && t.state === "adrift" && t.last === "ok" && !t.mounted) {
+    return { text: "待手动挂载", cls: "s-unmoored", act: "retry", actText: "立即挂载" };
+  }
+  return STATE_META[t.state] || STATE_META.adrift;
+}
+
 function rowHTML(t) {
-  const m = STATE_META[t.state] || STATE_META.adrift;
+  const m = stateMeta(t);
   return `
     <div class="row ${m.cls}" data-id="${t.id}" tabindex="0" role="button" aria-label="${esc(t.label)}，${m.text}">
       <span class="bar" aria-hidden="true"></span>
@@ -328,7 +337,7 @@ function ringHTML(t) {
 }
 
 function sparkHTML(t) {
-  const m = STATE_META[t.state] || STATE_META.adrift;
+  const m = stateMeta(t);
   const filled = t.series.filter((v) => v > 0);
   const mean = filled.length ? filled.reduce((a, b) => a + b, 0) / filled.length : null;
   const meanText = mean === null ? "平均 —" : `平均 ${mean >= 1000 ? (mean / 1000).toFixed(1) + " s" : Math.round(mean) + " ms"}`;
@@ -352,7 +361,7 @@ function sparkHTML(t) {
 }
 
 function detailHTML(t, model) {
-  const m = STATE_META[t.state] || STATE_META.adrift;
+  const m = stateMeta(t);
   const events = (model.timeline || []).filter((e) => e.share === t.share).slice(0, 4);
   return `
     <div class="detail">

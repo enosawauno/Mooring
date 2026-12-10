@@ -12,8 +12,11 @@ use mooring_core::store::FileRecorder;
 use mooring_core::{Engine, Entry, Goal, Intent, Policy, State, TargetId, Tick, UserAction};
 
 use crate::host_util::{interval_secs, lock, open_path};
+mod platform;
+
 use crate::secrets::Vault;
 use crate::dto::{target_view, DoctorView, SnapshotView, Step, TargetMeta, TimelineRow};
+use platform::platform_with;
 
 #[cfg(target_os = "macos")]
 pub use mooring_platform_mac::MacPlatform as HostPlatform;
@@ -63,23 +66,6 @@ impl VaultRef {
             })
             .clone()
     }
-}
-
-/// 把凭据文件包成平台层要的那个查表函数。
-///
-/// 解不开时返回 `None`（当作没录过），同时把原因打到终端：挂载会失败成 `AuthRejected`，
-/// 界面据此提示"重新输入密码"，与"从来没录过"走同一条路。
-fn platform_with(vault: Arc<VaultRef>) -> HostPlatform {
-    HostPlatform::with_credentials(Arc::new(move |host: &str| match vault.get() {
-        Some(vault) => match vault.get(host) {
-            Ok(secret) => secret.map(|s| (s.user, s.password)),
-            Err(reason) => {
-                eprintln!("凭据取不出来：{reason}");
-                None
-            }
-        },
-        None => None,
-    }))
 }
 
 struct Live {
@@ -250,6 +236,13 @@ impl Host {
             .map(PathBuf::from)
             .unwrap_or_else(|| state_dir.join("mooring.json"));
         Host::open(config_path, state_dir)
+    }
+
+    /// 打开窗口的一次全面重检；引擎按十秒合并连着的几次触发。
+    pub fn recheck(&self) {
+        if let Some(engine) = lock(&self.live).engine.as_ref() {
+            engine.recheck_all();
+        }
     }
 
     /// 路径由调用方给：测试里同一进程跑多条用例，环境变量会互相踩。

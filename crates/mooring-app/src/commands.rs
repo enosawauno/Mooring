@@ -23,6 +23,12 @@ pub fn act(host: State<'_, Arc<Host>>, id: String, action: String) -> Result<(),
     host.act(&id, &action)
 }
 
+/// 打开窗口/解锁后的全面重检。在线且已挂的跳过，没挂的按配置决定是否补挂。
+#[tauri::command]
+pub fn recheck(host: State<'_, Arc<Host>>) {
+    host.recheck();
+}
+
 #[tauri::command]
 pub fn timeline(host: State<'_, Arc<Host>>, limit: Option<usize>) -> Vec<TimelineRow> {
     host.timeline(limit.unwrap_or(50))
@@ -78,9 +84,17 @@ pub fn reveal(host: State<'_, Arc<Host>>) -> Result<(), String> {
 ///
 /// 带 `view` 时把主窗口切到那一页：面板的空状态装不下表单，得让它跳过去。
 #[tauri::command]
-pub fn show_main(app: tauri::AppHandle, view: Option<String>) {
+pub fn show_main(app: tauri::AppHandle, host: State<'_, Arc<Host>>, view: Option<String>) {
     use tauri::Manager;
+    let was_visible = app
+        .get_webview_window("main")
+        .and_then(|window| window.is_visible().ok())
+        .unwrap_or(false);
     crate::show_main_window(&app);
+    if !was_visible {
+        // 从托盘或隐藏状态打开才算一次「开窗」；已经在屏幕上时重复点图标不再探一轮。
+        host.recheck();
+    }
     if let Some(view) = view {
         if let Some(window) = app.get_webview_window("main") {
             // add 是浮层不是页面：hash 只负责换页，浮层还要显式叫一次；

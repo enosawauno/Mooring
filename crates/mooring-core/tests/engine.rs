@@ -613,3 +613,56 @@ fn capacity_follows_the_mount_table() {
         engine.snapshot()
     );
 }
+
+// ── 开窗重检与手动挂载 ──────────────────────────────────────────────
+
+/// 重检必须真的建一次会话，而不是拿十秒内的缓存结论糊弄：
+/// 用户打开窗口要的是「此刻怎么样」，不是「刚才怎么样」。
+#[test]
+fn a_recheck_probes_again_right_away() {
+    let fake = Arc::new(Fake::new("/mnt/media", Duration::ZERO));
+    let engine = Engine::start(
+        Shared(Arc::clone(&fake)),
+        vec![goal("nas", "/mnt/media")],
+        Policy::new(Interval::Secs15),
+        Arc::new(Silent),
+    );
+    assert!(wait_until(&engine, Duration::from_secs(2), |entries| {
+        entries[0].state == State::Moored
+    }));
+
+    let before = fake.probes();
+    engine.recheck_all();
+    assert!(
+        wait_until(&engine, Duration::from_secs(1), |_| fake.probes() > before),
+        "重检之后应当立刻再探一次，实际探针数仍是 {before}"
+    );
+}
+
+/// 手动模式：服务器在、卷不在，引擎也不得自己挂；用户点重试才进恢复作业。
+#[test]
+fn a_manual_target_never_mounts_without_the_user() {
+    let fake = Arc::new(Fake::new("/mnt/media", Duration::ZERO));
+    let engine = Engine::start(
+        Shared(Arc::clone(&fake)),
+        vec![goal("nas", "/mnt/media")],
+        Policy::new(Interval::Secs15).manual(),
+        Arc::new(Silent),
+    );
+
+    thread::sleep(Duration::from_millis(200));
+    assert!(
+        !fake.mounted.load(Ordering::SeqCst),
+        "手动模式不该自己挂载"
+    );
+    assert_eq!(engine.snapshot()[0].state, State::Adrift);
+    assert!(fake.probes() >= 1, "不挂不等于不探，状态仍要有人回答");
+
+    engine.user(TargetId(0), UserAction::Retry);
+    assert!(
+        wait_until(&engine, Duration::from_secs(2), |_| fake
+            .mounted
+            .load(Ordering::SeqCst)),
+        "用户点了重试之后应当挂上"
+    );
+}

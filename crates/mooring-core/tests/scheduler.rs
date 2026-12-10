@@ -450,3 +450,80 @@ fn a_tick_only_moves_forward_when_asked() {
     assert_eq!(secs(30).until(secs(15)), Duration::ZERO);
     assert_eq!(secs(15).millis(), 15_000);
 }
+
+// ── 开窗重检：现在探一遍，但不碰停手与解缆 ─────────────────────────────
+
+/// 重检的意义是「不等下一个到点」。已经进了五分钟低频档的目标，
+/// 打开窗口也必须立刻探——否则用户看到的仍是几分钟前的结论。
+#[test]
+fn a_recheck_probes_immediately_even_in_the_low_frequency_bracket() {
+    let mut sched = Scheduler::new(vec![goal("nas", "/mnt/a")], Policy::new(Interval::Secs15));
+    let mut at = Tick::ZERO;
+    sched.tick(at);
+    for _ in 0..20 {
+        at = sched.next_probe(TargetId(0)).expect("还会再试");
+        sched.tick(at);
+        sched.on_probe(at, TargetId(0), ProbeOutcome::HostDown);
+    }
+    assert_eq!(
+        sched.next_probe(TargetId(0)),
+        Some(at.plus(Duration::from_secs(300))),
+        "第二十次失败之后应当进五分钟档"
+    );
+
+    let later = at.plus(Duration::from_secs(1));
+    sched.recheck_all(later);
+    assert_eq!(probed(&sched.tick(later)), vec![0], "重检必须立刻探，不等五分钟");
+}
+
+#[test]
+fn a_recheck_does_not_wake_a_snagged_target() {
+    let mut sched = Scheduler::new(vec![goal("nas", "/mnt/a")], Policy::new(Interval::Secs15));
+    snag(&mut sched, TargetId(0));
+    assert_eq!(sched.state(TargetId(0)), State::Snagged);
+
+    sched.recheck_all(secs(600));
+    assert!(
+        probed(&sched.tick(secs(600))).is_empty(),
+        "认证被拒的目标只能由用户动作离开，重检不该替人做决定"
+    );
+}
+
+#[test]
+fn a_recheck_does_not_wake_an_unmoored_target() {
+    let mut sched = Scheduler::new(vec![goal("nas", "/mnt/a")], Policy::new(Interval::Secs15));
+    sched.tick(Tick::ZERO);
+    sched.on_user(Tick::ZERO, TargetId(0), UserAction::Unmount);
+    assert_eq!(sched.state(TargetId(0)), State::Unmoored);
+
+    sched.recheck_all(secs(5));
+    assert!(
+        probed(&sched.tick(secs(5))).is_empty(),
+        "用户手动解缆的卷不能因为开个窗口就被探、被挂"
+    );
+}
+
+/// 显示、聚焦、解锁会连着触发同一个动作；十秒内的第二次不该再拨一次探期。
+#[test]
+fn a_second_recheck_within_ten_seconds_is_merged() {
+    let mut sched = Scheduler::new(vec![goal("nas", "/mnt/a")], Policy::new(Interval::Secs15));
+    sched.tick(Tick::ZERO);
+    sched.recheck_all(Tick::ZERO);
+    sched.tick(Tick::ZERO);
+    sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::HostDown);
+    let scheduled = sched.next_probe(TargetId(0)).expect("失败后还会再试");
+
+    sched.recheck_all(secs(5));
+    assert_eq!(
+        sched.next_probe(TargetId(0)),
+        Some(scheduled),
+        "十秒内的第二次开窗不该改探期"
+    );
+
+    sched.recheck_all(secs(11));
+    assert_eq!(
+        sched.next_probe(TargetId(0)),
+        Some(secs(11)),
+        "过了十秒才真的重检"
+    );
+}
