@@ -1,0 +1,72 @@
+//! 诊断的时序：它可以在网络里等，但不许在锁里等。
+//!
+//! 判定靠并发：诊断在后台等一台不可达主机，这期间快照必须立刻返回。
+//! 锁被占住时，快照会跟着等满诊断那一段超时。
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use super::Host;
+
+/// 一台文档保留地址的共享：正常路由下包会被丢弃，连接就停在那里等超时。
+fn host_with_one_unreachable_target(tag: &str) -> (Arc<Host>, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("mooring-doctor-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("建临时状态目录");
+    let mountpoint = dir.join("mount").display().to_string();
+    let config = serde_json::json!({
+        "notify": false,
+        "targets": [{
+            "id": "remote",
+            "host": "192.0.2.1",
+            "share": "media",
+            "mountpoint": mountpoint,
+            "username": "probe-user",
+            "interval": 3600,
+            "enabled": true,
+            "intent": "mounted",
+            "auto_mount": false
+        }]
+    });
+    let path = dir.join("mooring.json");
+    std::fs::write(&path, config.to_string()).expect("写临时配置");
+    (Arc::new(Host::open(path, dir.clone())), dir)
+}
+
+#[test]
+fn a_diagnose_waiting_on_the_network_does_not_hold_the_shared_lock() {
+    let (host, dir) = host_with_one_unreachable_target("lock");
+    // 夹具本身先自证：目标没读进来时，下面那条并发断言会变成空过。
+    assert_eq!(host.snapshot().targets.len(), 1, "临时配置没被读进来");
+    let worker = {
+        let host = host.clone();
+        std::thread::spawn(move || host.diagnose("remote"))
+    };
+    std::thread::sleep(Duration::from_millis(150));
+
+    let started = Instant::now();
+    let ran_concurrently = !worker.is_finished();
+    let _ = host.snapshot();
+    let waited = started.elapsed();
+    let _ = worker.join();
+
+    if ran_concurrently {
+        assert!(
+            waited < Duration::from_secs(1),
+            "诊断在等网络时把快照挡住了：等了 {waited:?}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn diagnosing_an_unknown_share_is_an_error_not_a_probe() {
+    let (host, dir) = host_with_one_unreachable_target("unknown");
+    let started = Instant::now();
+    let result = host.diagnose("no-such-share");
+    assert!(result.is_err());
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "未知目标不该走网络"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

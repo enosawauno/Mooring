@@ -59,9 +59,14 @@ pub fn timeline(host: State<'_, Arc<Host>>, limit: Option<usize>) -> Vec<Timelin
     host.timeline(limit.unwrap_or(50))
 }
 
+/// 诊断要等网络，不能放在主线程上跑：同步命令是在 IPC 回调里直接执行的，
+/// 等待期间窗口既不重绘也不处理点击。
 #[tauri::command]
-pub fn diagnose(host: State<'_, Arc<Host>>, id: String) -> Result<DoctorView, String> {
-    host.diagnose(&id)
+pub async fn diagnose(host: State<'_, Arc<Host>>, id: String) -> Result<DoctorView, String> {
+    let host = host.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || host.diagnose(&id))
+        .await
+        .map_err(|err| format!("诊断没能跑起来：{err}"))?
 }
 
 #[tauri::command]

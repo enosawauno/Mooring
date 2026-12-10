@@ -12,12 +12,13 @@ use mooring_core::store::FileRecorder;
 use mooring_core::{Engine, Entry, Goal, Intent, Policy, State, TargetId, Tick, UserAction};
 
 use crate::host_util::{interval_secs, lock, open_path};
+mod doctor;
 mod log;
 mod sessions;
 mod platform;
 
 use crate::secrets::Vault;
-use crate::dto::{target_view, DoctorView, SnapshotView, Step, TargetMeta, TimelineRow};
+use crate::dto::{target_view, SnapshotView, Step, TargetMeta, TimelineRow};
 use platform::platform_with;
 
 #[cfg(target_os = "macos")]
@@ -478,28 +479,6 @@ impl Host {
     /// 核心只写不读（它拿不到「用户想按什么筛」），界面读一份倒序的最近若干行就够了。
     pub fn timeline(&self, limit: usize) -> Vec<TimelineRow> {
         crate::host_util::read_timeline(&self.state_dir, limit)
-    }
-
-    /// 诊断：名字、端口、共享、凭据四步。
-    ///
-    /// 前三步现测，第四步用最近一次探测的结论——探测本来就不提交密码，所以「凭据」
-    /// 一步只能回答「服务器有没有拒」，不能回答「密码对不对」。这一点必须写清楚，
-    /// 否则用户会去改一个本来正确的密码。
-    pub fn diagnose(&self, id: &str) -> Result<DoctorView, String> {
-        let live = lock(&self.live);
-        let index = live
-            .metas
-            .iter()
-            .position(|meta| meta.id == id)
-            .ok_or_else(|| format!("没有这个共享：{id}"))?;
-        let meta = &live.metas[index];
-        let last = live
-            .engine
-            .as_ref()
-            .map(|engine| engine.snapshot())
-            .and_then(|entries| entries.get(index).and_then(|entry| entry.last));
-
-        Ok(crate::diagnose::report(&meta.share, &meta.host, last))
     }
 
     /// 用真实探测验一组还没写进配置的值：向导里的「测试连接」走这条。

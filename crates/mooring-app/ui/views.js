@@ -1039,14 +1039,20 @@ function themeTrackHTML(dark) {
   return `<span class="theme-switch ${dark ? "is-dark" : ""}">${moon}${sun}</span>`;
 }
 
+/* 内容区单独出一份：导航切换只替换这一块，外壳（标题栏、侧栏、缩放手柄）保持原节点。
+   整窗替换会让透明窗口每点一次做一次全量重排，点击要等它排完才看得见反应。 */
+function viewHTML(view, model) {
+  const render = {
+    shares: sharesView,
+    timeline: timelineView,
+    doctor: doctorView,
+    about: aboutView
+  }[view];
+  return (render || sharesView)(model);
+}
+
 function windowHTML(model, view) {
   const needs = model.targets.filter((t) => t.state === "adrift" || t.state === "snagged").length;
-  const views = {
-    shares: () => sharesView(model),
-    timeline: () => timelineView(model),
-    doctor: () => doctorView(model),
-    about: () => aboutView(model)
-  };
   const current = view;
   const dark = document.documentElement.dataset.theme === "dark";
   const nav = [
@@ -1129,7 +1135,7 @@ function windowHTML(model, view) {
             </div>
           </div>
         </aside>
-        <section class="content">${views[view]()}</section>
+        <section class="content">${viewHTML(view, model)}</section>
       </div>
       ${addOverlayHTML()}
       ${feedbackOverlayHTML()}

@@ -21,6 +21,8 @@ const state = {
   /* dark / light。默认深色，开关只做二态切换。 */
   theme: "dark",
   signature: "",
+  /* 外壳签名：与它相同就只换内容区，见 render() 与 shellSignature()。 */
+  shellSig: "",
   /* 删除是两下：第一下把按钮换成「确认删除」，四秒不动就复位。
      不做成弹窗，是因为这一排已经够长，再盖一层反而挡住要看的信息。 */
   pendingDelete: null,
@@ -159,6 +161,54 @@ function focusKey() {
   return null;
 }
 
+/* 外壳签名：这些变了才需要整窗重建。导航选中项不在里面——它只换内容区。 */
+function shellSignature(model) {
+  return JSON.stringify({
+    stage: state.stage,
+    platform: model.platform,
+    version: model.version,
+    needs: model.targets.filter((t) => t.state === "adrift" || t.state === "snagged").length,
+    theme: document.documentElement.dataset.theme,
+    lock: state.lock.phase,
+    settings: state.settings.open,
+    feedback: state.feedback.open,
+    add: state.add.open
+  });
+}
+
+/* 侧栏的选中态与计数徽标就地改：重建侧栏会让悬停与过渡从零开始。 */
+function patchSideNav(win, model) {
+  const needs = model.targets.filter((t) => t.state === "adrift" || t.state === "snagged").length;
+  win.querySelectorAll(".side-nav .nav").forEach((button) => {
+    button.classList.toggle("on", button.dataset.view === state.view);
+    if (button.dataset.view !== "shares") return;
+    let badge = button.querySelector(".nav-badge");
+    if (!needs) {
+      if (badge) badge.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement("i");
+      badge.className = "nav-badge";
+      button.appendChild(badge);
+    }
+    badge.textContent = String(needs);
+  });
+}
+
+/* 只换内容区，外壳不动。输入类页面与浮层各有自己的焦点和动画，一律走整窗重建。 */
+function patchContent(el) {
+  if (state.stage !== "main" || state.lock.phase !== "open") return false;
+  if (state.settings.open || state.add.open || state.feedback.open) return false;
+  if (state.view === "add" || state.view === "password") return false;
+  const win = el.querySelector(".win");
+  const section = win && win.querySelector(".content");
+  if (!section) return false;
+  section.innerHTML = viewHTML(state.view, state.model);
+  patchSideNav(win, state.model);
+  return true;
+}
+
 function render() {
   // 拖拽与落位动画期间重建 DOM，会把正在拖的那一行和它的占位一起抹掉。
   if (rowDragBusy) return;
@@ -166,10 +216,14 @@ function render() {
   if (!state.model) return;
   const key = focusKey();
   const model = state.model;
+  const shell = shellSignature(model);
 
-  if (state.stage === "panel") el.innerHTML = panelHTML(model);
-  else el.innerHTML = windowHTML(model, state.view);
-  if (state.lock.phase !== "open") el.insertAdjacentHTML("beforeend", lockHTML(state.lock));
+  if (!(shell === state.shellSig && patchContent(el))) {
+    if (state.stage === "panel") el.innerHTML = panelHTML(model);
+    else el.innerHTML = windowHTML(model, state.view);
+    if (state.lock.phase !== "open") el.insertAdjacentHTML("beforeend", lockHTML(state.lock));
+    state.shellSig = shell;
+  }
 
   if (state.add.animate) {
     state.add.animate = false;
