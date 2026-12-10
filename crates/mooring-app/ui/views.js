@@ -419,8 +419,6 @@ function disabledDetailHTML(d) {
         <div><span>登录后</span><b>${d.autoMount ? "自动挂载" : "手动挂载"}</b></div>
       </div>
 
-      <div class="detail-note s-unmoored">已停用：不探测、不自动挂载。启用后立刻按当前配置开始巡检。</div>
-
       <div class="detail-actions">
         <button class="btn primary" data-act="enable-target" data-id="${esc(d.id)}">启用</button>
       </div>
