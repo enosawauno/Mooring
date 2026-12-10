@@ -666,3 +666,51 @@ fn a_manual_target_never_mounts_without_the_user() {
         "用户点了重试之后应当挂上"
     );
 }
+
+/// 挂载清单必须跟着引擎看到的真实挂载表走：外部程序拿它当「现在挂没挂」，
+/// 不能比引擎自己的判断更乐观。
+#[test]
+fn the_mount_list_tracks_what_the_engine_actually_sees() {
+    let dir = std::env::temp_dir().join(format!("mooring-engine-mounts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("建不出临时目录");
+    let recorder = Arc::new(FileRecorder::open(&dir));
+
+    let fake = Arc::new(Fake::new("/mnt/media", Duration::ZERO));
+    let engine = Engine::start(
+        Shared(Arc::clone(&fake)),
+        vec![goal("nas", "/mnt/media")],
+        Policy::new(Interval::Secs15),
+        recorder.clone(),
+    );
+    assert!(wait_until(&engine, Duration::from_secs(2), |entries| {
+        entries[0].state == State::Moored
+    }));
+
+    let read = || std::fs::read_to_string(dir.join("mounts.json")).unwrap_or_default();
+    let mut text = String::new();
+    for _ in 0..100 {
+        text = read();
+        if text.contains("\"mounted\":true") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(text.contains("\"share\":\"media\""), "{text}");
+    assert!(text.contains("\"mounted\":true"), "挂上之后外部应当看到 true：{text}");
+
+    engine.user(TargetId(0), UserAction::Unmount);
+    assert!(wait_until(&engine, Duration::from_millis(500), |entries| {
+        entries[0].state == State::Unmoored
+    }));
+    let mut text = String::new();
+    for _ in 0..100 {
+        text = read();
+        if text.contains("\"mounted\":false") {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(text.contains("\"mounted\":false"), "解缆之后外部应当看到 false：{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

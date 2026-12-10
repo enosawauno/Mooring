@@ -17,7 +17,7 @@ pub use platform::{
     Capacity, EventPoll, EventSource, MountEntry, MountOutcome, Platform, ProbeOutcome, Target,
     UnmountOutcome, WatchEvent,
 };
-pub use scheduler::{Command, Entry, Goal, Scheduler, TargetId, Tick};
+pub use scheduler::{Command, Entry, Goal, MountFact, Scheduler, TargetId, Tick};
 pub use state::{
     Action, Event, Intent, Interval, Machine, Observation, Outcome, Policy, State, SystemEvent,
     TeardownOutcome, Timeline, UserAction,

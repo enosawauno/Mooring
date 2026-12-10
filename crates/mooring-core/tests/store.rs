@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use mooring_core::engine::Recorder;
 use mooring_core::store::{FileRecorder, Intents};
-use mooring_core::{Goal, Intent, Timeline};
+use mooring_core::{Goal, Intent, MountFact, Timeline};
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -228,4 +228,53 @@ fn a_directory_that_cannot_be_created_only_reports_an_error() {
         recorder.take_error().is_some(),
         "写不进去要能报出来，不能静默"
     );
+}
+
+// ── 挂载清单：给外部程序读的事实 ────────────────────────────────────
+
+/// 外部程序只认这个文件：按 `(host, share)` 拿到挂载点与「在不在挂载表里」，
+/// 不需要猜路径，也不该拿目录存在当判据。
+#[test]
+fn the_mount_list_is_a_fact_sheet_for_other_programs() {
+    let scratch = Scratch::new("mounts");
+    let recorder = FileRecorder::open(scratch.path());
+    recorder.mounts(
+        &[
+            MountFact {
+                host: "NAS".to_string(),
+                share: "media".to_string(),
+                mountpoint: PathBuf::from("/mnt/a"),
+                mounted: true,
+            },
+            MountFact {
+                host: "nas".to_string(),
+                share: "archive".to_string(),
+                mountpoint: PathBuf::from("/mnt/b"),
+                mounted: false,
+            },
+        ],
+        true,
+    );
+
+    let text = fs::read_to_string(scratch.path().join("mounts.json")).expect("应当写出来");
+    assert!(text.starts_with("{\"version\":1,\"at\":"), "{text}");
+    assert!(text.contains("\"table_ok\":true"), "{text}");
+    assert!(text.contains("\"share\":\"media\"") && text.contains("\"mounted\":true"), "{text}");
+    assert!(text.contains("\"share\":\"archive\"") && text.contains("\"mounted\":false"), "{text}");
+    assert!(
+        !scratch.path().join("mounts.tmp").exists(),
+        "临时文件不该留在目录里"
+    );
+}
+
+/// 挂载表读不到时写 `table_ok:false`，而不是把每条都写成未挂载：
+/// 外部拿「未知」当「没挂」，会去做一次本不该发生的挂载。
+#[test]
+fn an_unreadable_table_is_published_as_unknown_not_unmounted() {
+    let scratch = Scratch::new("mounts-unknown");
+    let recorder = FileRecorder::open(scratch.path());
+    recorder.mounts(&[], false);
+    let text = fs::read_to_string(scratch.path().join("mounts.json")).expect("应当写出来");
+    assert!(text.contains("\"table_ok\":false"), "{text}");
+    assert!(text.contains("\"mounts\":[]"), "{text}");
 }

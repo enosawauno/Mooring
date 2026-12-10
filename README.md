@@ -82,6 +82,29 @@ mooring run --config <配置 JSON> [--state-dir <目录>] [--seconds <秒>] [--l
 
 状态一变打一行带 `*` 的，另外每隔 `--log-every` 秒把每个目标都打一遍。脚本要送动作（挂载、卸载、重试、启用、停用、处理完阻塞）就往状态目录写一行 `retry nas-media` 这样的控制文件，进程每轮收走。
 
+## 给别的程序读：mounts.json
+
+状态目录里有一份 `mounts.json`，每轮巡检后重写；内容没变时三十秒心跳一次。脚本不必猜挂载点，也不该拿"目录存在"当已挂载：
+
+- macOS：`~/Library/Application Support/Mooring/mounts.json`
+- Windows：`%APPDATA%\Mooring\mounts.json`
+
+```json
+{
+  "version": 1,
+  "at": 1765432100123,
+  "table_ok": true,
+  "mounts": [
+    { "host": "nas.lan", "share": "media", "mountpoint": "/Users/me/mountmate/media", "mounted": true }
+  ]
+}
+```
+
+- 按 `(host, share)` 匹配，不按挂载点——挂载点会变，共享的身份不会。
+- `table_ok` 为 `false` 时，`mounted` 可能是上一轮的值：当成"未知"，不要当成"没挂"。
+- `at` 是 Unix 毫秒。超过三十秒没刷新，先怀疑程序没在跑，而不是盘掉了。
+- 只列参与巡检的目标；停用的不在里面。文件只读，别去改它。
+
 ## 一些已经定下来的取舍
 
 - **Windows 不做系统服务。** 服务跑在 Session 0，那里映射的盘用户在桌面上看不见——这是很多跨端工具踩过的坑。

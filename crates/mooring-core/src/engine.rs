@@ -24,7 +24,7 @@ use crate::platform::{
     self, EventPoll, EventSource, MountEntry, MountOutcome, Platform, ProbeOutcome, UnmountOutcome,
     WatchEvent, PROBE_CONCURRENCY_GLOBAL,
 };
-use crate::scheduler::{Command, Entry, Goal, Scheduler, TargetId, Tick};
+use crate::scheduler::{Command, Entry, Goal, MountFact, Scheduler, TargetId, Tick};
 use crate::state::{Intent, Policy, State, SystemEvent, Timeline, UserAction};
 
 /// 记账：时间线、告警、用户意图。
@@ -37,6 +37,8 @@ pub trait Recorder: Send + Sync {
     fn timeline(&self, goal: &Goal, what: Timeline);
     fn warn(&self, goal: &Goal, reason: &str);
     fn intent(&self, goal: &Goal, intent: Intent);
+    /// 一份供外部程序读的挂载事实。默认不写：只有落盘的实现关心它。
+    fn mounts(&self, _facts: &[MountFact], _table_ok: bool) {}
 }
 
 /// 什么都不记。给还没接日志的调用方与测试用。
@@ -255,6 +257,7 @@ fn run<P: Platform + 'static>(ctx: Arc<Ctx<P>>, rx: Receiver<Msg>, tx: Sender<Ms
         }
         let mut work: VecDeque<Command> = round(&ctx, now, table.as_deref()).into();
         dispatch(&ctx, &tx, &mut work, &mut budget, &mut queued);
+        publish(&ctx, table.is_some());
 
         let message = match wait(&ctx, &rx, tick_since(start)) {
             Woke::Stop => return,
@@ -291,7 +294,14 @@ fn run<P: Platform + 'static>(ctx: Arc<Ctx<P>>, rx: Receiver<Msg>, tx: Sender<Ms
         };
         work = commands.into();
         dispatch(&ctx, &tx, &mut work, &mut budget, &mut queued);
+        publish(&ctx, table.is_some());
     }
+}
+
+/// 把当前挂载事实摊给外部程序读。锁只用来取一份副本，写盘在锁外。
+fn publish<P: Platform>(ctx: &Ctx<P>, table_ok: bool) {
+    let facts = lock(&ctx.sched).facts();
+    ctx.recorder.mounts(&facts, table_ok);
 }
 
 /// 这一轮为什么醒了。

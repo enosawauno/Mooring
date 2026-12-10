@@ -80,6 +80,18 @@ impl Goal {
     }
 }
 
+/// 一条挂载事实，写进状态目录给外部程序读。
+///
+/// 它只回答「这条共享现在在不在挂载表里」，不参与任何判定——判定仍只看 `Slot`。
+/// 外部程序按 `(host, share)` 匹配，不按挂载点：挂载点会变，身份不会。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountFact {
+    pub host: String,
+    pub share: String,
+    pub mountpoint: PathBuf,
+    pub mounted: bool,
+}
+
 /// 调度器发出的指令。它只说做什么，做与不做由执行层决定。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -434,9 +446,22 @@ impl Scheduler {
         out
     }
 
-    /// 各目标此刻停在哪，按 `(主机, 共享)` 对齐。换引擎时带过去用，界面不读它。
-    pub fn states(&self) -> Vec<(String, String, State)> {
+    /// 给外部读的挂载事实。`mounted` 来自挂载表，不来自状态机。
+    pub fn facts(&self) -> Vec<MountFact> {
         self.goals
+            .iter()
+            .zip(&self.slots)
+            .map(|(goal, slot)| MountFact {
+                host: goal.host.clone(),
+                share: goal.share.clone(),
+                mountpoint: goal.mountpoint.clone(),
+                mounted: slot.mounted,
+            })
+            .collect()
+    }
+
+    /// 各目标此刻停在哪，按 `(主机, 共享)` 对齐。换引擎时带过去用，界面不读它。
+    pub fn states(&self) -> Vec<(String, String, State)> {        self.goals
             .iter()
             .zip(&self.slots)
             .map(|(goal, slot)| (goal.host.clone(), goal.share.clone(), slot.machine.state()))

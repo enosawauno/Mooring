@@ -9,6 +9,9 @@
 //! 丢最后一行，`grep` 与 `jq` 都读得动。不为它引一个数据库——单写者、只追加、低频，
 //! 事务与索引在这里没有场景。
 //!
+//! **挂载清单**是给别的程序读的：一份 `(host, share) → 挂载点、在不在挂载表里` 的快照。
+//! 它不参与判定，只把已经判定过的事实摊开——外部脚本不必再猜路径，也不能拿目录存在当判据。
+//!
 //! 都不引第三方 crate。JSON 只写不读，转义自己做；读侧是 TSV，按 TAB 切。
 
 use std::collections::HashMap;
@@ -16,16 +19,19 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::engine::Recorder;
-use crate::scheduler::Goal;
+use crate::scheduler::{Goal, MountFact};
 use crate::state::{Intent, Timeline};
 
 /// 意图文件名。
 const INTENT_FILE: &str = "intent.tsv";
 /// 时间线文件名，以及滚动后的旧文件。
 const TIMELINE_FILE: &str = "timeline.jsonl";
+/// 给外部程序读的挂载清单。原子整份重写，变化即写，没变化最多三十秒心跳一次。
+const MOUNTS_FILE: &str = "mounts.json";
+const MOUNTS_HEARTBEAT: Duration = Duration::from_secs(30);
 const TIMELINE_PREV: &str = "timeline.1.jsonl";
 /// 超过这么大就滚动。只留一代：这东西是排查用的，不是账本。
 const TIMELINE_MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -173,6 +179,9 @@ pub struct FileRecorder {
     intents: Mutex<Intents>,
     /// 上一次写意图失败的原因，供上层取一次就知道「记下来了没有」。
     last_error: Mutex<Option<String>>,
+    /// 上一次挂载清单的内容（不含心跳时间）与写入时刻。内容没变就不重写，
+    /// 否则每轮一次小文件写入，白白磨 SSD。
+    mounts_last: Mutex<Option<(String, Instant)>>,
 }
 
 impl FileRecorder {
@@ -187,6 +196,7 @@ impl FileRecorder {
             intents: Mutex::new(Intents::load(&dir)),
             dir,
             last_error: Mutex::new(None),
+            mounts_last: Mutex::new(None),
         }
     }
 
@@ -213,6 +223,50 @@ impl FileRecorder {
         }
     }
 
+    /// 写挂载清单。原子整份重写；内容没变就只在心跳到点时刷新一次时间戳，
+    /// 让外部能分辨「还是这个状态」与「程序已经不写了」。
+    fn publish_mounts(&self, facts: &[MountFact], table_ok: bool) {
+        let mut rows: Vec<&MountFact> = facts.iter().collect();
+        rows.sort_by(|a, b| {
+            let left = (a.host.to_ascii_lowercase(), a.share.to_ascii_lowercase());
+            let right = (b.host.to_ascii_lowercase(), b.share.to_ascii_lowercase());
+            left.cmp(&right)
+        });
+
+        let mut items = String::new();
+        for (index, fact) in rows.iter().enumerate() {
+            if index > 0 {
+                items.push(',');
+            }
+            items.push_str(&format!(
+                "\n  {{\"host\":\"{}\",\"share\":\"{}\",\"mountpoint\":\"{}\",\"mounted\":{}}}",
+                escape(&fact.host),
+                escape(&fact.share),
+                escape(&fact.mountpoint.display().to_string()),
+                fact.mounted
+            ));
+        }
+        let signature = format!("\"table_ok\":{table_ok},\"mounts\":[{}]", items);
+
+        let mut last = lock(&self.mounts_last);
+        let now = Instant::now();
+        if let Some((previous, at)) = last.as_ref() {
+            if *previous == signature && now.duration_since(*at) < MOUNTS_HEARTBEAT {
+                return;
+            }
+        }
+
+        let body = format!(
+            "{{\"version\":1,\"at\":{},\"table_ok\":{table_ok},\"mounts\":[{}]}}\n",
+            now_millis(),
+            items
+        );
+        match write_atomic(&self.dir.join(MOUNTS_FILE), &body) {
+            Ok(()) => *last = Some((signature, now)),
+            Err(err) => *lock(&self.last_error) = Some(format!("挂载清单写入失败：{err}")),
+        }
+    }
+
     fn line(&self, goal: &Goal, what: &str) -> String {
         format!(
             "{{\"at\":{},\"host\":\"{}\",\"share\":\"{}\",\"what\":\"{}\"}}",
@@ -235,6 +289,10 @@ impl Recorder for FileRecorder {
 
     fn warn(&self, goal: &Goal, reason: &str) {
         self.append(&self.line(goal, &format!("warn: {}", escape(reason))));
+    }
+
+    fn mounts(&self, facts: &[MountFact], table_ok: bool) {
+        self.publish_mounts(facts, table_ok);
     }
 
     fn intent(&self, goal: &Goal, intent: Intent) {
