@@ -396,7 +396,7 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
         ],
     )?;
 
-    // macOS 菜单栏用 30×30 模板图（与 Wallsbian 同尺寸），系统按明暗反白；
+    // macOS 菜单栏用 28×28 模板图（比 Wallsbian 的 30 小 2px），系统按明暗反白；
     // Windows 托盘没有模板概念，用 22×22 原色图。
     #[cfg(target_os = "macos")]
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-mac.png"))?;
