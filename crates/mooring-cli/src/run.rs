@@ -12,12 +12,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mooring_core::store::{FileRecorder, Intents};
-use mooring_core::{Engine, Entry, Goal, Platform, Policy, State, TargetId};
+use mooring_core::{Engine, Entry, Goal, Intent, Platform, Policy, State, TargetId};
 
 use crate::config::Config;
 
 /// 打点间隔。一分钟一次，两小时就是一百二十行，够密也不吵。
 pub const DEFAULT_LOG_EVERY: Duration = Duration::from_secs(60);
+
+/// 旧语义迁移只做一次：旧版把「登录不自动挂」播种成解缆，目标连巡检都停了。
+/// 标记写在状态目录，之后用户再手动解缆不会被下一次启动改回去。
+const MANUAL_MIGRATION: &str = "manual-intent-v1";
 
 /// 一次运行要用的全部东西，从配置与状态目录算出来。
 #[derive(Debug)]
@@ -45,6 +49,7 @@ pub fn plan(config: &Config, state_dir: &Path) -> io::Result<Plan> {
     let mut policies = Vec::new();
     let mut ids = Vec::new();
     let mut intents = Intents::load(state_dir);
+    let migrating = !state_dir.join(MANUAL_MIGRATION).exists();
 
     for target in config.targets.iter().filter(|target| target.enabled) {
         let goal = Goal {
@@ -53,6 +58,11 @@ pub fn plan(config: &Config, state_dir: &Path) -> io::Result<Plan> {
             username: target.username.clone(),
             mountpoint: target.mountpoint.clone(),
         };
+        if migrating && !target.auto_mount && intents.of(&goal) == Intent::Unmounted {
+            // 旧版把「登录不自动挂」播种成解缆：目标既不巡检，也回答不了在不在线。
+            // 新语义是手动闸门——意图仍是「想挂」，只是程序不许自己挂。
+            intents.set(&goal, Intent::Mounted);
+        }
         if intents.find(&goal).is_none() {
             // 意图照配置播种。「登录后不自动挂」不写进意图——那是挂载闸门，
             // 写进意图会把它变成「用户解缆」：既不再巡检，也没法回答在不在线。
@@ -77,6 +87,10 @@ pub fn plan(config: &Config, state_dir: &Path) -> io::Result<Plan> {
 
     // 第一轮就把播种结果写下去：下次启动读的是它，而不是再算一遍。
     intents.save(state_dir)?;
+    if migrating {
+        // 写不出标记也不拦启动：最坏是下次再迁移一遍，只影响仍停在解缆的目标。
+        let _ = std::fs::write(state_dir.join(MANUAL_MIGRATION), b"migrated\n");
+    }
 
     Ok(Plan {
         goals,

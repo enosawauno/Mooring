@@ -58,3 +58,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-cli/tests/run.rs` | `a_target_with_auto_mount_off_starts_unmoored`：`auto_mount=false` 播种为 `Unmounted` | `a_target_with_auto_mount_off_keeps_its_intent_and_gets_a_manual_policy`：意图仍为 `Mounted`，`Policy.auto_mount == false` | `auto_mount` 从「首次意图播种」改成「挂载闸门」：写进意图会把目标变成用户解缆，连巡检一起停掉，界面无法回答在不在线（ADR-038）
 `crates/mooring-core/tests/scheduler.rs` | `a_second_recheck_within_ten_seconds_is_merged`：首轮重检发生在探针在途时，第二次调用的探期应保持不变 | 先等探针回来、第一次重检真的排到探期，再断言十秒内合并；另加在途探针、在途动作、空排不占窗三例 | 审计发现 `recheck_all` 把在途探针的到点时刻提前，调度器随即把「未回来」记成失败；修复后「用掉窗口」改为以真的排到目标为准（ADR-038）
 `crates/mooring-core/tests/store.rs` | 原有 13 例，断言未变 | 新增 2 例：挂载清单的字段与 `table_ok=false`；既有断言一处未改 | 新增对外只读挂载清单（ADR-039），只加用例，不改任何期望值
+`crates/mooring-cli/tests/run.rs` | 原有 6 例，断言未变 | 新增 `an_old_unmoored_manual_target_is_migrated_once` 1 例；既有断言一处未改 | 旧 `auto_mount=false` 播种成解缆的目标需要一次性迁移（ADR-038 第 6 条），只加用例不改期望值

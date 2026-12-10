@@ -185,3 +185,41 @@ fn a_chatty_target_keeps_asking_faster_than_a_quiet_one() {
     assert_eq!(plan.policies[0].base(), Duration::from_secs(15));
     assert_eq!(plan.policies[1].base(), Duration::from_secs(30));
 }
+
+/// 旧版把 `auto_mount=false` 播种成「解缆」，目标连巡检都停了；新语义是挂载闸门。
+/// 迁移只能做一次：用户升级后再手动解缆，不能被下一次启动改回去。
+#[test]
+fn an_old_unmoored_manual_target_is_migrated_once() {
+    let scratch = Scratch::new("manual-migrate");
+    let config = parse(
+        r#"{"targets":[{"id":"a","host":"h","share":"s","mountpoint":"/mnt/a","auto_mount":false}]}"#,
+    )
+    .expect("配置应当有效");
+    let goal = Goal {
+        host: "h".to_string(),
+        share: "s".to_string(),
+        username: String::new(),
+        mountpoint: PathBuf::from("/mnt/a"),
+    };
+    let mut intents = Intents::load(scratch.path());
+    intents.set(&goal, mooring_core::Intent::Unmounted);
+    intents.save(scratch.path()).expect("写得进去");
+
+    let first = plan(&config, scratch.path()).expect("应当能准备");
+    assert_eq!(
+        first.intents.of(&goal),
+        mooring_core::Intent::Mounted,
+        "旧播种应当被拨回挂载"
+    );
+    assert!(!first.policies[0].auto_mount, "迁移不改变手动闸门");
+
+    let mut again = first.intents.clone();
+    again.set(&goal, mooring_core::Intent::Unmounted);
+    again.save(scratch.path()).expect("写得进去");
+    let second = plan(&config, scratch.path()).expect("应当能准备");
+    assert_eq!(
+        second.intents.of(&goal),
+        mooring_core::Intent::Unmounted,
+        "标记写下之后，用户自己解缆不得被迁移覆盖"
+    );
+}
