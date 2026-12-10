@@ -565,8 +565,6 @@ function sharesView(model) {
         </div>
       </div>
       <div class="detail-wrap">
-        <div class="detail-grip" role="separator" aria-orientation="vertical"
-             aria-label="拖动调整详情宽度" tabindex="0"></div>
         ${pickedDisabled ? disabledDetailHTML(pickedDisabled) : t ? detailHTML(t, model) : ""}
       </div>
     </div>`;

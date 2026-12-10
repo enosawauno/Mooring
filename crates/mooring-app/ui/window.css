@@ -410,9 +410,8 @@
 
 .page.split {
   display: grid;
-  /* 两栏之间 24px 留白照旧；拖动不靠额外的分隔列，而是详情卡自己的左边缘。
-     --split-left 是列表列宽，由 app.js 写在 :root 上并持久化。 */
-  grid-template-columns: var(--split-left, 360px) minmax(0, 1fr);
+  /* 列表 40%、详情 60%，也不提供拖动：分栏宽度是可预期的一部分，不随一次误拖漂移。 */
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: 24px;
   padding: 16px 32px 28px;
   height: 100%;
@@ -420,8 +419,7 @@
   min-height: 0;
 }
 
-/* 详情的包装层：不滚动，只负责让"边缘手柄"固定贴在这张卡的左边，
-   卡片自己怎么滚都不会把这条边带走。 */
+/* 详情的包装层：不滚动，只把卡片撑满整列，卡片自己滚时不会把整列顶开。 */
 .detail-wrap {
   position: relative;
   min-width: 0;
@@ -430,44 +428,6 @@
 
 .detail-wrap > .detail {
   height: 100%;
-}
-
-/* 详情卡的左边缘本身就是拖拽条：以边线为中心左右各 6px 的热区。
-   静止时不画东西（那条边就是卡片自己的边），悬停/拖动才提亮一档。 */
-.detail-grip {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -6px;
-  width: 12px;
-  cursor: col-resize;
-  touch-action: none;
-  z-index: 2;
-}
-
-.detail-grip::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  width: var(--hairline);
-  transform: translateX(-50%);
-  background: transparent;
-  transition: background var(--motion-fade) var(--ease);
-}
-
-.detail-grip:hover::before,
-.detail-grip.is-dragging::before {
-  background: var(--border-strong);
-}
-
-.detail-grip:focus-visible {
-  outline: none;
-}
-
-.detail-grip:focus-visible::before {
-  background: var(--border-glow);
 }
 
 .page-head {
@@ -501,6 +461,8 @@
 .list-col {
   display: flex;
   flex-direction: column;
+  /* 列宽由网格决定，内容再长也不许把这一列撑过一半。 */
+  min-width: 0;
   min-height: 0;
 }
 
@@ -576,6 +538,7 @@
 .detail-title {
   font-size: 15px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .detail-sub {
@@ -583,6 +546,8 @@
   font-size: 12px;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
+  /* 半屏宽度下长挂载点不能撑出横向滚动，按字符折行。 */
+  overflow-wrap: anywhere;
 }
 
 .detail-note {

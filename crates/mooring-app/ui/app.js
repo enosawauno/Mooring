@@ -2114,13 +2114,6 @@ window.addEventListener("hashchange", () => {
   render();
 });
 
-/* 详情宽度：上次拖到哪就恢复哪。写在 :root 上，重绘不会丢，
-   也不用每次 render 都把它塞进模板。 */
-try {
-  const savedSplit = localStorage.getItem("mooring.split");
-  if (savedSplit) document.documentElement.style.setProperty("--split-left", savedSplit);
-} catch (err) {}
-
 async function boot() {
   state.theme = storedTheme();
   applyTheme();
@@ -2185,68 +2178,6 @@ async function boot() {
 
 // 托盘面板的「添加共享」跳到主窗口后要能直接把浮层叫出来，见 show_main。
 window.__mooringOpenAdd = openAdd;
-
-/* 详情卡的左边缘就是拖拽条：拖它改的是列表列宽（--split-left），详情吃剩下的。
-   宽度存进 localStorage，下次打开还是这个比例。 */
-let splitDrag = null;
-
-function splitListOf(handle) {
-  const page = handle && handle.closest(".page.split");
-  return page ? page.querySelector(".list-col") : null;
-}
-
-document.addEventListener("pointerdown", (event) => {
-  if (event.button !== 0) return;
-  const handle = event.target.closest && event.target.closest(".detail-grip");
-  const list = splitListOf(handle);
-  if (!handle || !list) return;
-  splitDrag = { x: event.clientX, w: list.getBoundingClientRect().width, handle, list };
-  handle.classList.add("is-dragging");
-  if (handle.setPointerCapture) handle.setPointerCapture(event.pointerId);
-  event.preventDefault();
-});
-
-document.addEventListener("pointermove", (event) => {
-  if (!splitDrag) return;
-  const page = splitDrag.handle.closest(".page.split");
-  const max = Math.max(320, Math.min(720, page.clientWidth - 360));
-  const w = Math.max(260, Math.min(max, splitDrag.w + event.clientX - splitDrag.x));
-  document.documentElement.style.setProperty("--split-left", `${Math.round(w)}px`);
-});
-
-function endSplitDrag() {
-  if (!splitDrag) return;
-  splitDrag.handle.classList.remove("is-dragging");
-  try {
-    localStorage.setItem(
-      "mooring.split",
-      getComputedStyle(document.documentElement).getPropertyValue("--split-left").trim()
-    );
-  } catch (err) {}
-  splitDrag = null;
-}
-
-document.addEventListener("pointerup", endSplitDrag);
-document.addEventListener("pointercancel", endSplitDrag);
-
-/* 键盘也能调：聚焦到手柄，左右方向键各走 16px。 */
-document.addEventListener("keydown", (event) => {
-  const handle = event.target.closest && event.target.closest(".detail-grip");
-  if (!handle || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
-  event.preventDefault();
-  const list = splitListOf(handle);
-  const page = handle.closest(".page.split");
-  if (!list || !page) return;
-  const max = Math.max(320, page.clientWidth - 360);
-  const w = Math.max(
-    260,
-    Math.min(max, list.getBoundingClientRect().width + (event.key === "ArrowRight" ? 16 : -16))
-  );
-  document.documentElement.style.setProperty("--split-left", `${Math.round(w)}px`);
-  try {
-    localStorage.setItem("mooring.split", `${Math.round(w)}px`);
-  } catch (err) {}
-});
 
 /* 两个窗口共用一份 localStorage：在任意一边拨开关，另一边要一起换。 */
 window.addEventListener("storage", (event) => {
