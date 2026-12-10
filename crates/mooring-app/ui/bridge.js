@@ -146,10 +146,6 @@ const bridge = {
     return TAURI.core.invoke("feedback_load");
   },
 
-  async feedbackPreview(includeLogs) {
-    return TAURI.core.invoke("feedback_preview", { includeLogs });
-  },
-
   async feedbackPick() {
     return TAURI.core.invoke("feedback_pick_files");
   },

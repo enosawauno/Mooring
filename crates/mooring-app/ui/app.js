@@ -62,8 +62,6 @@ const state = {
     text: "",
     includeLogs: true,
     attachments: [],
-    preview: null,
-    previewOpen: false,
     result: null,
     copied: false,
     pending: 0,
@@ -505,28 +503,6 @@ async function removeFeedbackAttachment(name) {
   render();
 }
 
-async function refreshFeedbackPreview() {
-  const fb = state.feedback;
-  if (!state.live) {
-    fb.preview = { metadataText: "演示模式：没有诊断信息", logsText: "演示模式：没有日志" };
-    render();
-    return;
-  }
-  try {
-    fb.preview = await bridge.feedbackPreview(fb.includeLogs);
-  } catch (err) {
-    fb.preview = { metadataText: String(err), logsText: "" };
-  }
-  render();
-}
-
-async function toggleFeedbackPreview() {
-  const fb = state.feedback;
-  fb.previewOpen = !fb.previewOpen;
-  if (fb.previewOpen) await refreshFeedbackPreview();
-  else render();
-}
-
 async function submitFeedback() {
   const fb = state.feedback;
   if (fb.busy) return;
@@ -563,8 +539,6 @@ async function submitFeedback() {
     fb.text = "";
     fb.attachments = [];
     fb.includeLogs = true;
-    fb.previewOpen = false;
-    fb.preview = null;
     fb.kind = "bug";
     await bridge.feedbackClear().catch(() => {});
     const data = await bridge.feedbackLoad().catch(() => null);
@@ -584,8 +558,6 @@ async function clearFeedback() {
   fb.text = "";
   fb.includeLogs = true;
   fb.attachments = [];
-  fb.preview = null;
-  fb.previewOpen = false;
   fb.result = null;
   fb.status = "";
   render();
@@ -622,9 +594,6 @@ async function handleFeedbackAction(action) {
       break;
     case "fb-add":
       await addFeedbackAttachments();
-      break;
-    case "fb-preview":
-      await toggleFeedbackPreview();
       break;
     case "fb-submit":
       await submitFeedback();
@@ -836,8 +805,6 @@ function closeFeedback() {
   fb.open = false;
   fb.result = null;
   fb.copied = false;
-  fb.previewOpen = false;
-  fb.preview = null;
   fb.status = "";
   render();
 }
@@ -1999,7 +1966,6 @@ document.addEventListener("change", (event) => {
   if (target && target.id === "fb-logs") {
     state.feedback.includeLogs = target.checked;
     scheduleFeedbackDraft();
-    if (state.feedback.previewOpen) refreshFeedbackPreview();
   }
 });
 

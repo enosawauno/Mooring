@@ -956,17 +956,6 @@ function feedbackOverlayHTML() {
     )
     .join("");
 
-  const preview =
-    fb.previewOpen && fb.preview
-      ? `
-      <div class="fb-preview">
-        <div class="fb-preview-h">将随反馈提交的诊断信息</div>
-        <pre>${esc(fb.preview.metadataText)}</pre>
-        <div class="fb-preview-h">日志尾部</div>
-        <pre>${esc(fb.preview.logsText)}</pre>
-      </div>`
-      : "";
-
   const formBody = `
     <div class="fb-scroll">
       <textarea id="fb-text" class="fb-text" maxlength="20000" spellcheck="false"
@@ -978,7 +967,6 @@ function feedbackOverlayHTML() {
           : ""
       }
       <div class="fb-atts">${attachmentRows}</div>
-      ${preview}
     </div>`;
 
   const formFoot = `
@@ -987,9 +975,8 @@ function feedbackOverlayHTML() {
       <div class="fb-logs">
         <div class="fb-logs-switch">
           <label class="fb-check"><input type="checkbox" id="fb-logs" ${fb.includeLogs ? "checked" : ""}> 附带诊断日志</label>
-          <button class="fb-link" data-act="fb-preview">${fb.previewOpen ? "收起将包含的信息" : "查看将包含的信息"}</button>
         </div>
-        <div class="fb-logs-hint">仅勾选后读取诊断信息与时间线；提交前可查看，目录已脱敏。</div>
+        <div class="fb-logs-hint">仅勾选后读取诊断信息与时间线，目录已脱敏。</div>
         ${
           fb.pending
             ? `<div class="fb-pending">有 ${fb.pending} 条反馈还没送出去。<button class="fb-link" data-act="fb-recover">现在补传</button> · <button class="fb-link" data-act="fb-reveal">打开目录</button></div>`

@@ -1146,35 +1146,6 @@ body.is-row-dragging {
   color: var(--text-primary);
 }
 
-.fb-preview {
-  margin-top: 12px;
-  background: var(--ui-inset);
-  border-radius: 8px;
-  padding: 10px 12px;
-  max-height: 190px;
-  overflow: auto;
-}
-
-.fb-preview-h {
-  color: var(--text-tertiary);
-  font-size: 12px;
-  margin: 6px 0 4px;
-}
-
-.fb-preview-h:first-child {
-  margin-top: 0;
-}
-
-.fb-preview pre {
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-secondary);
-}
-
 .fb-foot {
   margin-top: 8px;
 }
