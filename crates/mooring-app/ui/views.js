@@ -783,7 +783,12 @@ function aboutView(model) {
       <section class="about-card">
         <h2>开发者</h2>
         <div class="about-row end"><span class="about-k">作者</span><span class="about-v">ENOSAWA</span></div>
-        <div class="about-row end"><span class="about-k">源码</span><span class="about-v">github.com/enosawauno/Mooring</span></div>
+        <div class="about-row end">
+          <span class="about-k">源码</span>
+          <button class="about-v about-link" data-act="open-repo">github.com/enosawauno/Mooring
+            <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.2 8.8 8.8 3.2M4.6 3.2h4.2v4.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
         <div class="about-row end"><span class="about-k">许可</span><span class="about-v">MIT</span></div>
       </section>
     </div>`;

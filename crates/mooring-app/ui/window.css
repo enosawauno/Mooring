@@ -1324,32 +1324,36 @@
   background: var(--surface-card);
   border-radius: var(--radius-card);
   padding: var(--padding-card);
-  margin-top: var(--gap-card);
+}
+
+/* 卡片之间 20：QV 的关于页就是按这个间距排的，比常规分组松一档。 */
+.about-card + .about-card {
+  margin-top: 20px;
 }
 
 .about-card h2 {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
-  margin: 0 0 10px;
+  margin: 0 0 14px;
 }
 
 .about-row {
   display: flex;
   align-items: baseline;
-  gap: 16px;
-  padding: 5px 0;
+  gap: 0;
+  padding: 3px 0;
 }
 
 .about-k {
   flex: none;
-  width: 84px;
+  width: 96px;
   font-size: 12px;
   color: var(--text-tertiary);
 }
 
 .about-v {
   min-width: 0;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }
@@ -1357,6 +1361,23 @@
 .about-row.end .about-v {
   margin-left: auto;
   text-align: right;
+}
+
+.about-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: inherit;
+  font-size: 12px;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent-green);
+  cursor: pointer;
+}
+
+.about-link:hover {
+  color: var(--btn-solid-hover);
 }
 
 .about-actions {

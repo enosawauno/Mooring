@@ -191,6 +191,7 @@ fn main() {
             commands::scan_shares,
             commands::open_target,
             commands::open_release,
+            commands::open_repo,
             commands::reveal,
             commands::show_main,
             commands::login_state,

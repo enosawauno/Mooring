@@ -57,6 +57,10 @@ const bridge = {
     return TAURI.core.invoke("open_release");
   },
 
+  async openRepo() {
+    return TAURI.core.invoke("open_repo");
+  },
+
   async showMain(view) {
     return TAURI.core.invoke("show_main", { view: view || null });
   },

@@ -1489,6 +1489,10 @@ async function dispatch(action, id) {
         await bridge.openRelease();
         toast("已在浏览器打开发布页");
         break;
+      case "open-repo":
+        await bridge.openRepo();
+        toast("已在浏览器打开源码页");
+        break;
       case "config":
         await bridge.reveal();
         break;

@@ -100,6 +100,14 @@ pub fn open_release(host: State<'_, Arc<Host>>) -> Result<(), String> {
     host.open_release()
 }
 
+/// 源码页地址写死在二进制里：前端只能请求「打开源码页」，不能传任意 URL。
+const REPO_PAGE: &str = "https://github.com/enosawauno/Mooring";
+
+#[tauri::command]
+pub fn open_repo() -> Result<(), String> {
+    crate::host_util::open_path(std::path::Path::new(REPO_PAGE))
+}
+
 #[tauri::command]
 pub fn reveal(host: State<'_, Arc<Host>>) -> Result<(), String> {
     host.reveal_state_dir()
