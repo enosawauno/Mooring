@@ -1013,9 +1013,9 @@ body.is-row-dragging {
 
 .fb-close {
   margin-left: auto;
-  /* 30 的命中区托住 16 的字形：图标放大后仍要保持与标题同一行的视觉重量。 */
-  width: 30px;
-  height: 30px;
+  /* 34 的命中区托住 20 的字形：图标放大后仍要与标题同一行、不顶开标题行高。 */
+  width: 34px;
+  height: 34px;
   display: grid;
   place-items: center;
   border: 0;
