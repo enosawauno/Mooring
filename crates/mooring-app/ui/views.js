@@ -753,7 +753,7 @@ function settingsOverlayHTML() {
 function aboutView(model) {
   const mac = model.platform !== "windows";
   return `
-    <div class="page narrow">
+    <div class="page">
       <div class="page-head">
         <h1>关于</h1>
         <p>版本、文件位置与许可。</p>
