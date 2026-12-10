@@ -78,6 +78,8 @@
   /* 形状。窗口壳、卡片、详情、弹窗都走 25 这一条弧线；控件 8。 */
   /* 两端都用自绘窗壳：macOS 已去掉系统边框，半径才会真正露出来。 */
   --radius-window: 25px;
+  /* 卡片与弹窗跟窗口壳共用一条弧线：留着这个名字，组件不必知道它等于窗口半径。 */
+  --radius-card: var(--radius-window);
   --radius-control: 8px;
   --hairline: 0.5px;
 
