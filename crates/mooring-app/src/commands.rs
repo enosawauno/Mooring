@@ -569,7 +569,7 @@ pub fn reset_screen_lock(
 /// 把恢复码交给用户挑的位置保存。返回写入路径；取消时 `None`。
 #[tauri::command]
 pub fn save_recovery_file(body: String) -> Result<Option<String>, String> {
-    crate::save_file::save_text("Mooring 恢复码.txt", &body)
+    crate::save_file::save_text("MooringRecoveryCode.txt", &body)
 }
 
 /// 取消锁屏。下次启动直接进，不再问密码。
