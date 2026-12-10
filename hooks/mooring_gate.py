@@ -1227,6 +1227,7 @@ CROSS_SUITE: list[list[str]] = [
     ["{py}", "hooks/mooring_gate.py", "repo", "--all"],
     ["{py}", "hooks/mooring_gate.py", "surface", "--all"],
     ["{py}", "hooks/mooring_gate.py", "deps", "--all"],
+    ["{py}", "hooks/mooring_gate.py", "release", "--all"],
     ["{py}", "hooks/mooring_gate.py", "privacy", "--all"],
     ["{py}", "hooks/mooring_gate.py", "naming", "--all"],
     ["{py}", "hooks/mooring_gate.py", "comment", "--all"],
@@ -1676,24 +1677,27 @@ def gate_handoff(root: Path, mode: str, paths: list[str]) -> int:
     return run_handoff(root, mode, paths)
 
 
-def gate_deps(root: Path, mode: str, paths: list[str]) -> int:
-    """薄封装：实现已拆到 gate_extras.py。"""
-    from gate_extras import run_deps
+def _extra_gate(name: str, root: Path, mode: str, paths: list[str]) -> int:
+    """薄转发：实现在 gate_extras.py（主文件规模受限，见 size-allow.tsv）。"""
+    from gate_extras import run_gate
 
-    return run_deps(root, mode, paths)
+    return run_gate(name, root, mode, paths)
+
+
+def gate_deps(root: Path, mode: str, paths: list[str]) -> int:
+    return _extra_gate("deps", root, mode, paths)
 
 
 def gate_danger(root: Path, mode: str, paths: list[str]) -> int:
-    """薄封装：实现已拆到 gate_extras.py。"""
-    from gate_extras import run_danger
-
-    return run_danger(root, mode, paths)
+    return _extra_gate("danger", root, mode, paths)
 
 
 def gate_surface(root: Path, mode: str, paths: list[str]) -> int:
-    from gate_extras import run_surface
+    return _extra_gate("surface", root, mode, paths)
 
-    return run_surface(root, mode, paths)
+
+def gate_release(root: Path, mode: str, paths: list[str]) -> int:
+    return _extra_gate("release", root, mode, paths)
 
 
 def gate_mirror(root: Path, mode: str, paths: list[str]) -> int:
@@ -2116,6 +2120,8 @@ def run_chain(root: Path, mode: str) -> int:
         or gate_retired(root, "all", [])
         # 镜像比的是整棵树，与暂存区无关；它只读状态文件，不联网
         or gate_mirror(root, "all", [])
+        # 安装包与清单自洽：本地可判，不连网
+        or gate_release(root, "all", [])
         # 启动路径是跨文件属性，只跑「已改动文件」等于没查
         or gate_startup_keychain(root, "all", [])
         # 递归删除只看暂存新增行：整棵树扫会命中几百行测试夹具
@@ -2213,12 +2219,8 @@ def main(argv: list[str]) -> int:
         return gate_privacy(root, mode, paths, message_file)
     if cmd == "repo":
         return gate_repo(root, mode, paths)
-    if cmd == "surface":
-        return gate_surface(root, mode, paths)
-    if cmd == "danger":
-        return gate_danger(root, mode, paths)
-    if cmd == "deps":
-        return gate_deps(root, mode, paths)
+    if cmd in ("surface", "danger", "deps", "release"):
+        return _extra_gate(cmd, root, mode, paths)
     if cmd == "rule-index":
         return gate_rule_index(root, mode, paths)
     if cmd == "hygiene":

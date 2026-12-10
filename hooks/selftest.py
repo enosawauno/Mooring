@@ -39,6 +39,7 @@ RUNNERS = {
     "surface": test_static.run_surface,
     "deps": test_static.run_deps,
     "danger": test_static.run_danger,
+    "release": test_static.run_release,
     "rule-index": test_docs.run_rule_index,
     "handoff": test_docs.run_handoff,
     "startup-keychain": test_scan.run_startup_keychain,

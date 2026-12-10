@@ -8,6 +8,7 @@
 主文件在分发处延迟导入本模块，本模块在顶层导入主文件——运行时主文件已加载完成。
 """
 
+import hashlib
 import json as _json
 import os as _os
 import re as _re
@@ -369,6 +370,91 @@ def run_danger(root: Path, mode: str, paths: list[str]) -> int:
     return report.finish()
 
 
+INSTALLER_SUFFIXES = (".dmg", ".exe", ".msi")
+RELEASE_MANIFEST = "latest.json"
+
+
+def _sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def run_release(root: Path, mode: str, paths: list[str]) -> int:
+    """安装包与清单必须自洽。
+
+    镜像管的是工作树，这一道单独盯 `release/`：清单里的 sha256、字节数与包本身对不上，
+    客户端就会把下载下来的东西判成损坏；反过来，出了新包却没进清单，等于这一版没人
+    收得到。两端是否一致由镜像与 cross 兜住，这里只做本机可判的那部分。
+    """
+    report = Report("release")
+    out = Path(root) / "release"
+    if not out.is_dir():
+        print("[release] 跳过：还没有 release 目录")
+        return 0
+    installers = sorted(
+        p for p in out.iterdir() if p.is_file() and p.suffix.lower() in INSTALLER_SUFFIXES
+    )
+    if not installers:
+        print("[release] 跳过：release/ 里还没有安装包")
+        return 0
+
+    manifest_path = out / RELEASE_MANIFEST
+    rel_manifest = f"release/{RELEASE_MANIFEST}"
+    if not manifest_path.is_file():
+        report.add(rel_manifest, 0, "rel-no-manifest",
+                   "有安装包却没有清单：客户端无从校验下载", "")
+        return report.finish()
+    try:
+        manifest = _json.loads(manifest_path.read_text(encoding="utf-8"))
+        assets = manifest.get("assets")
+        if not isinstance(assets, list):
+            raise ValueError("assets 不是数组")
+    except (ValueError, UnicodeDecodeError) as exc:
+        report.add(rel_manifest, 0, "rel-manifest-broken", f"清单读不出来：{exc}", "")
+        return report.finish()
+
+    listed: set[str] = set()
+    platforms: set[str] = set()
+    for asset in assets:
+        if not isinstance(asset, dict):
+            report.add(rel_manifest, 0, "rel-asset-shape", "清单条目不是对象", str(asset))
+            continue
+        name = str(asset.get("url") or "")
+        platforms.add(f"{asset.get('platform')}/{asset.get('arch')}")
+        if not name or "/" in name or "\\" in name or ":" in name:
+            report.add(rel_manifest, 0, "rel-asset-name",
+                       "清单里应写纯文件名，写路径会把本机目录带出去", name)
+            continue
+        listed.add(name)
+        target = out / name
+        if not target.is_file():
+            report.add(rel_manifest, 0, "rel-asset-missing", f"清单里有、release/ 里没有：{name}", "")
+            continue
+        size = target.stat().st_size
+        if asset.get("bytes") != size:
+            report.add(rel_manifest, 0, "rel-asset-bytes",
+                       f"{name} 字节数不一致（清单 {asset.get('bytes')}，实际 {size}）", "")
+        digest = _sha256_of(target)
+        if str(asset.get("sha256") or "").lower() != digest:
+            report.add(rel_manifest, 0, "rel-asset-sha", f"{name} 的 sha256 与清单不一致", "")
+
+    for inst in installers:
+        if inst.name not in listed:
+            # 清单滞后不等于产物有问题：客户端只是收不到这个包。真正的危险是
+            # sha256 或字节数对不上，那一条仍然是 error。
+            report.warns += 1
+            print(f"[warn] release/{inst.name} 在 release/ 里但清单没收录（先跑 scripts/release_manifest.py）")
+
+    for need in ("macos/arm64", "windows/x64"):
+        if need not in platforms:
+            report.warns += 1
+            print(f"[warn] release 缺少 {need} 产物（只发一半，另一半用户收不到更新）")
+    return report.finish()
+
+
 def run_surface(root: Path, mode: str, paths: list[str]) -> int:
     """私有面不许入库，公开面不许带本机痕迹。
 
@@ -403,6 +489,25 @@ def run_surface(root: Path, mode: str, paths: list[str]) -> int:
                 if rx.search(line):
                     report.add(rel, lineno, rule_id, note, line.strip())
     return report.finish()
+
+
+# 主文件只留一个转发入口：逐个写封装会把 mooring_gate.py 顶出规模上限。
+# 存函数名而不是函数对象：本文件的追加顺序不该影响注册表能否加载。
+GATE_RUNNERS = {
+    "deps": "run_deps",
+    "danger": "run_danger",
+    "surface": "run_surface",
+    "release": "run_release",
+    "ui-tokens": "run_ui_tokens",
+}
+
+
+def run_gate(name: str, root: Path, mode: str, paths: list[str]) -> int:
+    runner = globals().get(GATE_RUNNERS.get(name, ""))
+    if runner is None:
+        print(f"[gate] 没有这道门禁：{name}", file=sys.stderr)
+        return 2
+    return runner(root, mode, paths)
 
 
 def run_ui_tokens(root: Path, mode: str, paths: list[str]) -> int:

@@ -265,3 +265,66 @@ def run_danger(work: Path) -> None:
         "fn f(dir: &std::path::Path) { let _ = std::fs::remove_dir_all(dir); }\n", encoding="utf-8"
     )
     expect_code("测试文件名走放行清单", 0, mg.gate_danger, work, "paths", ["tmp_tests.rs"])
+
+
+def run_release(work: Path) -> None:
+    print("\n== release")
+    import hashlib
+    import json
+
+    empty_root = work / "no-release"
+    empty_root.mkdir(parents=True, exist_ok=True)
+    expect_code("没有 release 目录时跳过", 0, mg.gate_release, empty_root, "all", [])
+
+    idle = work / "release-idle"
+    (idle / "release").mkdir(parents=True, exist_ok=True)
+    (idle / "release" / "notes.txt").write_text("x\n", encoding="utf-8")
+    expect_code("release/ 里没有安装包时跳过", 0, mg.gate_release, idle, "all", [])
+
+    bare = work / "release-bare"
+    pkg = bare / "release" / "Mooring-0.1.0-arm64.dmg"
+    pkg.parent.mkdir(parents=True, exist_ok=True)
+    pkg.write_bytes(b"dmg-bytes")
+    out = expect_code("有包没清单即失败", 1, mg.gate_release, bare, "all", [])
+    expect_hit("报出 rel-no-manifest", "rel-no-manifest", out)
+
+    digest = hashlib.sha256(b"dmg-bytes").hexdigest()
+    good = work / "release-good"
+    (good / "release").mkdir(parents=True, exist_ok=True)
+    (good / "release" / "Mooring-0.1.0-arm64.dmg").write_bytes(b"dmg-bytes")
+    manifest = {
+        "schema": 1,
+        "assets": [
+            {"platform": "macos", "arch": "arm64", "url": "Mooring-0.1.0-arm64.dmg",
+             "sha256": digest, "bytes": len(b"dmg-bytes")}
+        ],
+    }
+    (good / "release" / "latest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    expect_code("清单与包一致时通过", 0, mg.gate_release, good, "all", [])
+
+    broken = work / "release-sha"
+    (broken / "release").mkdir(parents=True, exist_ok=True)
+    (broken / "release" / "Mooring-0.1.0-arm64.dmg").write_bytes(b"dmg-bytes")
+    bad = dict(manifest)
+    bad["assets"] = [dict(manifest["assets"][0], sha256="0" * 64)]
+    (broken / "release" / "latest.json").write_text(json.dumps(bad), encoding="utf-8")
+    out = expect_code("sha256 对不上即失败", 1, mg.gate_release, broken, "all", [])
+    expect_hit("报出 rel-asset-sha", "rel-asset-sha", out)
+
+    absent = work / "release-absent"
+    (absent / "release").mkdir(parents=True, exist_ok=True)
+    (absent / "release" / "Mooring-0.1.0-arm64.dmg").write_bytes(b"dmg-bytes")
+    gone = dict(manifest)
+    gone["assets"] = [dict(manifest["assets"][0], url="Mooring-9.9.9-arm64.dmg")]
+    (absent / "release" / "latest.json").write_text(json.dumps(gone), encoding="utf-8")
+    out = expect_code("清单点了名的包不存在即失败", 1, mg.gate_release, absent, "all", [])
+    expect_hit("报出 rel-asset-missing", "rel-asset-missing", out)
+
+    leaky = work / "release-leaky"
+    (leaky / "release").mkdir(parents=True, exist_ok=True)
+    (leaky / "release" / "Mooring-0.1.0-arm64.dmg").write_bytes(b"dmg-bytes")
+    wrong = dict(manifest)
+    wrong["assets"] = [dict(manifest["assets"][0], url="/Users/someone/release/Mooring-0.1.0-arm64.dmg")]
+    (leaky / "release" / "latest.json").write_text(json.dumps(wrong), encoding="utf-8")
+    out = expect_code("清单里写本机路径即失败", 1, mg.gate_release, leaky, "all", [])
+    expect_hit("报出 rel-asset-name", "rel-asset-name", out)
