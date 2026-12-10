@@ -9,6 +9,8 @@ const state = {
   /* 详情页的逐行日志按共享缓存；切换选中或刚做过动作时重取。 */
   shareLog: null,
   shareLogLoading: null,
+  conflict: null,
+  conflictLoading: null,
   /* 诊断结果按共享缓存：轮询每秒整体换一次模型，不留一份在这里就等于没做。 */
   doctors: {},
   live: bridge.live,
@@ -242,6 +244,13 @@ async function pull() {
   if (state.selected && (!state.shareLog || state.shareLog.id !== state.selected)) {
     loadShareLog(state.selected);
   }
+  const active = (state.model.targets || []).find((target) => target.id === state.selected);
+  const needsConflict = active && active.state === "snagged" && active.lastMount === "credential-conflict";
+  if (needsConflict && (!state.conflict || state.conflict.id !== state.selected)) {
+    loadConflict(state.selected);
+  }
+  state.model.conflict =
+    state.conflict && state.conflict.id === state.selected ? state.conflict.sessions : null;
   // 诊断结果只在「同一个共享、同一个状态」下还算数：状态变了就得重新诊断，
   // 否则页面上会留着一份和当前事实对不上的结论。
   const cached = state.doctors[state.selected];
@@ -1478,6 +1487,23 @@ async function dispatch(action, id) {
         }
         break;
       }
+      case "disconnect-conflict": {
+        const targetId = id || state.selected;
+        try {
+          const cleared = await bridge.clearHostSessions(targetId);
+          const users = [...new Set(cleared.map((session) => session.user).filter(Boolean))];
+          toast(
+            cleared.length
+              ? `已请求断开 ${cleared.length} 条连接${users.length ? `（${users.join("、")}）` : ""}，正在重试`
+              : "这台服务器没有可断开的连接，已排入重试"
+          );
+          state.conflict = null;
+          await pull();
+        } catch (err) {
+          toast(String(err));
+        }
+        break;
+      }
       case "open-release":
         await bridge.openRelease();
         toast("已在浏览器打开发布页");
@@ -1958,6 +1984,24 @@ async function loadShareLog(id) {
     if (state.selected === id) state.shareLog = { id, rows: [] };
   } finally {
     if (state.shareLogLoading === id) state.shareLogLoading = null;
+  }
+}
+
+/* 1219 时读一下这台服务器现有的连接，把冲突身份显示出来。 */
+async function loadConflict(id) {
+  if (!state.live || !id || state.conflictLoading === id) return;
+  state.conflictLoading = id;
+  try {
+    const sessions = await bridge.hostSessions(id);
+    if (state.selected === id) {
+      state.conflict = { id, sessions };
+      if (state.model) state.model.conflict = sessions;
+      render();
+    }
+  } catch (err) {
+    if (state.selected === id) state.conflict = { id, sessions: [] };
+  } finally {
+    if (state.conflictLoading === id) state.conflictLoading = null;
   }
 }
 

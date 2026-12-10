@@ -273,3 +273,42 @@ fn notify_must_be_a_boolean() {
         .expect_err("应当报错");
     assert!(err.contains("notify"), "{err}");
 }
+
+/// Windows 每个登录会话对同一台服务器只保留一套凭据；配置里两套用户名，
+/// 第二条一定 1219，而且报错会指向密码，用户会去改一个本来正确的密码。
+#[test]
+fn one_server_may_only_have_one_username() {
+    let err = parse(
+        r#"{"targets":[
+            {"id":"a","host":"nas","share":"media","mountpoint":"/mnt/a","username":"enosawa"},
+            {"id":"b","host":"NAS","share":"archive","mountpoint":"/mnt/b","username":"Analyst"}
+        ]}"#,
+    )
+    .expect_err("同一台服务器两套用户名应当被拒");
+    assert!(err.contains("同一台服务器只能用一个账号"), "{err}");
+    assert!(err.contains("enosawa") && err.contains("Analyst"), "{err}");
+}
+
+#[test]
+fn the_same_username_on_one_server_is_fine() {
+    let config = parse(
+        r#"{"targets":[
+            {"id":"a","host":"nas","share":"media","mountpoint":"/mnt/a","username":"enosawa"},
+            {"id":"b","host":"nas","share":"archive","mountpoint":"/mnt/b","username":"enosawa"}
+        ]}"#,
+    )
+    .expect("同一账号应当通过");
+    assert_eq!(config.targets.len(), 2);
+}
+
+#[test]
+fn a_disabled_target_does_not_force_the_same_username() {
+    let config = parse(
+        r#"{"targets":[
+            {"id":"a","host":"nas","share":"media","mountpoint":"/mnt/a","username":"enosawa"},
+            {"id":"b","host":"nas","share":"old","mountpoint":"/mnt/b","username":"Analyst","enabled":false}
+        ]}"#,
+    )
+    .expect("停用的目标不参与挂载，不该拦住配置");
+    assert_eq!(config.targets.len(), 2);
+}

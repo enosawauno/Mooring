@@ -13,6 +13,7 @@ use mooring_core::{Engine, Entry, Goal, Intent, Policy, State, TargetId, Tick, U
 
 use crate::host_util::{interval_secs, lock, open_path};
 mod log;
+mod sessions;
 mod platform;
 
 use crate::secrets::Vault;

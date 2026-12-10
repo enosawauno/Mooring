@@ -1021,6 +1021,26 @@
   color: var(--accent-blue);
 }
 
+.conflict {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--ui-line-soft);
+  border-left: 2px solid var(--accent-orange);
+  background: var(--banner-warn-bg);
+  border-radius: var(--radius-control);
+}
+
+.conflict-text {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.conflict .btn {
+  font-size: 12px;
+}
+
 /* ── 时间线 ───────────────────────────────────────────────────── */
 
 .stat-row {

@@ -378,9 +378,22 @@ function logClock(at) {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+function conflictHTML(t, model) {
+  const users = [];
+  for (const session of model.conflict || []) {
+    if (session.user && !users.includes(session.user)) users.push(session.user);
+  }
+  const who = users.length ? `当前占用：${users.join("、")}` : "正在读取当前连接…";
+  return `<div class="conflict">
+    <div class="conflict-text">这台服务器上已有一条别的账号的连接。${esc(who)}。Windows 一个登录会话只允许一套凭据，必须先断开它，才能用服务器账号挂载。</div>
+    <button class="btn" data-act="disconnect-conflict" data-id="${t.id}">断开旧连接并重试</button>
+  </div>`;
+}
+
 function detailHTML(t, model) {
   const m = stateMeta(t);
   const events = model.shareLog || [];
+  const conflict = t.state === "snagged" && t.lastMount === "credential-conflict";
   return `
     <div class="detail">
       <div class="detail-head">
@@ -397,7 +410,7 @@ function detailHTML(t, model) {
         <div><span>登录后</span><b>${t.autoMount ? "自动挂载" : "手动挂载"}</b></div>
       </div>
 
-      ${t.note ? `<div class="detail-note ${m.cls}">${esc(t.note)}</div>` : ""}
+      ${conflict ? conflictHTML(t, model) : t.note ? `<div class="detail-note ${m.cls}">${esc(t.note)}</div>` : ""}
 
       ${ringHTML(t)}
 

@@ -9,7 +9,7 @@ use tauri::State;
 
 use crate::dto::{
     DoctorView, FeedbackDraftInput, FeedbackLoaded, FeedbackOutcomeView, FeedbackPreviewView,
-    ShareLogRow, SnapshotView, Step, TimelineRow,
+    HostSession, ShareLogRow, SnapshotView, Step, TimelineRow,
 };
 use crate::host::Host;
 
@@ -36,6 +36,22 @@ pub fn share_log(
     limit: Option<usize>,
 ) -> Result<Vec<ShareLogRow>, String> {
     host.share_log(&id, limit.unwrap_or(50).clamp(1, 200))
+}
+
+#[tauri::command]
+pub fn host_sessions(
+    host: State<'_, Arc<Host>>,
+    id: String,
+) -> Result<Vec<HostSession>, String> {
+    host.host_sessions(&id)
+}
+
+#[tauri::command]
+pub fn clear_host_sessions(
+    host: State<'_, Arc<Host>>,
+    id: String,
+) -> Result<Vec<HostSession>, String> {
+    host.clear_host_sessions(&id)
 }
 
 #[tauri::command]

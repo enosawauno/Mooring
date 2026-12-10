@@ -80,6 +80,14 @@ pub struct ShareLogRow {
     pub text: String,
 }
 
+/// 某台服务器上现有的一条 SMB 连接。`user` 是客户端实际用的身份。
+#[derive(Debug, Clone, Serialize)]
+pub struct HostSession {
+    pub server: String,
+    pub share: String,
+    pub user: String,
+}
+
 /// 诊断的一步。
 #[derive(Debug, Clone, Serialize)]
 pub struct Step {

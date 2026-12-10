@@ -24,6 +24,15 @@ const bridge = {
     return TAURI.core.invoke("share_log", { id, limit });
   },
 
+  /* 这台服务器上现有的 SMB 连接，以及断开它们。只在 Windows 的 1219 场景用。 */
+  async hostSessions(id) {
+    return TAURI.core.invoke("host_sessions", { id });
+  },
+
+  async clearHostSessions(id) {
+    return TAURI.core.invoke("clear_host_sessions", { id });
+  },
+
   async diagnose(id) {
     return TAURI.core.invoke("diagnose", { id });
   },

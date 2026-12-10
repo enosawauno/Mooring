@@ -11,6 +11,7 @@ mod diagnose;
 mod dto;
 mod feedback;
 mod host;
+mod host_sessions;
 mod host_util;
 mod instance;
 mod lock;
@@ -183,6 +184,8 @@ fn main() {
             commands::recheck,
             commands::timeline,
             commands::share_log,
+            commands::host_sessions,
+            commands::clear_host_sessions,
             commands::diagnose,
             commands::check,
             commands::scan_shares,

@@ -70,7 +70,44 @@ pub fn parse(text: &str) -> Result<Config, String> {
     if targets.is_empty() {
         return Err("`targets` 是空的：没有目标就没有可巡检的东西".to_string());
     }
+    if let Some(message) = host_user_conflict(&targets) {
+        return Err(message);
+    }
     Ok(Config { targets, notify })
+}
+
+/// 同一台服务器只允许一个用户名。Windows 的 SMB 客户端每个登录会话对一台服务器
+/// 只保留一套凭据；配置里出现两套，第二条一定 1219，而且报错会指向密码。
+fn host_user_conflict(targets: &[TargetConfig]) -> Option<String> {
+    let mut seen: Vec<(String, String, String)> = Vec::new();
+    for target in targets.iter().filter(|target| target.enabled) {
+        let host = target.host.trim().to_ascii_lowercase();
+        let user = target.username.trim().to_string();
+        match seen.iter().find(|(seen_host, _, _)| *seen_host == host) {
+            Some((_, seen_user, seen_share)) if *seen_user != user => {
+                return Some(format!(
+                    "同一台服务器只能用一个账号：`{}` 上「{}」用「{}」，而「{}」用「{}」。\
+                     Windows 每个登录会话对同一服务器只保留一套凭据，第二条会直接 1219。",
+                    target.host,
+                    seen_share,
+                    display_user(seen_user),
+                    target.share,
+                    display_user(&user)
+                ));
+            }
+            Some(_) => {}
+            None => seen.push((host, user, target.share.clone())),
+        }
+    }
+    None
+}
+
+fn display_user(user: &str) -> &str {
+    if user.is_empty() {
+        "本机身份"
+    } else {
+        user
+    }
 }
 
 fn target(value: &Value) -> Result<TargetConfig, String> {
