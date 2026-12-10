@@ -24,8 +24,12 @@
 
 .titlebar {
   height: 48px;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
+  /* 两侧控件共用同一条下沉的轴线：只加顶部内边距，左右两侧的居中点一起下移，
+     高度不变，底边不会跟着变厚。 */
+  padding-top: 12px;
   background: var(--bg-elevated);
   user-select: none;
 }
@@ -51,8 +55,8 @@
 }
 
 .win-dot {
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
   border: 0;
   border-radius: 50%;
   padding: 0;
@@ -86,8 +90,8 @@
 }
 
 .win-dot svg {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
   color: #000;
   opacity: 0;
 }
