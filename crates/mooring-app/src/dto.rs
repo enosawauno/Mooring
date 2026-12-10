@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use mooring_core::{Entry, Intent, ProbeOutcome, State, Tick};
+use mooring_core::{Entry, Intent, MountOutcome, ProbeOutcome, State, Tick};
 
 /// 一个目标在界面上的样子。
 #[derive(Debug, Clone, Serialize)]
@@ -29,6 +29,8 @@ pub struct TargetView {
     /// 最近一次探针的结论。还没探过时为 `None`。
     pub last: Option<String>,
     pub last_ms: Option<u64>,
+    /// 最近一次挂载动作的结果。还没挂过时为 `None`。
+    pub last_mount: Option<String>,
     /// 最近若干次探针耗时，最旧在前。
     pub series: Vec<u64>,
     pub interval: u64,
@@ -121,6 +123,20 @@ pub fn intent_name(intent: Intent) -> &'static str {
 }
 
 /// 探针结论的统一叫法。界面靠它把「为什么不通」说清楚。
+/// 挂载结果的名字。与探测结果分开：同一格里「探测通了」与「挂载失败了」是两件事。
+pub fn mount_name(outcome: MountOutcome) -> &'static str {
+    match outcome {
+        MountOutcome::Ok => "ok",
+        MountOutcome::AuthRejected => "auth",
+        MountOutcome::NoCredential => "no-credential",
+        MountOutcome::CredentialConflict => "credential-conflict",
+        MountOutcome::Busy => "busy",
+        MountOutcome::MountpointDirty => "dirty",
+        MountOutcome::Timeout => "timeout",
+        MountOutcome::Other => "other",
+    }
+}
+
 pub fn outcome_name(outcome: ProbeOutcome) -> &'static str {
     match outcome {
         ProbeOutcome::Ok => "ok",
@@ -141,7 +157,8 @@ pub fn target_view(
     series: &[u64],
     now: Tick,
     intent: Intent,
-) -> TargetView {    let next = entry
+) -> TargetView {
+    let next = entry
         .next_probe
         .map(|at| {
             // 向上取整：还剩 0.4 秒时写「1 秒后」比写「0 秒后」诚实。
@@ -166,6 +183,7 @@ pub fn target_view(
         next,
         last: entry.last.map(|outcome| outcome_name(outcome).to_string()),
         last_ms: entry.last_ms,
+        last_mount: entry.last_mount.map(|outcome| mount_name(outcome).to_string()),
         series: series.to_vec(),
         interval: meta.interval,
         auto_mount: meta.auto_mount,

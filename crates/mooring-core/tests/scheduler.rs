@@ -586,3 +586,20 @@ fn a_recheck_during_an_action_leaves_no_busy_next_probe() {
         "动作在途不该排一个马上到点的探针"
     );
 }
+
+/// 快照要记住最近一次挂载是怎么失败的：界面靠它区分「等用户点」与「点了没挂上」。
+#[test]
+fn the_snapshot_remembers_how_the_last_mount_went() {
+    let mut sched = two_goals();
+    sched.tick(Tick::ZERO);
+    assert_eq!(sched.snapshot()[0].last_mount, None);
+
+    sched.on_probe(Tick::ZERO, TargetId(0), ProbeOutcome::Ok);
+    sched.on_mount(Tick::ZERO, TargetId(0), MountOutcome::Busy);
+    assert_eq!(
+        sched.snapshot()[0].last_mount,
+        Some(MountOutcome::Busy),
+        "挂载结果要留在快照里，否则界面只能写「探测通过」"
+    );
+    assert_eq!(sched.state(TargetId(0)), State::Adrift);
+}

@@ -200,6 +200,18 @@ const REASON = {
   hang: "无响应"
 };
 
+/* 挂载动作自己的失败原因。与探测结果分开：探测通了不代表挂得上。 */
+const MOUNT_REASON = {
+  ok: "挂载成功",
+  auth: "认证被拒",
+  "no-credential": "这台服务器还没有存密码",
+  "credential-conflict": "这台服务器上已有别的凭据建立的连接",
+  busy: "挂载点被占用或卷名冲突",
+  dirty: "挂载点非空",
+  timeout: "挂载超时",
+  other: "挂载失败"
+};
+
 function clockOf(at) {
   const d = new Date(at);
   const pad = (n) => String(n).padStart(2, "0");
@@ -260,6 +272,10 @@ function noteFor(target) {
   if (target.state === "adrift") {
     // 手动挂载的目标探通了也不会自己挂，不能写成「挂载没成功」。
     if (target.last === "ok" && target.auto_mount === false) {
+      if (target.last_mount && target.last_mount !== "ok") {
+        const why = MOUNT_REASON[target.last_mount] || "挂载失败";
+        return `上次挂载失败：${why}。处理后可再点「立即挂载」。`;
+      }
       return "探测通过，但这台共享设成了手动挂载。点「立即挂载」挂上。";
     }
     // 探测成功却已断开，失败在挂载那一步；再说「探测未通过」会自相矛盾。
@@ -305,6 +321,7 @@ function liveModel(snap, selected) {
       next: t.next,
       mounted: t.mounted,
       last: t.last,
+      lastMount: t.last_mount,
       series: t.series || [],
       interval: t.interval,
       autoMount: t.auto_mount,

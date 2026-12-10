@@ -144,6 +144,8 @@ struct Slot {
     last: Option<ProbeOutcome>,
     /// 最近一次探针的墙钟耗时。探针没回来过（或结论来自缓存）时为 `None`。
     last_ms: Option<u64>,
+    /// 最近一次挂载动作的结果。界面靠它区分「等用户点」与「点了但没挂上」。
+    last_mount: Option<MountOutcome>,
 }
 
 /// 调度器。一个进程一个。
@@ -217,6 +219,7 @@ impl Scheduler {
                     probes: 0,
                     last: None,
                     last_ms: None,
+                    last_mount: None,
                 }
             })
             .collect();
@@ -378,6 +381,7 @@ impl Scheduler {
     /// 挂载回来了。`Ok` 只是「命令报成功」，验证探针由状态机随后发出。
     pub fn on_mount(&mut self, now: Tick, id: TargetId, outcome: MountOutcome) -> Vec<Command> {
         self.slots[id.0].acting = false;
+        self.slots[id.0].last_mount = Some(outcome);
         if outcome == MountOutcome::Ok {
             self.slots[id.0].mounted = true;
         }
@@ -485,6 +489,7 @@ impl Scheduler {
                 probes: slot.probes,
                 last: slot.last,
                 last_ms: slot.last_ms,
+                last_mount: slot.last_mount,
             })
             .collect()
     }
@@ -620,4 +625,6 @@ pub struct Entry {
     pub last: Option<ProbeOutcome>,
     /// 最近一次探针的耗时（毫秒）。结论来自缓存或还没探过时为 `None`。
     pub last_ms: Option<u64>,
+    /// 最近一次挂载动作的结果。还没挂过时为 `None`。
+    pub last_mount: Option<MountOutcome>,
 }

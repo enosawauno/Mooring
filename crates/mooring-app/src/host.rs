@@ -712,6 +712,7 @@ mod tests {
             probes: 9,
             last,
             last_ms,
+            last_mount: None,
         }
     }
 

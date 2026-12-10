@@ -43,6 +43,9 @@ function esc(s) {
    文案走中性色（与解缆同一档），动作仍是「立即挂载」。 */
 function stateMeta(t) {
   if (!t.autoMount && t.state === "adrift" && t.last === "ok" && !t.mounted) {
+    if (t.lastMount && t.lastMount !== "ok") {
+      return { text: "挂载失败", cls: "s-adrift", act: "retry", actText: "立即挂载" };
+    }
     return { text: "待手动挂载", cls: "s-unmoored", act: "retry", actText: "立即挂载" };
   }
   return STATE_META[t.state] || STATE_META.adrift;
