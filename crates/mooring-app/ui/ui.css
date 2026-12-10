@@ -1192,12 +1192,8 @@ body.is-row-dragging {
   align-items: flex-end;
 }
 
-/* 与 QV 的 FlatButton 同一组值：12.5 px、内边距 14×7、圆角 10、无描边。 */
-.fb-actions .btn {
-  font-size: 13px;
-  padding: 7px 14px;
-  border: 0;
-}
+/* 底栏按钮就是主窗口的 .btn：同一档高 32、左右 14、0.5 描边。
+   单独给它一组 padding 会让「清空/添加附件/提交反馈」比「打开/全部重试」高出一截。 */
 
 .fb-actions .btn + .btn {
   margin-left: 8px;
