@@ -13,6 +13,11 @@ const state = {
   conflictLoading: null,
   /* 诊断结果按共享缓存：轮询每秒整体换一次模型，不留一份在这里就等于没做。 */
   doctors: {},
+  /* 时间线同一口径；加载中记一份 id，避免轮询在同一秒里重复发请求。 */
+  timeline: null,
+  timelineLoading: null,
+  /* 读失败只提示一次：状态一变就会重读，连着弹会盖住真正要看的东西。 */
+  timelineErrorId: null,
   live: bridge.live,
   /* 与后端同一个默认：首次启动就把登录自启打开，界面在这里先按"开"画，
      真实的 plist 状态由启动时的 login_state 校正。 */
@@ -144,7 +149,8 @@ const WINDOW_STAGE =
 function stageFromHash() {
   const parts = location.hash.replace("#", "").split("/");
   const view = parts[1] || "shares";
-  return { stage: WINDOW_STAGE, view };
+  // 时间线已经并进诊断页：老书签与托盘菜单里的 hash 落到诊断，不留一个空页。
+  return { stage: WINDOW_STAGE, view: view === "timeline" ? "doctor" : view };
 }
 
 function focusKey() {
@@ -167,7 +173,7 @@ function shellSignature(model) {
     stage: state.stage,
     platform: model.platform,
     version: model.version,
-    needs: model.targets.filter((t) => t.state === "adrift" || t.state === "snagged").length,
+    needs: needsAttention(model.targets),
     theme: document.documentElement.dataset.theme,
     lock: state.lock.phase,
     settings: state.settings.open,
@@ -178,7 +184,7 @@ function shellSignature(model) {
 
 /* 侧栏的选中态与计数徽标就地改：重建侧栏会让悬停与过渡从零开始。 */
 function patchSideNav(win, model) {
-  const needs = model.targets.filter((t) => t.state === "adrift" || t.state === "snagged").length;
+  const needs = needsAttention(model.targets);
   win.querySelectorAll(".side-nav .nav").forEach((button) => {
     button.classList.toggle("on", button.dataset.view === state.view);
     if (button.dataset.view !== "shares") return;
@@ -272,7 +278,11 @@ function signatureOf(model) {
     selected: model.selected,
     rows: model.targets.map((t) => [t.id, t.state, t.sub, t.meter, t.latency, t.series.length]),
     doctor: model.doctor ? model.doctor.steps.map((s) => s.result).join("") : "",
-    timeline: model.timeline ? model.timeline.length : 0,
+    // 旧演示数据把时间线塞成数组；这里只认带 rows 的新形状，别让预览因为形状不对就抛错。
+    timeline:
+      model.timeline && model.timeline.rows
+        ? `${model.timeline.dropouts}/${model.timeline.recoveries}/${model.timeline.rows.length}`
+        : "",
     login: model.login,
     notify: model.notify
   });
@@ -320,6 +330,16 @@ async function pull() {
   // 否则页面上会留着一份和当前事实对不上的结论。
   const cached = state.doctors[state.selected];
   state.model.doctor = cached && cached.state === stateOf(state.selected) ? cached.view : null;
+
+  // 时间线与诊断同一口径：换了共享或状态变了才重读，否则沿用上一份。
+  const timeline = state.timeline;
+  state.model.timeline =
+    timeline && timeline.id === state.selected && timeline.state === stateOf(state.selected)
+      ? timeline.view
+      : null;
+  if (state.view === "doctor" && state.selected && !state.model.timeline) {
+    loadTimeline(state.selected);
+  }
   state.model.login = state.login;
   if (!state.live) {
     state.model.notify = state.notify;
@@ -1860,6 +1880,7 @@ document.addEventListener("click", (event) => {
     if (state.view === "doctor" && state.live && !state.doctors[state.selected]) {
       dispatch("diagnose", state.selected);
     }
+    if (state.view === "doctor" && state.live) loadTimeline(state.selected);
     if (state.view === "feedback" && !state.feedback.loaded) {
       loadFeedback();
       return;
@@ -2071,6 +2092,30 @@ async function loadShareLog(id) {
     if (state.selected === id) state.shareLog = { id, rows: [] };
   } finally {
     if (state.shareLogLoading === id) state.shareLogLoading = null;
+  }
+}
+
+/* 诊断页下半段：全机汇总加这一条共享的掉线记录。整份 jsonl 要解析一遍，
+   所以只在进页面、换共享或状态变化时读一次，不跟每秒轮询走。 */
+async function loadTimeline(id) {
+  if (!state.live || !id || state.timelineLoading === id) return;
+  state.timelineLoading = id;
+  try {
+    const view = await bridge.timeline(id, 50);
+    state.timeline = { id, view, state: stateOf(id) };
+    state.timelineErrorId = null;
+    if (state.selected === id) {
+      if (state.model) state.model.timeline = view;
+      render();
+    }
+  } catch (err) {
+    state.timeline = { id, view: null, state: stateOf(id) };
+    if (state.timelineErrorId !== id) {
+      state.timelineErrorId = id;
+      toast(String(err));
+    }
+  } finally {
+    if (state.timelineLoading === id) state.timelineLoading = null;
   }
 }
 

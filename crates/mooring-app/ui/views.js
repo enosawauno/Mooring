@@ -22,7 +22,6 @@ const ICONS = {
   radar: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.2" stroke="currentColor" stroke-width="1.2" opacity=".5"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><path d="M8 8l4.2-3.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M12.4 8a4.4 4.4 0 0 0-4.4-4.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
   gear: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.7v1.4M8 12.9v1.4M1.7 8h1.4M12.9 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
   shares: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="5" rx="1.6" stroke="currentColor" stroke-width="1.3"/><rect x="2.2" y="9.4" width="11.6" height="3.6" rx="1.4" stroke="currentColor" stroke-width="1.3"/><path d="M5 5.5h.01M5 11.2h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
-  timeline: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 13V4M3 4h7.5M3 8h5M3 12h8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="12.2" cy="4" r="1.3" stroke="currentColor" stroke-width="1.3"/></svg>',
   doctor: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.4 8h2.2l1.3-3 2.2 6 1.4-3h4.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   /* 标题栏气泡：viewBox 收到图形自身的包围盒（128,128–938.67,866.22），墨水宽 15。
      按 1024 的整幅缩放会再小一圈，和旁边三个图标不在同一条视觉带上。 */
@@ -39,16 +38,37 @@ function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
+/* 还在连接路上：刚加进来、或者主机已经探通、挂载还没开始。
+   这两种都还不能算「断了」——画成红字会让人去点重试，替程序跑它本来就要跑的第一步。
+   只看 `last`（上一次探测结论），不看探测次数：次数缺字段时会把真失败也判成连接中。 */
+function isConnecting(t) {
+  if (t.state !== "adrift" || t.mounted) return false;
+  if (t.last == null) return true;
+  // 探通了、但还没记过任何一次挂载动作：正往挂载作业里走。
+  return t.last === "ok" && !t.lastMount;
+}
+
+/* 导航徽标只数「要人处理」的：正在连接的不算，挂载中的不算。 */
+function needsAttention(targets) {
+  return targets.filter((t) => (t.state === "adrift" && !isConnecting(t)) || t.state === "snagged").length;
+}
+
 /* 手动挂载的目标探通了、卷不在，不该显示「已断开」——那不是断线，是等用户点。
    文案走中性色（与解缆同一档），动作仍是「立即挂载」。 */
 function stateMeta(t) {
+  if (isConnecting(t)) {
+    return { text: "连接中", cls: "s-hauling", act: null, actText: "" };
+  }
   if (!t.autoMount && t.state === "adrift" && t.last === "ok" && !t.mounted) {
     if (t.lastMount && t.lastMount !== "ok") {
       return { text: "未挂上", cls: "s-adrift", act: "retry", actText: "立即挂载" };
     }
     return { text: "待挂载", cls: "s-unmoored", act: "retry", actText: "立即挂载" };
   }
-  return STATE_META[t.state] || STATE_META.adrift;
+  const meta = STATE_META[t.state] || STATE_META.adrift;
+  // 挂载作业在跑的时候不给「立即重试」：再点一次只是排第二个动作，不会更快。
+  if (t.state === "hauling") return { ...meta, act: null };
+  return meta;
 }
 
 /* 卡片副行把地址、共享名与「延迟」并排：三段之间一条竖线。
@@ -62,7 +82,7 @@ function rowHTML(t, card = false) {
   // 卡片是导航面：状态做成胶囊钉在右上角，动作全部留在详情页。
   // 行内再放按钮会占住副行右侧，明明还有空位却把地址和延迟挤成省略号。
   const stateChip = `<span class="row-state">${m.text}</span>`;
-  const act = `<button class="row-act" data-act="${m.act}" data-id="${t.id}">${m.actText}</button>`;
+  const act = m.act ? `<button class="row-act" data-act="${m.act}" data-id="${t.id}">${m.actText}</button>` : "";
   return `
     <div class="row ${m.cls}" data-id="${t.id}" tabindex="0" role="button" aria-label="${esc(t.label)}，${m.text}">
       <span class="bar" aria-hidden="true"></span>
@@ -467,7 +487,7 @@ function detailHTML(t, model) {
       ${sparkHTML(t)}
 
       <div class="detail-actions">
-        ${actBtn(m.act, ACT_ICONS[m.act] || ACT_ICONS.open, m.actText, t.id, "accent")}
+        ${m.act ? actBtn(m.act, ACT_ICONS[m.act] || ACT_ICONS.open, m.actText, t.id, "accent") : ""}
         ${actBtn("edit-target", ACT_ICONS.edit, "编辑连接", t.id)}
         ${actBtn(
           t.intent === "mounted" ? "unmount" : "mount",
@@ -568,44 +588,56 @@ function sharesView(model) {
     </div>`;
 }
 
-function timelineView(model) {
-  const rows = model.timeline || [];
-  const stats = model.timelineStats || { dropout: 0, recovered: 0, rows: 0, latest: "—" };
+/* 时间线只存 Unix 毫秒；钟点与时长都在前端算，不落第二份格式。 */
+function fmtClock(at) {
+  const d = new Date(at);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function fmtDuration(ms) {
+  if (ms == null) return "—";
+  const secs = Math.round(ms / 1000);
+  if (secs < 60) return `${secs} 秒`;
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return secs % 60 ? `${mins} 分 ${secs % 60} 秒` : `${mins} 分钟`;
+  return `${Math.floor(mins / 60)} 小时 ${mins % 60} 分`;
+}
+
+/* 诊断页下半段：全机汇总加这一条共享的掉线与恢复。
+   汇总回答「这台机器断过几回」，列表回答「这一条最近怎么断的」——两种口径分开写清楚，
+   否则用户看到「全机 5 次」和列表里 1 条，会以为漏记。 */
+function timelineHTML(model) {
+  const t = model.timeline;
+  const rows = (t && t.rows) || [];
   return `
-    <div class="page">
-      <div class="page-head">
-        <h1>时间线</h1>
-        <p>一行一条迁移，追加写。连续失败期间只在第一次记一条，恢复时记一条。</p>
+      <div class="doctor-bar">
+        <span class="doctor-target">掉线与恢复</span>
+        <span class="doctor-host">上面三个数是全机，列表只列这一条共享</span>
       </div>
-
       <div class="stat-row">
-        <div class="stat"><div class="stat-k">断开</div><div class="stat-v">${stats.dropout}<span>次</span></div></div>
-        <div class="stat"><div class="stat-k">恢复</div><div class="stat-v">${stats.recovered}<span>次</span></div></div>
-        <div class="stat"><div class="stat-k">记录</div><div class="stat-v">${stats.rows}<span>行</span></div></div>
-        <div class="stat"><div class="stat-k">最近一次</div><div class="stat-v small">${esc(stats.latest)}</div></div>
+        <div class="stat"><div class="stat-k">全机断开</div><div class="stat-v">${t ? t.dropouts : 0}<span>次</span></div></div>
+        <div class="stat"><div class="stat-k">全机恢复</div><div class="stat-v">${t ? t.recoveries : 0}<span>次</span></div></div>
+        <div class="stat"><div class="stat-k">平均恢复</div><div class="stat-v small">${t && t.recoveryAvgMs != null ? fmtDuration(t.recoveryAvgMs) : "—"}</div></div>
       </div>
-
       ${
         rows.length
           ? `<table class="tl">
-              <thead><tr><th>时刻</th><th>共享</th><th>事项</th><th class="right">距上一条</th></tr></thead>
-              <tbody>
-                ${rows
-                  .map(
-                    (e) => `
-                  <tr>
-                    <td class="mono">${esc(e.clock)}</td>
-                    <td>${esc(e.share)}</td>
-                    <td class="move">${esc(e.what)}</td>
-                    <td class="right mono">${esc(e.gap)}</td>
-                  </tr>`
-                  )
-                  .join("")}
-              </tbody>
+              <thead><tr><th>时刻</th><th>事项</th><th class="right">距上一条</th></tr></thead>
+              <tbody>${rows
+                .map((e, i) => {
+                  const prev = rows[i + 1];
+                  const gap = prev ? fmtDuration(Number(e.at) - Number(prev.at)) : "—";
+                  return `<tr>
+                    <td class="mono">${fmtClock(e.at)}</td>
+                    <td class="move">${e.what === "dropout" ? "断开" : "恢复"}</td>
+                    <td class="right mono">${gap}</td>
+                  </tr>`;
+                })
+                .join("")}</tbody>
             </table>`
-          : '<div class="verdict">还没有记录。连续失败达到阈值、或者从断开恢复过来的时候才会写第一条。</div>'
-      }
-    </div>`;
+          : '<div class="verdict">这一条共享还没有掉线记录。连续失败到第 3 次、或者从断开恢复过来时才会写第一条。</div>'
+      }`;
 }
 
 function doctorView(model) {
@@ -657,6 +689,7 @@ function doctorView(model) {
       </ol>
 
       <div class="verdict ${d.tone}">${esc(d.verdict)}</div>
+      ${timelineHTML(model)}
     </div>`;
 }
 
@@ -1044,7 +1077,6 @@ function themeTrackHTML(dark) {
 function viewHTML(view, model) {
   const render = {
     shares: sharesView,
-    timeline: timelineView,
     doctor: doctorView,
     about: aboutView
   }[view];
@@ -1052,12 +1084,11 @@ function viewHTML(view, model) {
 }
 
 function windowHTML(model, view) {
-  const needs = model.targets.filter((t) => t.state === "adrift" || t.state === "snagged").length;
+  const needs = needsAttention(model.targets);
   const current = view;
   const dark = document.documentElement.dataset.theme === "dark";
   const nav = [
     ["shares", "共享", ICONS.shares, needs || ""],
-    ["timeline", "时间线", ICONS.timeline, ""],
     ["doctor", "诊断", ICONS.doctor, ""],
     ["about", "关于", ICONS.about, ""]
   ];

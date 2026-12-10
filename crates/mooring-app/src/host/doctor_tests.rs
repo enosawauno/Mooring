@@ -47,14 +47,23 @@ fn a_diagnose_waiting_on_the_network_does_not_hold_the_shared_lock() {
     let ran_concurrently = !worker.is_finished();
     let _ = host.snapshot();
     let waited = started.elapsed();
-    let _ = worker.join();
+    let outcome = worker.join();
 
-    if ran_concurrently {
-        assert!(
-            waited < Duration::from_secs(1),
-            "诊断在等网络时把快照挡住了：等了 {waited:?}"
-        );
-    }
+    // 这台主机是文档保留地址，正常路由下连接会挂到端口超时。它若在这里立刻返回，
+    // 说明这条用例已经失去检验力——宁可报出来，也不要让「没验到」长成绿。
+    assert!(
+        ran_concurrently,
+        "诊断 150 毫秒内就返回了，这条用例没验到并发（线程出错={}）",
+        outcome.is_err()
+    );
+    assert!(
+        waited < Duration::from_secs(1),
+        "诊断在等网络时把快照挡住了：等了 {waited:?}"
+    );
+    assert!(
+        outcome.expect("诊断线程没能正常收尾").is_ok(),
+        "诊断本身失败了，这条用例的前提不成立"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
 

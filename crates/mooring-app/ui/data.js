@@ -15,6 +15,8 @@ const SNAPSHOT = {
     {
       id: "media",
       label: "固态存储池",
+      last: "ok",
+      mounted: true,
       host: "nas.lan",
       share: "media",
       mount: "/Volumes/media",
@@ -35,6 +37,8 @@ const SNAPSHOT = {
     {
       id: "bulk",
       label: "机械存储池",
+      last: "ok",
+      mounted: true,
       host: "nas.lan",
       share: "data",
       mount: "/Volumes/data",
@@ -55,6 +59,7 @@ const SNAPSHOT = {
     {
       id: "backup",
       label: "备份文件夹",
+      last: "ok",
       host: "nas.lan",
       share: "backup",
       mount: "/Volumes/backup",
@@ -76,6 +81,7 @@ const SNAPSHOT = {
     {
       id: "desk",
       label: "WindowsShare",
+      last: "host",
       host: "192.0.2.12",
       share: "test",
       mount: "/Volumes/test",
@@ -97,6 +103,7 @@ const SNAPSHOT = {
     {
       id: "archive",
       label: "归档卷",
+      last: "auth",
       host: "nas.lan",
       share: "files",
       mount: "/Volumes/files",
@@ -118,6 +125,7 @@ const SNAPSHOT = {
     {
       id: "legacy",
       label: "旧素材盘",
+      last: null,
       host: "nas.lan",
       share: "share",
       mount: "/Volumes/share",
@@ -136,21 +144,6 @@ const SNAPSHOT = {
       intent: "unmounted",
       series: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     }
-  ],
-
-  timeline: [
-    { at: "14:58:40", target: "备份文件夹", from: "已挂载", to: "挂载中", reason: "探测无响应", dur: "6 分 12 秒" },
-    { at: "14:58:40", target: "WindowsShare", from: "已挂载", to: "已断开", reason: "主机不可达", dur: "23 分 08 秒" },
-    { at: "14:57:02", target: "归档卷", from: "已断开", to: "需处理", reason: "凭据被拒 3 次", dur: "3 分 51 秒" },
-    { at: "14:52:31", target: "归档卷", from: "已挂载", to: "已断开", reason: "凭据被拒", dur: "1 小时 12 分" },
-    { at: "14:41:09", target: "备份文件夹", from: "挂载中", to: "已挂载", reason: "探测成功", dur: "18 秒" },
-    { at: "14:40:51", target: "备份文件夹", from: "已断开", to: "挂载中", reason: "探测成功", dur: "41 秒" },
-    { at: "14:40:10", target: "备份文件夹", from: "已挂载", to: "已断开", reason: "探测无响应", dur: "2 小时 03 分" },
-    { at: "12:37:00", target: "旧素材盘", from: "已挂载", to: "已卸载", reason: "手动卸载", dur: "4 小时 26 分" },
-    { at: "09:32:18", target: "固态存储池", from: "已断开", to: "已挂载", reason: "探测成功", dur: "14 秒" },
-    { at: "09:32:04", target: "固态存储池", from: "已挂载", to: "已断开", reason: "主机不可达", dur: "1 小时 08 分" },
-    { at: "08:11:24", target: "机械存储池", from: "已断开", to: "已挂载", reason: "探测成功", dur: "12 秒" },
-    { at: "08:11:12", target: "机械存储池", from: "已挂载", to: "已断开", reason: "主机不可达", dur: "5 小时 40 分" }
   ],
 
   doctor: {

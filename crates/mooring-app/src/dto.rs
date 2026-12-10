@@ -72,6 +72,19 @@ pub struct TimelineRow {
     pub what: String,
 }
 
+/// 时间线的一页：全机汇总加选定共享的最近若干条。
+///
+/// 汇总与列表是两种口径：汇总回答「这台机器断过几回」，列表回答「这一条共享最近怎么断的」。
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct TimelineView {
+    pub dropouts: usize,
+    pub recoveries: usize,
+    /// 平均恢复时长（毫秒）：只统计「断开后确实恢复」的配对，没有配对时为 `None`。
+    pub recovery_avg_ms: Option<u64>,
+    /// 按共享筛过、按时间倒序、最多 `limit` 条。
+    pub rows: Vec<TimelineRow>,
+}
+
 /// 共享详情里的一行事件日志。`kind` 只用于分类与配色，`text` 是给人看的整句。
 #[derive(Debug, Clone, Serialize)]
 pub struct ShareLogRow {

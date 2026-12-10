@@ -15,8 +15,9 @@ const bridge = {
     return TAURI.core.invoke("act", { id, action });
   },
 
-  async timeline(limit) {
-    return TAURI.core.invoke("timeline", { limit });
+  /* 时间线：全机汇总加选定共享的最近若干条。进诊断页时才读。 */
+  async timeline(id, limit) {
+    return TAURI.core.invoke("timeline", { id, limit });
   },
 
   /* 单个共享的事件日志，给详情页的「最近事件」用。 */
@@ -251,6 +252,10 @@ function meterFor(target) {
    两处同时写「已挂载」，用户读到的是同一件事说两遍。 */
 function subFor(target) {
   const reason = REASON[target.last] || "尚未探过";
+  // 还在连接路上就别念「尚未探过 · 不会自动重试」：那是在描述失败，而不是进行中。
+  if (isConnecting(target)) {
+    return target.probes ? "已连通，正在挂载" : "正在连接";
+  }
   switch (target.state) {
     case "moored":
       return target.last_ms === null || target.last_ms === undefined
@@ -354,58 +359,44 @@ function liveModel(snap, selected) {
     disabled: snap.disabled || [],
     notify: snap.notify !== false,
     selected: selected || (targets[0] && targets[0].id),
-    timeline: [],
-    timelineStats: null,
     doctor: null
   };
 }
 
-function demoTimeline() {
-  const shareOf = (label) => (SNAPSHOT.targets.find((t) => t.label === label) || {}).share || label;
-  const rows = SNAPSHOT.timeline.map((e) => ({
-    clock: e.at,
-    share: shareOf(e.target),
-    what: `${e.from} → ${e.to}`,
-    gap: e.dur
-  }));
-  const dropout = SNAPSHOT.timeline.filter((e) => e.to === "已断开").length;
-  return {
-    rows,
-    stats: {
-      dropout,
-      recovered: SNAPSHOT.timeline.filter((e) => e.to === "已挂载").length,
-      rows: rows.length,
-      latest: rows.length ? rows[0].clock : "—"
-    }
-  };
-}
-
 function demoModel(selected) {
-  const targets = SNAPSHOT.targets.map((t) => ({
-    id: t.id,
-    label: t.label,
-    host: t.host,
-    share: t.share,
-    mount: t.mount,
-    user: t.user || "",
-    state: t.state,
-    sub: t.sub || demoSub(t),
-    note: t.note || "",
-    meter: t.meter === undefined ? t.usage : t.meter,
-    capacity: demoCapacity(t),
-    latency: t.latency,
-    latencyText: t.latency === null ? "—" : String(t.latency),
-    latencyUnit: t.latency === null ? "" : "ms",
-    fails: t.fails,
-    probes: t.probes,
-    next: t.next,
-    last: null,
-    series: t.series,
-    interval: 15,
-    autoMount: t.autoMount,
-    intent: t.intent
-  }));
-  const tl = demoTimeline();
+  const targets = SNAPSHOT.targets.map((raw) => {
+    const t = {
+      id: raw.id,
+      label: raw.label,
+      host: raw.host,
+      share: raw.share,
+      mount: raw.mount,
+      user: raw.user || "",
+      state: raw.state,
+      note: raw.note || "",
+      meter: raw.meter === undefined ? raw.usage : raw.meter,
+      capacity: demoCapacity(raw),
+      latency: raw.latency,
+      latencyText: raw.latency === null ? "—" : String(raw.latency),
+      latencyUnit: raw.latency === null ? "" : "ms",
+      fails: raw.fails,
+      probes: raw.probes,
+      next: raw.next,
+      // 演示数据要给出「上一次探测结论」，否则界面会把每条未挂载的都当成「刚开始连」。
+      last: raw.last === undefined ? null : raw.last,
+      lastMount: raw.lastMount === undefined ? null : raw.lastMount,
+      mounted: raw.mounted === true,
+      // 真实模型里延迟的字段名是 last_ms；副行文案按这个名字取。
+      last_ms: raw.latency === undefined ? null : raw.latency,
+      series: raw.series,
+      interval: 15,
+      autoMount: raw.autoMount,
+      intent: raw.intent
+    };
+    // 副行走与真实路径同一个函数：演示里写死的句子会和状态、颜色对不上。
+    t.sub = subFor(t);
+    return t;
+  });
   return {
     degraded: null,
     version: SNAPSHOT.version,
@@ -418,8 +409,6 @@ function demoModel(selected) {
     disabled: [],
     notify: true,
     selected: selected || "media",
-    timeline: tl.rows,
-    timelineStats: tl.stats,
     doctor: demoDoctor()
   };
 }
@@ -431,23 +420,6 @@ function demoCapacity(t) {
   const used = parseFloat(t.used);
   if (!mult || !Number.isFinite(total) || !Number.isFinite(used)) return null;
   return { total: total * mult, used: used * mult };
-}
-
-function demoSub(t) {
-  switch (t.state) {
-    case "moored":
-      return `延迟 ${t.latency} ms`;
-    case "adrift":
-      return `${t.reason} · ${t.next} 秒后重试`;
-    case "hauling":
-      return `${t.note} · ${t.next} 秒后继续`;
-    case "snagged":
-      return t.note;
-    case "unmoored":
-      return "不会自动挂回";
-    default:
-      return "";
-  }
 }
 
 function demoDoctor() {

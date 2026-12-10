@@ -18,7 +18,7 @@ mod sessions;
 mod platform;
 
 use crate::secrets::Vault;
-use crate::dto::{target_view, SnapshotView, Step, TargetMeta, TimelineRow};
+use crate::dto::{target_view, SnapshotView, Step, TargetMeta, TimelineView};
 use platform::platform_with;
 
 #[cfg(target_os = "macos")]
@@ -477,8 +477,22 @@ impl Host {
     /// 时间线：只读已经落盘的那份。
     ///
     /// 核心只写不读（它拿不到「用户想按什么筛」），界面读一份倒序的最近若干行就够了。
-    pub fn timeline(&self, limit: usize) -> Vec<TimelineRow> {
-        crate::host_util::read_timeline(&self.state_dir, limit)
+    pub fn timeline(&self, id: Option<&str>, limit: usize) -> TimelineView {
+        let target = id.and_then(|id| {
+            let live = lock(&self.live);
+            live.metas
+                .iter()
+                .chain(live.disabled.iter())
+                .find(|meta| meta.id == id)
+                .map(|meta| (meta.host.clone(), meta.share.clone()))
+        });
+
+        match target {
+            Some((host, share)) => {
+                crate::host_util::timeline_page(&self.state_dir, Some((&host, &share)), limit)
+            }
+            None => crate::host_util::timeline_page(&self.state_dir, None, limit),
+        }
     }
 
     /// 用真实探测验一组还没写进配置的值：向导里的「测试连接」走这条。

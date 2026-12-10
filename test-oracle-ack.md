@@ -62,3 +62,5 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-core/tests/scheduler.rs` | 原有 33 例，断言未变 | 新增 `the_snapshot_remembers_how_the_last_mount_went` 1 例；既有断言一处未改 | 快照新增 `last_mount`，用来区分「待手动挂载」与「上次挂载失败」（ADR-038 第 7 条），只加用例
 `crates/mooring-core/tests/state_machine.rs` | 原有 33 例，无「已连接」断言 | 新增 `a_first_successful_mount_is_recorded_as_connected` 1 例；既有断言未改 | 首次挂载成功此前不写时间线，健康共享的事件区永远是空的；补 Connected 事件让「连接成功」可见
 `crates/mooring-cli/tests/config.rs` | 原有 26 例，断言未变 | 新增 3 例：同主机两账号拒绝、同账号通过、停用目标不拦；既有断言一处未改 | 配置层新增「同一台服务器只允许一个用户名」校验（ADR-041），只加用例
+`crates/mooring-app/src/host/doctor_tests.rs` | 并发断言包在 `if ran_concurrently` 里：诊断若提前返回，整条用例空过 | 去掉条件，诊断在 150 毫秒内返回即失败，并追加「诊断本身必须成功」 | 弱绿与通过长得一样。文档保留地址的连接一旦立刻失败，这条用例就再也验不到锁，宁可当场报出来
+`crates/mooring-app/src/host_util_tests.rs` | 4 例：跨共享配对、未恢复不进平均、缺文件、共享日志顺序 | 5 例，新增 `a_recovery_without_a_dropout_is_not_counted` | 恢复次数改为只算接上一次断开的，否则页面会写出「0 次断开、1 次恢复」；既有四例断言未改
