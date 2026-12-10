@@ -1,0 +1,191 @@
+/*
+ * 设置浮层。
+ *
+ * 尺寸与排版照 QV 的「通用设置」面板：613×455、内边距 24、圆角与窗口同档（25）。
+ * 一列三段：标题 → 分组（组名 11px + 一根发丝线）→ 右下角主按钮。
+ * 行高 34、勾选框列 18 + 10、说明接在标签后面同一行，超出用省略号收。
+ *
+ * 颜色只有中性灰加一个绿：勾选框与主按钮都用这一档，不再出现蓝按钮配绿开关。
+ */
+
+.set-sheet {
+  width: 613px;
+  height: 380px;
+  box-sizing: border-box;
+  padding: 24px;
+  border-radius: var(--radius-window);
+  /* 毛玻璃：半透明的卡片底 + 背后模糊，弹窗才不是一块贴上去的补丁。
+     描边和投影各一层，保证在深底上也能看出边界。 */
+  background: color-mix(in srgb, var(--surface-card) 84%, transparent);
+  backdrop-filter: blur(22px) saturate(120%);
+  border: var(--hairline) solid color-mix(in srgb, var(--text-primary) 10%, transparent);
+  box-shadow: var(--shadow-panel);
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  overflow: hidden;
+}
+
+.set-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.set-body {
+  margin-top: 14px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 组与组之间 16，组内行距 2：靠组名右侧那根线分区，不靠大留白。 */
+.set-group {
+  margin-top: 16px;
+}
+
+.set-group:first-child {
+  margin-top: 0;
+}
+
+.set-label {
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.set-label i {
+  flex: 1;
+  height: 1px;
+  margin-left: 10px;
+  background: var(--border-subtle);
+}
+
+/* 行：文字在左（标签在上、说明在下，两行左对齐），开关贴右。
+   说明跟着标签左对齐，不再挤在右边被省略号截。
+   整行可点：小圆钮常被点偏，行本身就是热区。 */
+.set-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    "k ctl"
+    "d ctl";
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 3px;
+  min-height: 46px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+
+.set-row > .switch {
+  grid-area: ctl;
+  justify-self: end;
+}
+
+.set-k {
+  grid-area: k;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.set-d {
+  grid-area: d;
+  font-size: 11px;
+  color: var(--text-secondary);
+  min-width: 0;
+  margin-top: 0;
+}
+
+/* 字段行（启动密码）同一条版面：标签与说明在左，控件贴右。 */
+.set-row.is-field {
+  cursor: default;
+}
+
+.set-c {
+  grid-area: ctl;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 0;
+}
+
+.set-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 「已启用」是常量状态，不是刚发生的成功事件：用中性色，不占绿色。 */
+.set-state {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.set-state.off {
+  color: var(--text-faint);
+  margin-right: 8px;
+}
+
+.set-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/* 胶囊开关：参考 uiverse.io/adamgiebl/grumpy-moth-36，CSS 逐行照抄，只换颜色和字号。
+   动效全靠原生 :checked 触发 transition 0.4s——所以点击后绝不能重建这棵 DOM，
+   一重建动画就没了（圆钮直接跳到终点）。派发在 app.js 的 change 监听里。 */
+.switch {
+  font-size: 11px;
+  position: relative;
+  display: inline-block;
+  width: 3.5em;
+  height: 2em;
+  flex: none;
+}
+
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.switch .slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: var(--track-grey);
+  transition: 0.4s;
+  border-radius: 30px;
+}
+
+.switch .slider:before {
+  position: absolute;
+  content: "";
+  height: 1.4em;
+  width: 1.4em;
+  border-radius: 20px;
+  left: 0.3em;
+  bottom: 0.3em;
+  background-color: var(--switch-knob);
+  transition: 0.4s;
+}
+
+.switch input:checked + .slider {
+  background-color: var(--btn-solid-bg);
+}
+
+.switch input:focus + .slider {
+  box-shadow: 0 0 1px var(--btn-solid-bg);
+}
+
+.switch input:checked + .slider:before {
+  transform: translateX(1.5em);
+}

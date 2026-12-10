@@ -1,0 +1,193 @@
+/*
+ * 共享列表的卡片材质。
+ *
+ * 配方照「本地环境」那组小卡：12 圆角、1px 白边、顶边内高光、贴地投影，
+ * 外加一圈极淡的主色晕。底色是实色，质感全靠这四层光影——染色会让卡片
+ * 变成色块，白底加边影才读得出「一张卡」。
+ *
+ * 单独一份文件，是因为行样式已顶到单文件行数上限；本文件在 ui.css 与
+ * window.css 之后加载，同名选择器以这里为准。
+ */
+
+/* 每一个共享都是同一张卡。行间距 10px：贴在一起时投影互相吃掉，看不出张数。
+   圆角取窗口壳那一档：卡片外缘与主窗口同一条弧线。
+   材质与右侧详情卡完全一致：只有一块实色和圆角，不描边、不压内高光、不投影。
+   卡片之间的分界靠 10px 留白和明度差，不靠外加的光影。 */
+.list .row {
+  padding: 12px;
+  border-radius: var(--radius-window);
+  background: var(--card-face);
+  cursor: pointer;
+  transform-origin: center;
+  transition: transform 0.1s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+/* 拖拽手柄搬进卡片里：卡片左缘要与页头标题、副标题对齐，
+   所以把行外那条 16px 的槽收成 4px（页头自身的左内边距），
+   手柄改在卡片内部左侧，正文再让出 14px 给它。 */
+.list .row-wrap {
+  padding-left: 4px;
+}
+
+.list .row {
+  padding-left: 26px;
+}
+
+.list .row-grip {
+  left: 10px;
+  /* 卡片为了钉胶囊变成了定位元素，且在 DOM 里排在手柄之后；
+     不给手柄抬层，它的圆点会被卡片底色盖住。 */
+  z-index: 2;
+}
+
+/* 按下回弹：幅度只到 0.98，按下时卡片不会看起来像被抽走一层。 */
+.list .row:active {
+  transform: scale(0.98);
+}
+
+.list .row-wrap + .row-wrap,
+.list .row-wrap + .row,
+.list .row + .row-wrap,
+.list .row + .row {
+  margin-top: 10px;
+}
+
+/* 停用的目标没有拖拽槽，直接是 .row；补上 4px 左外边距才和其他卡片同起点。
+   4px 是页头 h1 / 副标题的内边距，卡片左缘与它们对齐靠的就是这个数。 */
+.list > .row {
+  margin-left: 4px;
+}
+
+/* 每条共享的左侧色条在卡片里是多余的一竖：卡片本身已经有边与影，
+   再加一条通高色条就成了贴纸。去掉它，正文占满整张卡。 */
+.list .row {
+  position: relative;
+  grid-template-columns: 1fr;
+}
+
+/* 胶囊钉在卡片右上角，不占正文的列宽：副行因此能用满整张卡，
+   地址、共享名、延迟才不会被右列挤成省略号。 */
+.list .row-side {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
+/* 标题给右上角的胶囊让出位置；副行在它下面，不需要让。 */
+.list .row-line {
+  padding-right: 78px;
+}
+
+/* 卡片是纯展示面：不放任何执行按钮，动作全在右侧详情面板里。
+   所以这里没有 .row-act 的样式——面板的行内动作仍由 ui.css 提供。 */
+
+/* 停用的行没有容量，但保留这一行高度，免得它比别的卡矮一截。 */
+.list .row.off .meter {
+  visibility: hidden;
+}
+
+.list .row .bar {
+  display: none;
+}
+
+/* 状态是一枚胶囊，紧跟名字后面：左边一枚 6px 灯，右边三个字。
+   底色取状态色的一成三，圆角只给药丸用，不进窗口 / 卡片 / 控件那三档。 */
+.list .row-line {
+  align-items: center;
+  gap: 8px;
+}
+
+.list .row .row-state {
+  flex: none;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+}
+
+.list .row .row-state::before {
+  width: 6px;
+  height: 6px;
+}
+
+/* 容量条说的是「用了多少」，不是状态；跟着状态变绿变橙会让它读成告警。
+   轨道必须整条看得见：只比卡片亮 8 个灰阶的话，未填充那半截等于消失，
+   看上去就成了「线到一半断了」。右端与胶囊同一条竖线（都在内边距 12 处）。 */
+.list .row .meter {
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+}
+
+.list .row .meter i {
+  background: color-mix(in srgb, var(--text-primary) 34%, transparent);
+  opacity: 1;
+}
+
+/* 卡片是纯展示面：不放执行按钮，动作全在右侧详情面板（行内动作的样式留在 ui.css）。 */
+
+/* 副行三段：地址、共享名、延迟。竖线只做分隔，不进读屏。
+   每段各自截断：地址和延迟都短，共享名最长，要挤的时候先让中间那段缩。 */
+.list .row-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.list .row-sub > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 地址与共享名各自完整（共享名最多占四成宽），最后一段吃掉剩余空间：
+   延迟短就全显示，原因长了就从尾巴截——先保「哪台机的哪个共享」。 */
+.list .row-sub > span:first-of-type {
+  flex: none;
+}
+
+.list .row-sub > span:nth-of-type(2) {
+  flex: none;
+  max-width: 40%;
+}
+
+.list .row-sub > span:last-of-type {
+  flex: 1 1 auto;
+}
+
+.list .row-sub .sep {
+  flex: none;
+  width: 1px;
+  height: 10px;
+  /* 固定灰在浅底上会淡到看不见：取主文字色削到两成半，两种主题都看得清又不抢字。 */
+  background: color-mix(in srgb, var(--text-primary) 24%, transparent);
+}
+
+/* 选中：卡片底色混 8% 主色，白边与投影原样保留；整块换成主色会压成色块。 */
+.row-wrap.on .row {
+  background: color-mix(in srgb, var(--border-glow) 8%, var(--card-face));
+}
+
+/* 停用的行不在 .row-wrap 里，但同样能选中，选中底色单独给一条。 */
+.list .row.off.on {
+  background: color-mix(in srgb, var(--border-glow) 8%, var(--card-face));
+}
+
+/* 拖拽克隆体要和落点上的卡一模一样，否则拖起来像换了一张纸。 */
+.row-drag-ghost {
+  border-radius: var(--radius-window);
+  background: var(--card-face);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .list .row {
+    transition: none;
+  }
+
+  .list .row:active {
+    transform: none;
+  }
+}

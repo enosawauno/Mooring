@@ -44,29 +44,39 @@ function esc(s) {
 function stateMeta(t) {
   if (!t.autoMount && t.state === "adrift" && t.last === "ok" && !t.mounted) {
     if (t.lastMount && t.lastMount !== "ok") {
-      return { text: "挂载失败", cls: "s-adrift", act: "retry", actText: "立即挂载" };
+      return { text: "未挂上", cls: "s-adrift", act: "retry", actText: "立即挂载" };
     }
-    return { text: "待手动挂载", cls: "s-unmoored", act: "retry", actText: "立即挂载" };
+    return { text: "待挂载", cls: "s-unmoored", act: "retry", actText: "立即挂载" };
   }
   return STATE_META[t.state] || STATE_META.adrift;
 }
 
-function rowHTML(t) {
+/* 卡片副行把地址、共享名与「延迟」并排：三段之间一条竖线。
+   放回标题行会和名字抢宽度，名字一长就把地址挤成省略号。 */
+function rowMetaHTML(t) {
+  return `<span>${esc(t.host)}</span><i class="sep" aria-hidden="true"></i><span>${esc(t.share)}</span><i class="sep" aria-hidden="true"></i><span>${esc(t.sub)}</span>`;
+}
+
+function rowHTML(t, card = false) {
   const m = stateMeta(t);
+  // 卡片是导航面：状态做成胶囊钉在右上角，动作全部留在详情页。
+  // 行内再放按钮会占住副行右侧，明明还有空位却把地址和延迟挤成省略号。
+  const stateChip = `<span class="row-state">${m.text}</span>`;
+  const act = `<button class="row-act" data-act="${m.act}" data-id="${t.id}">${m.actText}</button>`;
   return `
     <div class="row ${m.cls}" data-id="${t.id}" tabindex="0" role="button" aria-label="${esc(t.label)}，${m.text}">
       <span class="bar" aria-hidden="true"></span>
       <div class="row-main">
         <div class="row-line">
           <span class="row-title">${esc(t.label)}</span>
-          <span class="row-addr">${esc(t.host)}/${esc(t.share)}</span>
+          ${card ? "" : `<span class="row-addr">${esc(t.host)}/${esc(t.share)}</span>`}
         </div>
-        <div class="row-sub">${esc(t.sub)}</div>
+        <div class="row-sub${card ? " row-sub-meta" : ""}">${card ? rowMetaHTML(t) : esc(t.sub)}</div>
         <div class="meter" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, t.meter))}%"></i></div>
       </div>
       <div class="row-side">
-        <span class="row-state">${m.text}</span>
-        <button class="row-act" data-act="${m.act}" data-id="${t.id}">${m.actText}</button>
+        ${stateChip}
+        ${card ? "" : act}
       </div>
     </div>`;
 }
@@ -390,6 +400,33 @@ function conflictHTML(t, model) {
   </div>`;
 }
 
+/* 停用的共享也能选中：它没有探测/容量这些活数据，详情只给身份、来源和「启用」。
+   不给「删除」——删除走的是引擎里的目标，停用项不在那儿，得先启用才能删。 */
+function disabledDetailHTML(d) {
+  return `
+    <div class="detail">
+      <div class="detail-head">
+        <div>
+          <div class="detail-title">${esc(d.share)}</div>
+          <div class="detail-sub">${esc(d.host)}/${esc(d.share)} · ${esc(d.mount)}</div>
+        </div>
+      </div>
+
+      <div class="detail-meta">
+        <div><span>协议</span><b>SMB</b></div>
+        <div><span>状态</span><b>已停用</b></div>
+        <div><span>挂载点</span><b>${esc(d.mount)}</b></div>
+        <div><span>登录后</span><b>${d.autoMount ? "自动挂载" : "手动挂载"}</b></div>
+      </div>
+
+      <div class="detail-note s-unmoored">已停用：不探测、不自动挂载。启用后立刻按当前配置开始巡检。</div>
+
+      <div class="detail-actions">
+        <button class="btn primary" data-act="enable-target" data-id="${esc(d.id)}">启用</button>
+      </div>
+    </div>`;
+}
+
 function detailHTML(t, model) {
   const m = stateMeta(t);
   const events = model.shareLog || [];
@@ -476,10 +513,13 @@ function detailHTML(t, model) {
 }
 
 function sharesView(model) {
-  if (!model.targets.length) {
+  // 只剩停用项时也必须画出列表：否则全部停用后这一页会变成"空态"，再也点不到它们。
+  if (!model.targets.length && !(model.disabled || []).length) {
     return `<div class="page"><div class="page-head"><h1>共享</h1><p>管理 SMB 共享的挂载、探测与连接状态。</p></div>${emptyBlock(model)}</div>`;
   }
-  const t = model.targets.find((x) => x.id === model.selected) || model.targets[0];
+  const disabled = model.disabled || [];
+  const pickedDisabled = disabled.find((x) => x.id === model.selected);
+  const t = pickedDisabled || model.targets.find((x) => x.id === model.selected) || model.targets[0] || null;
   return `
     <div class="page split">
       <div class="list-col">
@@ -488,30 +528,31 @@ function sharesView(model) {
             <h1>共享</h1>
             <p>管理 SMB 共享的挂载、探测与连接状态。</p>
           </div>
-          <button class="btn small primary" data-act="add-shared">添加共享</button>
+          <button class="btn primary" data-act="add-shared">添加共享</button>
         </div>
         <div class="list">
           ${model.targets
             .map(
               (x) =>
-                `<div class="row-wrap ${x.id === t.id ? "on" : ""}">${ROW_GRIP}${rowHTML(x)}</div>`
+                `<div class="row-wrap ${t && x.id === t.id ? "on" : ""}">${ROW_GRIP}${rowHTML(x, true)}</div>`
             )
             .join("")}
           ${(model.disabled || [])
             .map(
               (x) => `
-            <div class="row off" data-id="${esc(x.id)}">
+            <div class="row off${x.id === model.selected ? " on" : ""}" data-id="${esc(x.id)}" tabindex="0" role="button" aria-label="${esc(x.share)}，已停用">
               <span class="bar" aria-hidden="true"></span>
               <div class="row-main">
                 <div class="row-line">
                   <span class="row-title">${esc(x.share)}</span>
-                  <span class="row-addr">${esc(x.host)}/${esc(x.share)}</span>
                 </div>
-                <div class="row-sub">已停用，不参与探测</div>
+                <div class="row-sub">
+                  <span>${esc(x.host)}</span><i class="sep" aria-hidden="true"></i><span>${esc(x.share)}</span><i class="sep" aria-hidden="true"></i><span>已停用，不参与探测</span>
+                </div>
+                <div class="meter" aria-hidden="true"><i style="width:0%"></i></div>
               </div>
               <div class="row-side">
                 <span class="row-state">已停用</span>
-                <button class="row-act" data-act="enable-target" data-id="${esc(x.id)}">启用</button>
               </div>
             </div>`
             )
@@ -523,7 +564,11 @@ function sharesView(model) {
           </button>
         </div>
       </div>
-      ${detailHTML(t, model)}
+      <div class="detail-wrap">
+        <div class="detail-grip" role="separator" aria-orientation="vertical"
+             aria-label="拖动调整详情宽度" tabindex="0"></div>
+        ${pickedDisabled ? disabledDetailHTML(pickedDisabled) : t ? detailHTML(t, model) : ""}
+      </div>
     </div>`;
 }
 
@@ -596,7 +641,7 @@ function doctorView(model) {
       <div class="doctor-bar">
         <span class="doctor-target">目标 <b>${esc(d.target)}</b></span>
         <span class="doctor-host">${esc(d.host)}</span>
-        <button class="btn small" data-act="diagnose" data-id="${esc(model.selected)}">重新诊断</button>
+        <button class="btn" data-act="diagnose" data-id="${esc(model.selected)}">重新诊断</button>
       </div>
 
       <ol class="steps">
@@ -619,14 +664,32 @@ function doctorView(model) {
     </div>`;
 }
 
-function setRowHTML(k, desc, control) {
+/* 胶囊开关：label.switch + 原生 checkbox，点/空格都由 change 事件统一派发。 */
+function switchHTML(on, label) {
+  return `<label class="switch">
+      <input type="checkbox" aria-label="${label}" ${on ? "checked" : ""}>
+      <span class="slider"></span>
+    </label>`;
+}
+
+/* 设置行：开关在左，标签在上，说明另起一行贴着标签左对齐——
+   说明放在同一行末尾会被截断，放到下面才读得完。 */
+function setRowHTML(k, desc, control, act) {
   return `
-    <div class="set-row">
-      <div class="set-main">
-        <div class="set-k">${k}</div>
-        <div class="set-d">${desc}</div>
-      </div>
-      <div class="set-c">${control}</div>
+    <div class="set-row"${act ? ` data-row-act="${act}"` : ""}>
+      ${control}
+      <span class="set-k">${k}</span>
+      <span class="set-d">${desc}</span>
+    </div>`;
+}
+
+/* 字段行：标签同样从上往下排，控件在右，与开关行同一条起始线。 */
+function setFieldHTML(k, desc, control) {
+  return `
+    <div class="set-row is-field">
+      <span class="set-k">${k}</span>
+      <span class="set-d">${desc}</span>
+      <span class="set-c">${control}</span>
     </div>`;
 }
 
@@ -650,44 +713,42 @@ function lockControlHTML(lock) {
   return `<button class="btn" data-act="lock-edit">设置密码</button>`;
 }
 
-function settingsView(model) {
+/* 设置浮层：照 QV 的通用设置面板——613×455、内边距 24、圆角 25（与窗口同档）。
+   结构是一列：标题 → 分组（11px 组名 + 一根发丝线）→ 34px 行（左控件 + 标签 + 说明）
+   → 右下角主按钮。颜色只有中性灰加一个绿（勾选与主按钮），不再混蓝。 */
+function settingsOverlayHTML() {
+  if (!state.settings.open) return "";
   return `
-    <div class="page narrow">
-      <div class="page-head">
-        <h1>设置</h1>
-        <p>配置是唯一来源：改完保存立刻生效。探测不读界面里的任何东西。</p>
-      </div>
+    <div class="overlay">
+      <div class="set-sheet" role="dialog" aria-modal="true" aria-label="设置">
+        <div class="set-title">设置</div>
 
-      <div class="set-group">
-        <div class="set-label">启动</div>
-        ${setRowHTML(
-          "登录时自动启动",
-          "写一个只属于当前用户的启动项，指向现在这个可执行文件。换位置之后要重新开一次。",
-          `<button class="toggle ${model.login ? "on" : ""}" data-act="login" role="switch" aria-checked="${model.login ? "true" : "false"}"><i></i></button>`
-        )}
-        ${setRowHTML("只允许一个实例", "第二个实例会直接退出，否则两边会互相覆盖意图表。", '<span class="set-state">已启用</span>')}
-        ${setRowHTML(
-          "启动密码",
-          state.lock.saved
-            ? `每次启动先输 ${state.lock.saved} 位数字。恢复码随密码一起生成，忘了密码用它重设。`
-            : "打开后先输 4 或 6 位数字才能进界面。设置时会生成一串恢复码，忘了密码用它重设。",
-          lockControlHTML(state.lock)
-        )}
-      </div>
+        <div class="set-body">
+          <div class="set-group">
+            <div class="set-label">启动设置<i aria-hidden="true"></i></div>
+            ${setRowHTML(
+              "开机自启",
+              "登录后自动启动，只驻留菜单栏",
+              switchHTML(state.model.login, "开机自启"),
+              "login"
+            )}
+          </div>
 
-      <div class="set-group">
-        <div class="set-label">提醒</div>
-        ${setRowHTML(
-          "状态变化时通知",
-          "只报断开与需处理，恢复时补一条，不报每次探测成功。",
-          `<button class="toggle ${model.notify ? "on" : ""}" data-act="notify" role="switch" aria-checked="${model.notify ? "true" : "false"}"><i></i></button>`
-        )}
-      </div>
+          <div class="set-group">
+            <div class="set-label">安全设置<i aria-hidden="true"></i></div>
+            ${setFieldHTML(
+              "启动密码",
+              state.lock.saved
+                ? `每次启动先输 ${state.lock.saved} 位数字，忘了可用恢复码重设`
+                : "打开后先输 4 或 6 位数字才能进界面",
+              lockControlHTML(state.lock)
+            )}
+          </div>
+        </div>
 
-      <div class="set-group">
-        <div class="set-label">凭据</div>
-        ${setRowHTML("只在真正挂载时读取", "启动路径不碰凭据，避免每次开机弹授权框。", '<span class="set-state">已启用</span>')}
-        ${setRowHTML("密码不写进配置", "配置里只有引用名。密码存在本机加密文件里，跟着这台机器，换机器解不开。", "")}
+        <div class="set-foot">
+          <button class="btn primary" data-act="set-close">完成</button>
+        </div>
       </div>
     </div>`;
 }
@@ -996,7 +1057,6 @@ function windowHTML(model, view) {
     shares: () => sharesView(model),
     timeline: () => timelineView(model),
     doctor: () => doctorView(model),
-    settings: () => settingsView(model),
     about: () => aboutView(model)
   };
   const current = view;
@@ -1050,7 +1110,7 @@ function windowHTML(model, view) {
               aria-label="深色模式" title="${dark ? "切换到亮色" : "切换到深色"}">
               ${themeTrackHTML(dark)}
             </button>
-            <button class="tb-tool ${view === "settings" ? "on" : ""}" data-act="tb-settings" title="设置" aria-label="设置">
+            <button class="tb-tool ${state.settings.open ? "on" : ""}" data-act="tb-settings" title="设置" aria-label="设置">
               ${ICONS["tb-gear"]}
             </button>
             <button class="tb-tool ${state.feedback.open ? "on" : ""}" data-act="tb-feedback" title="发送反馈" aria-label="发送反馈">
@@ -1085,5 +1145,6 @@ function windowHTML(model, view) {
       </div>
       ${addOverlayHTML()}
       ${feedbackOverlayHTML()}
+      ${settingsOverlayHTML()}
     </div>`;
 }
