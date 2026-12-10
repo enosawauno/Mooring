@@ -467,14 +467,30 @@ def run_release(root: Path, mode: str, paths: list[str]) -> int:
             report.add(rel_manifest, 0, "rel-unsigned",
                        "清单没有 latest.json.sig：先跑 scripts/generate-manifest-key.py", "")
     else:
-        pub_path = Path(_os.environ.get("MOORING_RELEASE_PUBKEY")
-                        or Path.home() / ".mooring" / "runtime-manifest-signing-key.pub.pem")
-        if not pub_path.is_file():
-            report.add(rel_manifest, 0, "rel-no-pubkey", f"有签名但找不到公钥：{pub_path}", "")
+        pub_path = _pubkey_path(root)
+        if pub_path is None:
+            report.add(rel_manifest, 0, "rel-no-pubkey",
+                       "有签名却找不到公钥：把 hooks/lib/manifest-pubkey.pem 补回来", "")
         elif not _signature_verifies(manifest_path, sig_path, pub_path):
             report.add(rel_manifest, 0, "rel-sig-bad",
                        "清单签名验不过：签的不是这份内容，或密钥换过", "")
     return report.finish()
+
+
+def _pubkey_path(root: Path) -> Path | None:
+    """公钥是公开材料，入库；私钥只在本机。
+
+    先看仓库里那份（两端都能验，cross 才有意义），再退到本机家目录那份。
+    环境变量只给自测用。
+    """
+    for candidate in (
+        Path(_os.environ.get("MOORING_RELEASE_PUBKEY", "")),
+        Path(root) / "hooks/lib/manifest-pubkey.pem",
+        Path.home() / ".mooring" / "runtime-manifest-signing-key.pub.pem",
+    ):
+        if str(candidate) and candidate.is_file():
+            return candidate
+    return None
 
 
 def _signature_verifies(manifest: Path, sig: Path, pub: Path) -> bool:

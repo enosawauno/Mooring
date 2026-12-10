@@ -53,6 +53,10 @@ def generate(path: Path, pub_path: Path, force: bool) -> int:
         return 1
     print(f"私钥已写入：{path}（权限 600）")
     print(f"公钥已写入：{pub_path}")
+    repo_copy = Path(__file__).resolve().parent.parent / "hooks/lib/manifest-pubkey.pem"
+    repo_copy.parent.mkdir(parents=True, exist_ok=True)
+    repo_copy.write_bytes(pub_path.read_bytes())
+    print(f"公钥副本：{repo_copy}（公开材料，随仓库走；两端靠它验签）")
     print("备份提醒：这把钥匙丢了就只能换新密钥，老客户端将验不了新清单。")
     return 0
 

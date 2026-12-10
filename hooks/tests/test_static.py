@@ -341,6 +341,18 @@ def run_release(work: Path) -> None:
         else:
             os.environ["MOORING_RELEASE_PUBKEY"] = previous
 
+    # 公钥入库：镜像树与另一台机器都用仓库里那份验签，私钥不出本机。
+    import shutil
+
+    signed = work / "release-repo-pubkey"
+    (signed / "release").mkdir(parents=True, exist_ok=True)
+    (signed / "hooks" / "lib").mkdir(parents=True, exist_ok=True)
+    for name in ("Mooring-0.1.0-arm64.dmg", "latest.json"):
+        shutil.copy(good / "release" / name, signed / "release" / name)
+    shutil.copy(pub, signed / "hooks" / "lib" / "manifest-pubkey.pem")
+    sign(signed / "release")
+    expect_code("仓库里的公钥也能验签", 0, mg.gate_release, signed, "all", [])
+
     broken = work / "release-sha"
     (broken / "release").mkdir(parents=True, exist_ok=True)
     (broken / "release" / "Mooring-0.1.0-arm64.dmg").write_bytes(b"dmg-bytes")
