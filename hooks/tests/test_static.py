@@ -269,8 +269,11 @@ def run_danger(work: Path) -> None:
 
 def run_release(work: Path) -> None:
     print("\n== release")
+    import base64
     import hashlib
     import json
+    import os
+    import subprocess
 
     empty_root = work / "no-release"
     empty_root.mkdir(parents=True, exist_ok=True)
@@ -300,7 +303,43 @@ def run_release(work: Path) -> None:
         ],
     }
     (good / "release" / "latest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    expect_code("清单与包一致时通过", 0, mg.gate_release, good, "all", [])
+
+    # 清单没签名就必须拦：缺签名等于客户端无从确认这份清单是谁发的。
+    out = expect_code("清单没有签名即失败", 1, mg.gate_release, good, "all", [])
+    expect_hit("报出 rel-unsigned", "rel-unsigned", out)
+
+    key = work / "manifest-key.pem"
+    pub = work / "manifest-key.pub.pem"
+    subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(key)],
+                   check=True, capture_output=True)
+    subprocess.run(["openssl", "pkey", "-in", str(key), "-pubout", "-out", str(pub)],
+                   check=True, capture_output=True)
+
+    def sign(release_dir: Path) -> None:
+        done = subprocess.run(
+            ["openssl", "pkeyutl", "-sign", "-inkey", str(key), "-rawin",
+             "-in", str(release_dir / "latest.json")],
+            check=True, capture_output=True,
+        )
+        (release_dir / "latest.json.sig").write_bytes(base64.b64encode(done.stdout) + b"\n")
+
+    previous = os.environ.get("MOORING_RELEASE_PUBKEY")
+    os.environ["MOORING_RELEASE_PUBKEY"] = str(pub)
+    try:
+        sign(good / "release")
+        expect_code("签名与公钥对得上时通过", 0, mg.gate_release, good, "all", [])
+
+        # 签完再改内容：签名必须失效，这正是「清单被替换」的场景。
+        tampered = json.loads((good / "release" / "latest.json").read_text(encoding="utf-8"))
+        tampered["notes"] = ["改过的说明"]
+        (good / "release" / "latest.json").write_text(json.dumps(tampered), encoding="utf-8")
+        out = expect_code("清单被改过时验签失败", 1, mg.gate_release, good, "all", [])
+        expect_hit("报出 rel-sig-bad", "rel-sig-bad", out)
+    finally:
+        if previous is None:
+            os.environ.pop("MOORING_RELEASE_PUBKEY", None)
+        else:
+            os.environ["MOORING_RELEASE_PUBKEY"] = previous
 
     broken = work / "release-sha"
     (broken / "release").mkdir(parents=True, exist_ok=True)

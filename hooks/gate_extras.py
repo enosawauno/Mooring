@@ -8,12 +8,15 @@
 主文件在分发处延迟导入本模块，本模块在顶层导入主文件——运行时主文件已加载完成。
 """
 
+import base64 as _base64
+import binascii as _binascii
 import hashlib
 import json as _json
 import os as _os
 import re as _re
 import subprocess as _subprocess
 import sys
+import tempfile as _tempfile
 from pathlib import Path
 
 from mooring_gate import (
@@ -452,7 +455,48 @@ def run_release(root: Path, mode: str, paths: list[str]) -> int:
         if need not in platforms:
             report.warns += 1
             print(f"[warn] release 缺少 {need} 产物（只发一半，另一半用户收不到更新）")
+
+    # 签名这一段是发布链的开关：没有 latest.json.sig，客户端无从确认这份清单是谁发的。
+    # 缺私钥时脚本可以选择不出签名，但门禁不能装看不见——除非显式设了放行开关。
+    sig_path = out / "latest.json.sig"
+    if not sig_path.is_file():
+        if _os.environ.get("MOORING_ALLOW_UNSIGNED") == "1":
+            report.warns += 1
+            print("[warn] 清单没有签名（MOORING_ALLOW_UNSIGNED=1）：这份清单不得发布")
+        else:
+            report.add(rel_manifest, 0, "rel-unsigned",
+                       "清单没有 latest.json.sig：先跑 scripts/generate-manifest-key.py", "")
+    else:
+        pub_path = Path(_os.environ.get("MOORING_RELEASE_PUBKEY")
+                        or Path.home() / ".mooring" / "runtime-manifest-signing-key.pub.pem")
+        if not pub_path.is_file():
+            report.add(rel_manifest, 0, "rel-no-pubkey", f"有签名但找不到公钥：{pub_path}", "")
+        elif not _signature_verifies(manifest_path, sig_path, pub_path):
+            report.add(rel_manifest, 0, "rel-sig-bad",
+                       "清单签名验不过：签的不是这份内容，或密钥换过", "")
     return report.finish()
+
+
+def _signature_verifies(manifest: Path, sig: Path, pub: Path) -> bool:
+    """签名文件是 base64 的 64 字节；openssl 要原始字节，临时落盘再验。"""
+    try:
+        raw = _base64.b64decode(sig.read_bytes().strip())
+    except (ValueError, _binascii.Error):
+        return False
+    with _tempfile.NamedTemporaryFile(suffix=".sig", delete=False) as handle:
+        handle.write(raw)
+        tmp = Path(handle.name)
+    try:
+        done = _subprocess.run(
+            ["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(pub),
+             "-rawin", "-in", str(manifest), "-sigfile", str(tmp)],
+            capture_output=True,
+        )
+        return done.returncode == 0
+    except OSError:
+        return False
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def run_surface(root: Path, mode: str, paths: list[str]) -> int:

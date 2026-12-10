@@ -18,6 +18,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -188,8 +189,17 @@ def parse_args(argv):
     parser.add_argument("--notes", help="更新说明文件，一行一条")
     parser.add_argument("--released-at", default=None, help="ISO 时间，默认取当前 UTC")
     parser.add_argument("--out", default="release", help="输出目录")
-    parser.add_argument("--sign-key", default=None, help="Ed25519 私钥（PEM）")
-    parser.add_argument("--allow-unsigned", action="store_true", help="只在本地试跑时使用")
+    parser.add_argument(
+        "--sign-key",
+        default=str(Path.home() / ".mooring" / "runtime-manifest-signing-key.pem"),
+        help="Ed25519 私钥（PEM），默认取本机那把",
+    )
+    parser.add_argument(
+        "--allow-unsigned",
+        action="store_true",
+        default=os.environ.get("MOORING_ALLOW_UNSIGNED") == "1",
+        help="只在本地试跑时使用（也可用 MOORING_ALLOW_UNSIGNED=1）",
+    )
     parser.add_argument("--allow-missing-platforms", action="store_true")
     parser.add_argument("--print-command", action="store_true", help="打印 gh release 命令")
     return parser.parse_args(argv)
@@ -203,9 +213,16 @@ def main(argv=None) -> int:
         notes = read_notes(args.note, args.notes)
         released_at = args.released_at or now_iso()
         manifest = build_manifest(version, released_at, notes, assets)
+        key_path = Path(args.sign_key).expanduser() if args.sign_key else None
+        if key_path is not None and not key_path.is_file():
+            # 私钥缺失有两种命运：显式允许时出无签名清单（本地试跑），否则由
+            # write_outputs 直接拒绝——不能既没有签名又不吭声地出包。
+            if not args.allow_unsigned:
+                raise ManifestError(f"签名私钥不存在：{key_path}")
+            print(f"[warn] 私钥不存在（{key_path}），按 --allow-unsigned 出无签名清单", file=sys.stderr)
+            key_path = None
         manifest_path, signature_path = write_outputs(
-            manifest, Path(args.out).expanduser(), Path(args.sign_key).expanduser() if args.sign_key else None,
-            args.allow_unsigned,
+            manifest, Path(args.out).expanduser(), key_path, args.allow_unsigned,
         )
     except ManifestError as error:
         sys.stderr.write(f"[error] {error}\n")

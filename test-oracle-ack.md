@@ -68,3 +68,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-app/src/save_file.rs` | `escape_applescript` 与其断言在另一端照样编译 | 函数、导入与那条断言加 `cfg(target_os = "macos")` | 只有访达那条问路分支调用它，另一端走 PowerShell；断言内容与期望值一字未改
 `hooks/tests/test_static.py` | 没有这三道门禁的任何用例 | 新增 surface 9 例、deps 6 例、danger 6 例 | 三道此前只有文档承诺、没有实现；每条都给出「违规输入必须失败」的反向用例：私有面入暂存区、对外文档带内网痕迹、核心依赖平台层、无 SAFETY 的递归删除，以及各自的放行边界
 `hooks/tests/test_static.py` | 没有 release 门禁的任何用例 | 新增 11 例：无目录跳过、无包跳过、有包无清单、清单与包一致、sha256 不符、清单点名但文件缺失、清单写本机路径 | 这道门禁的判据全是「包与清单是否对得上」，没有一例是在真机上能顺手遇到的；写错 sha 或漏收录都只有严格比对才看得出来
+`hooks/tests/test_static.py` | release 用例只覆盖包与清单，不涉及签名 | 新增 5 例：清单无签名、签名与公钥匹配、清单被改后验签失败、rel-unsigned 与 rel-sig-bad 各自命中 | 签名是发布链的开关；「没签」与「签错」必须由门禁分别报出，不能靠人肉核对

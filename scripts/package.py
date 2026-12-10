@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -149,6 +150,46 @@ def sign_dmg(dmg: Path, identity: str) -> tuple[bool, str]:
     return check.returncode == 0, (check.stderr or check.stdout).strip()
 
 
+def discover_identity() -> str | None:
+    """用钥匙串里那张可用的签名证书，不写死身份。
+
+    写死 `-`（ad-hoc）会让人以为签名已经做过了：ad-hoc 的包在自己机器上打开都要
+    右键选「打开」，别人机器直接被拦。只有真找不到证书时才退回 ad-hoc，并把这件事
+    显式说出来，不静默降级。
+    """
+    result = run(["security", "find-identity", "-v", "-p", "codesigning"])
+    if result.returncode != 0:
+        return None
+    for line in result.stdout.splitlines():
+        match = re.search(r'"(.+)"', line)
+        if match:
+            return match.group(1)
+    return None
+
+
+def notarize(dmg: Path) -> str:
+    """有 keychain profile 才跑公证，没有就明确跳过。
+
+    凭据只能走 `notarytool store-credentials` 建好的 profile：把 apple-id 与密码
+    拼进命令行等于把密码写进 ps 输出。没凭据时跳过不失败，但要在输出里说清楚，
+    否则「看起来公证过了」比「知道没公证」更危险。
+    """
+    profile = os.environ.get("MOORING_NOTARY_PROFILE", "").strip()
+    if not profile:
+        return ("跳过公证：没有 keychain profile（先 xcrun notarytool store-credentials <名字>，"
+                "再设 MOORING_NOTARY_PROFILE）")
+    submitted = run(["xcrun", "notarytool", "submit", str(dmg), "--wait",
+                     "--keychain-profile", profile])
+    if submitted.returncode != 0:
+        detail = (submitted.stderr or submitted.stdout).strip().replace("\n", " ")[:300]
+        return f"公证失败：{detail}"
+    stapled = run(["xcrun", "stapler", "staple", str(dmg)])
+    if stapled.returncode != 0:
+        detail = (stapled.stderr or stapled.stdout).strip().replace("\n", " ")[:300]
+        return f"公证通过但装订失败：{detail}"
+    return "公证完成并已装订"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="打 macOS 产物（app + dmg）")
     parser.add_argument("--skip-build", action="store_true", help="复用已有的 .app")
@@ -162,7 +203,9 @@ def main(argv: list[str] | None = None) -> int:
 
     version = product_version()
     name = product_name()
-    identity = os.environ.get("APPLE_SIGNING_IDENTITY", ADHOC)
+    identity = os.environ.get("APPLE_SIGNING_IDENTITY") or discover_identity() or ADHOC
+    if identity == ADHOC:
+        print("[package] 钥匙串里没有签名证书，退回 ad-hoc：这个包在本机也要右键打开", file=sys.stderr)
 
     try:
         if not args.skip_build:
@@ -191,6 +234,8 @@ def main(argv: list[str] | None = None) -> int:
         reason = signature_block_reason(ok, detail, args.allow_unsigned)
         if reason:
             raise PackageError(reason)
+        notary = notarize(dmg)
+        print(f"[package] {notary}")
     except PackageError as err:
         print(f"[package] 失败：{err}", file=sys.stderr)
         return 1
@@ -201,6 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  dmg     : {dmg}")
     print(f"  size    : {size}")
     print(f"  sha256  : {digest}")
+    print(f"  公证    : {notary}")
     print("  下一步  : python3 scripts/release_manifest.py --version %s --asset macos:%s:%s" % (
         version,
         arch_label(),
