@@ -9,6 +9,9 @@ spikes/
 # 本机行为规则，写给 AI 协作者看的，不对外
 AGENTS.md
 
+# 反馈台账：含用户原话与本机路径，只在本地维护
+USER_FEEDBACK.md
+
 # 构建产物
 target/
 node_modules/
