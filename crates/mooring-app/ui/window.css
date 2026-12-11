@@ -164,13 +164,13 @@
 }
 
 /* ── 标题栏的添加挂载 ──────────────────────────────────────────────
-   静止：左端一枚 22 的圆，渐变取两档邻近绿（上亮 `--btn-solid-hover`、下深
-   `--accent-green-edge`），右边「添加挂载」14 号。悬停时这枚圆向左上右下四个边
-   一起长开、铺满整颗按钮，文字与加号同时落到 `--btn-solid-fg`。
+   它不再占满 33 的格子：三枚图标去掉外框之后只剩 16 的墨迹，胶囊却还是一整个
+   可见的框，并排就显得高一档。现在胶囊高 25 = 左端那枚 16 的圆 + 上下各 4.5，
+   圆与邻居的图标同大，整颗按钮在 33 的格子里垂直居中。
 
-   33 高与 999 圆角是全套界面里唯一的按钮破例：右上角另外三枚是 30×33 的图标，
-   这一枚靠形状表明自己是动作、不是又一个工具图标，不靠颜色。高度按那三枚取——
-   同一排里差一像素，眼睛会把它读成没对齐。
+   静止：16 的圆，渐变取两档邻近绿（上亮 `--btn-solid-hover`、下深
+   `--accent-green-edge`），右边「添加挂载」13 号。悬停时这枚圆向左上右下四个边
+   一起长开、铺满整颗按钮，文字与加号同时落到 `--btn-solid-fg`。
    圆与文字谁也不能在悬停时消失——铺满之后仍要读得出点的是什么。
    放在标题栏而不是列表里，还有一条硬理由：内容区每轮巡检都会整块重绘，
    按钮在内容区时会被重建，悬停态跟着丢，看上去就是一直在闪。 */
@@ -178,15 +178,15 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: var(--tb-cell);
+  gap: 6px;
+  height: 25px;
   margin-right: 10px;
-  padding: 0 14px 0 4px;
+  padding: 0 12px 0 4px;
   border: var(--hairline) solid var(--border-strong);
   border-radius: 999px;
   background: transparent;
   font: inherit;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--text-secondary);
   cursor: pointer;
   overflow: hidden;
@@ -196,12 +196,9 @@
 .add-pill-fill {
   position: absolute;
   left: 4px;
-  /* 22 而不是 24：旁边三枚是 16 的线描图标，24 的实心圆比它们高出整整一圈，
-     并排看就像这枚按钮比邻居大一号。圆缩到 22，胶囊外面仍是 33 高，
-     四件的中轴与上下边完全一致。 */
-  top: 5.5px;
-  bottom: 5.5px;
-  width: 22px;
+  top: 4px;
+  bottom: 4px;
+  width: 16px;
   border-radius: 999px;
   background: linear-gradient(to bottom, var(--btn-solid-hover), var(--accent-green-edge));
   /* 四个边一起过渡：只改宽度的话，胶囊长不高，悬停后成了一条窄带。 */
@@ -224,11 +221,17 @@
 .add-pill-icon {
   position: relative;
   z-index: 1;
-  width: 22px;
-  height: 22px;
+  width: 16px;
+  height: 16px;
   display: grid;
   place-items: center;
   color: var(--btn-solid-fg);
+}
+
+/* 16 的圆里放 12 的加号：四周各留 2，笔画不贴边。 */
+.add-pill-icon svg {
+  width: 12px;
+  height: 12px;
 }
 
 .add-pill-text {
