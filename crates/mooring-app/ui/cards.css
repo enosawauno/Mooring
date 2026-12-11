@@ -16,7 +16,8 @@
    上下内边距 9 / 8 而不是各 12：两行文字加一条容量条只有 44 高，上下各留 12
    等于三成面积是空边——七张叠在一起就显得整列很重。左边留 26 是给卡内的拖拽手柄。 */
 .list .row {
-  padding: 9px 12px 8px 26px;
+  /* 上下各多留 1：一行文字加一条容量条原本贴着卡缘，加两像素才有呼吸。 */
+  padding: 10px 12px 9px 26px;
   border-radius: var(--radius-window);
   background: var(--card-face);
   cursor: pointer;
@@ -83,7 +84,7 @@
 .list .row-wrap + .row,
 .list .row + .row-wrap,
 .list .row + .row {
-  margin-top: 10px;
+  margin-top: 13px;
 }
 
 /* 每条共享的左侧色条在卡片里是多余的一竖：卡片本身已经有边与影，
@@ -97,8 +98,8 @@
    地址、共享名、延迟才不会被右列挤成省略号。 */
 .list .row-side {
   position: absolute;
-  /* 与标题同一行：内边距收到 9 之后，12 会让胶囊比标题低三像素。 */
-  top: 9px;
+  /* 与标题同一行：跟随上面那 10 的内边距，写 12 会让胶囊比标题低三像素。 */
+  top: 10px;
   right: 12px;
 }
 

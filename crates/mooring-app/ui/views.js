@@ -32,6 +32,8 @@ const ICONS = {
   /* 标题栏加号：与齿轮同一套实心画法（17 画布、臂宽 2.8、总长 12），
      旁边三枚里两枚是实心，描边加号会显得轻一档。 */
   "tb-plus": '<svg width="16" height="16" viewBox="0 0 17 17" aria-hidden="true"><path fill="currentColor" d="M7.1 2.5h2.8v4.6h4.6v2.8h-4.6v4.6H7.1v-4.6H2.5V7.1h4.6z"/></svg>',
+  /* 复制：两张错位叠放的圆角纸，前一张留白边，重叠处才分得开。 */
+  copy: '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><rect x="5.4" y="5.4" width="8.2" height="8.2" rx="1.6"/><path d="M10.6 5.4V3.9c0-.8-.6-1.4-1.4-1.4H3.9c-.8 0-1.4.6-1.4 1.4v5.3c0 .8.6 1.4 1.4 1.4h1.5"/></g></svg>',
   anchor: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="5" r="2" stroke="currentColor" stroke-width="1.5"/><path d="M12 7v11M6.5 14.5c0 3 2.5 4.5 5.5 4.5s5.5-1.5 5.5-4.5M8.6 10.4 12 12.6l3.4-2.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 };
 
@@ -560,7 +562,7 @@ function detailHTML(t, model) {
       <div class="events">
         <div class="events-head">
           <span>最近事件</span>
-          <button class="event-copy" data-act="copy-share-log" ${events.length ? "" : "disabled"}>复制</button>
+          <button class="event-copy" data-act="copy-share-log" title="复制最近事件" aria-label="复制最近事件" ${events.length ? "" : "disabled"}>${ICONS.copy}</button>
         </div>
         ${
           events.length

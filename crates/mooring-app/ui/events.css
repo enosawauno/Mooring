@@ -1,0 +1,168 @@
+/*
+ * 最近事件（详情页下半段）。
+ *
+ * 从 window.css 拆出来的：那一份已经顶到规模上限，而事件区自成一块——
+ * 一行三格的网格、四类状态的着色、滚动容器，不与上面的读数、容量环共用规则。
+ * 在 window.css 之后加载，同名选择器以这里为准。
+ */
+
+.events {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  /* 不再自己加外边距：上面那排动作按钮已有 20 的下边距，再叠 16 就是 36 的空白带。
+     事件区自带底色与圆角，与上方本来就是两件事，不需要两层间距。 */
+  margin-top: 0;
+  /* 一整块，不是一条分隔线：底色比详情卡深一档，四周收圆，像一个嵌进去的面板。
+     之前只有一条上边线加 10 的内边距，和上面的读数挤在同一张卡上，看不出边界。
+     圆角取卡片那一档（25）：项目里只剩 25 与 8 两档，8 在近三百像素高的块上
+     等于没倒角，看上去仍是一条补丁。裁掉溢出，滚动区才不会顶出圆角。 */
+  background: var(--bg-base);
+  border-radius: var(--radius-card);
+  padding: 12px 14px 10px;
+  overflow: hidden;
+}
+
+.events-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  margin-bottom: 6px;
+}
+
+/* 复制：图标按钮，放在「最近事件」这行的右端。
+   原来是一枚跟着标题飘的文本链，和右侧的版本号、胶囊挤在同一行上方，
+   看上去像忘了归位的控件。 */
+.event-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin: -5px -4px -5px 0;
+  background: none;
+  border: 0;
+  padding: 0;
+  border-radius: var(--radius-control);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: color var(--motion-fade) var(--ease), background var(--motion-fade) var(--ease);
+}
+
+.event-copy:hover {
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  color: var(--text-primary);
+}
+
+.event-copy:disabled {
+  color: var(--text-faint);
+  opacity: 0.5;
+  cursor: default;
+}
+
+.event {
+  display: grid;
+  grid-template-columns: 62px 1fr auto;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  padding: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.event-at {
+  color: var(--text-faint);
+}
+
+.event-move {
+  color: var(--text-secondary);
+}
+
+.event-reason {
+  color: var(--text-faint);
+  text-align: right;
+}
+
+.event.empty-row {
+  display: block;
+  color: var(--text-faint);
+}
+
+.event-log {
+  /* 不再写死上限：高度由 .events 剩下的空间决定，
+     底部因此正好压在卡片下沿上，多出来的行被那条边切掉。 */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  /* 日志用滚轮翻，不画滚动条：系统默认的浅色槽在这块深底卡片上是一条白杠。 */
+  scrollbar-width: none;
+  margin-top: 4px;
+  /* 整段不再用等宽：中文在等宽字里偏细，整屏日志像没对齐的打字稿。
+     只有时间戳走等宽——它的每一位都要落在同一个格子上。 */
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+
+.event-log::-webkit-scrollbar {
+  display: none;
+}
+
+/* 一行三格：时间、类型、正文。三列的宽度是固定的，正文因此全部落在同一条左缘上，
+   竖向扫一眼就能看出「同一时刻发生了什么」，而不是靠读每一行。
+   行与行之间一道发丝线：只靠行距分不开二十行同类记录。 */
+.event-line {
+  display: grid;
+  grid-template-columns: 58px 36px 1fr;
+  gap: 10px;
+  align-items: baseline;
+  padding: 3px 0;
+}
+
+.event-line + .event-line {
+  border-top: 0.5px solid color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
+/* 时间戳是唯一走等宽的地方：七位固定宽、逐位对齐，秒数跳动时左边不会整体位移。 */
+.event-line .event-at {
+  font-family: var(--font-numeric);
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+.event-kind {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.event-text {
+  overflow-wrap: anywhere;
+}
+
+.k-warn .event-kind {
+  color: var(--accent-orange);
+}
+
+.k-dropout .event-kind {
+  color: var(--accent-red);
+}
+
+.k-recovered .event-kind,
+.k-connected .event-kind {
+  color: var(--accent-green);
+}
+
+/* 「意图」是中性事件：用最弱的一档灰，不参与状态配色。
+   蓝只剩「重连中」一个语义，别在这里再开一个。 */
+.k-intent .event-kind {
+  color: var(--text-tertiary);
+}

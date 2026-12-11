@@ -179,9 +179,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 25px;
+  height: 27px;
   margin-right: 10px;
-  padding: 0 12px 0 4px;
+  padding: 0 13px 0 5px;
   border: var(--hairline) solid var(--border-strong);
   border-radius: 999px;
   background: transparent;
@@ -195,18 +195,22 @@
 
 .add-pill-fill {
   position: absolute;
-  left: 4px;
-  top: 4px;
-  bottom: 4px;
+  left: 5px;
+  /* 显式给宽高、靠 top 50% 去掉一半来居中：用 top/bottom 两边撑的话，
+     高度会跟着 0.5px 描边在不同 DPI 下取整，圆一会儿 16×15、一会儿 16×17。 */
+  top: 50%;
   width: 16px;
+  height: 16px;
+  margin-top: -8px;
   border-radius: 999px;
   background: linear-gradient(to bottom, var(--btn-solid-hover), var(--accent-green-edge));
-  /* 四个边一起过渡：只改宽度的话，胶囊长不高，悬停后成了一条窄带。 */
+  /* 四个方向一起过渡：只改宽度的话，胶囊长不高，悬停后成了一条窄带。 */
   transition:
     left 220ms var(--ease),
     top 220ms var(--ease),
-    bottom 220ms var(--ease),
-    width 220ms var(--ease);
+    width 220ms var(--ease),
+    height 220ms var(--ease),
+    margin-top 220ms var(--ease);
 }
 
 .add-pill:hover .add-pill-fill,
@@ -214,8 +218,9 @@
 .add-pill.on .add-pill-fill {
   left: 0;
   top: 0;
-  bottom: 0;
   width: 100%;
+  height: 100%;
+  margin-top: 0;
 }
 
 .add-pill-icon {
@@ -428,9 +433,16 @@
    不叠左侧实心竖条——列表没有，侧栏有，同一屏就成了两套选中语言；
    浓度也不能到 16%，那会让侧栏成为主按钮之外第二块成片的绿。 */
 .nav.on {
+  /* 底色只差 8%，光靠它指认当前位置太弱：选中的项把文字提到品牌绿并加重一档，
+     一屏里只有一处彩色文字，位置一眼就能找到。 */
   background: color-mix(in srgb, var(--border-glow) 8%, var(--card-face));
-  color: var(--text-primary);
-  font-weight: 500;
+  color: var(--accent-green);
+  font-weight: 600;
+}
+
+/* 悬停不得把选中项改回白色：那样鼠标一过，当前位置又看不见了。 */
+.nav.on:hover {
+  color: var(--accent-green);
 }
 
 /* 徽标只是一个数，不是状态芯片：去掉药丸底，只留橙色数字。
@@ -580,9 +592,9 @@
   background: var(--surface-card);
   /* 与窗口壳同一条弧线：详情卡是这一页最大的面板，圆角比它小会显得没对齐。 */
   border-radius: var(--radius-window);
-  /* 底部不留内边距：事件列表要一直排到卡片下沿，被整块的底边切，
-     而不是在离底边还有 24 的地方被切断、下面空一条。 */
-  padding: 24px 24px 0;
+  /* 底部留 16：事件区现在自己是带底色的圆角块，得让它离卡片下沿有余量，
+     否则那块底色的直角边会顶在 25 的大圆角上。 */
+  padding: 24px 24px 16px;
   overflow-y: auto;
   min-height: 0;
 }
@@ -650,6 +662,12 @@
   align-items: center;
   gap: 20px;
   margin-top: 14px;
+  /* 环与图例必须同一色：之前弧混了卡片底色做柔化、图例点用满饱和原色，
+     同一个「已用」在环上偏灰、在图例里发亮，两块对不上。
+     现在三个色只在这里定义一次，弧和图例都从这里取。 */
+  --ring-used: color-mix(in srgb, var(--border-glow) 88%, var(--surface-card));
+  --ring-free: color-mix(in srgb, var(--accent-green) 42%, var(--surface-card));
+  --ring-total: var(--text-faint);
 }
 
 .ring {
@@ -661,12 +679,14 @@
 .ring-track {
   fill: none;
   stroke: var(--ui-track);
-  stroke-width: 7;
+  /* 加粗之后三圈之间的净空仍要留得住：半径 60 / 45 / 31、环宽 9，
+     相邻两圈之间还有 6px 的空气。 */
+  stroke-width: 9;
 }
 
 .ring-arc {
   fill: none;
-  stroke-width: 7;
+  stroke-width: 9;
   stroke-linecap: round;
 }
 
@@ -675,16 +695,16 @@
 /* 一圈里只用同一个色相的两档深浅：外圈是"已用"的实绿，内圈是"可用"的浅绿。
    两个色相（蓝 + 绿）并排会像图表库的默认配色，也与界面的单一强调色打架。 */
 .ring-arc.r-used {
-  stroke: color-mix(in srgb, var(--border-glow) 88%, var(--surface-card));
+  stroke: var(--ring-used);
 }
 
 .ring-arc.r-free {
-  stroke: color-mix(in srgb, var(--accent-green) 42%, var(--surface-card));
+  stroke: var(--ring-free);
 }
 
 /* 总容量画满一圈，用最淡的一档灰：它是基准，不是数值。 */
 .ring-arc.r-total {
-  stroke: var(--text-faint);
+  stroke: var(--ring-total);
 }
 
 /* 圆心读数与指标行同一套：同一个数值字体、25 单位（约等于那边的 26px）、900、
@@ -710,45 +730,53 @@
 .ring-legend {
   display: flex;
   flex-direction: column;
+  /* 三行贴着环的中线居中：环 140 高、三行合计约 64，顶对齐会让下半截空着。 */
+  justify-content: center;
   min-width: 0;
   flex: 1;
 }
 
+/* 图例三行：色块、标签、数值固定成三列，数值右端对齐。
+   行距收到 2px——原来上下各 4 加 1.5 行高，三行摊开七十多像素，
+   和图例右边那个 140 的环放在一起就显得散。 */
 .ring-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 7px 1fr auto;
   align-items: center;
   gap: 8px;
-  /* 与上面键值行同一套行距：11 号字、1.5 行高、上下各 4 —— 两块的节奏才连得上。 */
-  padding: 4px 0;
+  padding: 2px 0;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--text-secondary);
 }
 
 .ring-row b {
-  margin-left: auto;
   color: var(--text-primary);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
+/* 色块与环上那一段共用同一个变量，不另写着色；
+   7px 的实心圆在深底上边缘会糊，压一圈 1.5px 的同色淡边把轮廓收干净。 */
 .ring-row .dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   flex: none;
+  background: var(--dot);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--dot) 26%, transparent);
 }
 
 .dot.r-used {
-  background: var(--border-glow);
+  --dot: var(--ring-used);
 }
 
 .dot.r-free {
-  background: var(--accent-green);
+  --dot: var(--ring-free);
 }
 
 .dot.r-total {
-  background: var(--text-faint);
+  --dot: var(--ring-total);
 }
 
 /* 三列等宽，所以中列的中心就是整块的中线。 */
@@ -997,133 +1025,6 @@
    之前只把 flex 加在 .events 上，里面 .event-log 还压着 max-height: 240 ——
    于是外框被拉到卡片底边，日志却在 240 处停住，下面留一条 40 的空档。
    现在日志自己撑满，切口才落在卡片的下沿。 */
-.events {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  margin-top: 16px;
-  border-top: 0.5px solid var(--ui-line-soft);
-  padding: 10px 0 0;
-}
-
-.events-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 12px;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  margin-bottom: 6px;
-}
-
-.event-copy {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-}
-
-.event-copy:hover {
-  color: var(--accent-green);
-}
-
-.event-copy:disabled {
-  color: var(--text-faint);
-  cursor: default;
-}
-
-.event {
-  display: grid;
-  grid-template-columns: 62px 1fr auto;
-  gap: 12px;
-  font-size: 12px;
-  color: var(--text-tertiary);
-  padding: 4px 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.event-at {
-  color: var(--text-faint);
-}
-
-.event-move {
-  color: var(--text-secondary);
-}
-
-.event-reason {
-  color: var(--text-faint);
-  text-align: right;
-}
-
-.event.empty-row {
-  display: block;
-  color: var(--text-faint);
-}
-
-.event-log {
-  /* 不再写死上限：高度由 .events 剩下的空间决定，
-     底部因此正好压在卡片下沿上，多出来的行被那条边切掉。 */
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  /* 日志用滚轮翻，不画滚动条：系统默认的浅色槽在这块深底卡片上是一条白杠。 */
-  scrollbar-width: none;
-  margin-top: 2px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--text-secondary);
-}
-
-.event-log::-webkit-scrollbar {
-  display: none;
-}
-
-.event-line {
-  display: grid;
-  grid-template-columns: 64px 34px 1fr;
-  gap: 8px;
-  padding: 2px 0;
-}
-
-.event-line .event-at {
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-}
-
-.event-kind {
-  color: var(--text-faint);
-}
-
-.event-text {
-  overflow-wrap: anywhere;
-}
-
-.k-warn .event-kind {
-  color: var(--accent-orange);
-}
-
-.k-dropout .event-kind {
-  color: var(--accent-red);
-}
-
-.k-recovered .event-kind,
-.k-connected .event-kind {
-  color: var(--accent-green);
-}
-
-/* 「意图」是中性事件，不占用颜色：蓝只剩「重连中」一个语义。 */
-.k-intent .event-kind {
-  color: var(--text-secondary);
-}
-
 .conflict {
   margin-top: 12px;
   padding: 10px 12px;
@@ -1525,6 +1426,12 @@
   font-size: 12px;
 }
 
+/* 页脚的 Beta 与版本号再降一档：它是页脚的落款，不该和正文里的小字同重。 */
+.side-beta,
+.side-ver {
+  font-size: 11px;
+}
+
 /* 说明、标签与元数据 */
 .group-label,
 .metric-k,
@@ -1555,9 +1462,7 @@
 .fb-logs-hint,
 .fb-pending,
 .fb-result-upload,
-.fb-result-reason,
-.side-beta,
-.side-ver {
+.fb-result-reason {
   font-size: 12px;
 }
 
