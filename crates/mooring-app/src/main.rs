@@ -153,6 +153,18 @@ fn main() {
         std::process::exit(smb_helper());
     }
 
+    /* 诊断用：把窗口那一份快照原样打到标准输出，然后退出。
+       界面说「还没有共享」而引擎在写盘时，要分清是数据没有，还是界面没拿到——
+       这一条给的就是界面此刻会拿到的东西，不必再猜。 */
+    if std::env::args().any(|arg| arg == "--dump-snapshot") {
+        let host = Host::boot();
+        match serde_json::to_string_pretty(&host.snapshot()) {
+            Ok(text) => println!("{text}"),
+            Err(err) => eprintln!("快照打不出来：{err}"),
+        }
+        std::process::exit(0);
+    }
+
     // 登录项带 --hidden：开机只驻留托盘。手动启动（快捷方式、安装器的「打开」）不带参数，
     // 直接把主窗口亮出来——启动一个什么都没有的进程是说不通的。
     let hidden = std::env::args().any(|arg| arg == "--hidden");
