@@ -185,6 +185,8 @@ mod tests {
 
 /// 锁文件里要写下持有者，否则「已经在运行」这句话说不清是谁在跑，
 /// 用户只能自己去翻进程列表。
+/// 只有 unix 端把 pid 写进锁文件：Windows 用命名互斥体，没有可读的归属方。
+#[cfg(unix)]
 #[test]
 fn the_lock_file_names_its_owner() {
     let dir = std::env::temp_dir().join(format!("mooring-owner-{}", std::process::id()));
