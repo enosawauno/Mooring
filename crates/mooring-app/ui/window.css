@@ -897,48 +897,41 @@
   background: var(--btn-solid-hover);
 }
 
-/* 「删除挂载」：照抄给定的那段形变（50 圆 → 悬停 140 红胶囊，图标 12 放大到 50
-   并下沉 60%，文案由 ::before 从 2px 浮到 13px）。数值一处未改；类名换成 .act-del
-   以免撞名，文案改由 attr(data-label) 取真实动作名。 */
-.act-del {
-  position: relative; display: flex; align-items: center; justify-content: center;
-  width: 50px; height: 50px;
-  border: none; border-radius: 50%;
-  background-color: rgb(20, 20, 20);
-  box-shadow: 0px 0px 20px rgba(0, 0, 0, 0.164);
-  font-weight: 600; cursor: pointer; transition-duration: 0.3s;
-  overflow: hidden;
-  flex: none; /* 原版独立摆放；这里在 flex 行里，不加会被压窄 */
-  margin-left: auto; /* 换行之后落在最右，免得同行的「暂停巡检」被拉成半行 */
-}
+/* 「删除挂载」：.button / .svgIcon 两条规则是给定样式的原样照抄，数值与属性未改
+   （只是把声明并到同一行，省行数）。文案由 attr(data-label) 取，原版写死 "Delete"。
+   外面套一层固定 140×50 的 .act-del-slot：原版单独摆放，这里在一排按钮中间，
+   宽度一变会把邻居挤走、自己也在鼠标底下挪位置，悬停反复丢失就成了抖动。
+   .pending 是二次确认时把悬停那一套原样钉住，否则点完第一下界面毫无变化。 */
+.act-del-slot { flex: none; width: 140px; height: 50px; margin-left: auto; display: flex; align-items: center; justify-content: flex-start; }
 
-.act-del-ico {
-  width: 12px; transition-duration: 0.3s;
+.button {
+  width: 50px; height: 50px; border-radius: 50%;
+  background-color: rgb(20, 20, 20); border: none; font-weight: 600;
   display: flex; align-items: center; justify-content: center;
+  box-shadow: 0px 0px 20px rgba(0, 0, 0, 0.164); cursor: pointer;
+  transition-duration: .3s; overflow: hidden; position: relative;
 }
 
-.act-del-ico svg { width: 12px; height: 12px; display: block; }
-.act-del-ico svg path { fill: white; }
+.svgIcon { width: 12px; transition-duration: .3s; }
+.svgIcon path { fill: white; }
 
-.act-del:hover { width: 140px; border-radius: 50px; background-color: rgb(255, 69, 69); }
-.act-del:hover .act-del-ico { width: 50px; transform: translateY(60%); }
-
-.act-del::before {
-  position: absolute; top: -20px;
-  content: attr(data-label); color: white;
-  transition-duration: 0.3s; font-size: 2px;
-  white-space: nowrap;
+.button:hover {
+  width: 140px; border-radius: 50px; transition-duration: .3s;
+  background-color: rgb(255, 69, 69); align-items: center;
 }
 
-.act-del:hover::before { font-size: 13px; opacity: 1; transform: translateY(30px); }
+.button:hover .svgIcon { width: 50px; transition-duration: .3s; transform: translateY(60%); }
 
-/* 二次确认：点过一下之后常驻展开。悬停才出字的话，第一下点完界面毫无变化，
-   用户不知道自己在确认什么。展开用的是同一套数值，只是不靠鼠标。 */
-.act-del.pending {
-  width: 140px; border-radius: 50px; background-color: rgb(255, 69, 69);
+.button::before {
+  position: absolute; top: -20px; content: attr(data-label); color: white;
+  transition-duration: .3s; font-size: 2px;
 }
-.act-del.pending .act-del-ico { width: 50px; transform: translateY(60%); }
-.act-del.pending::before { font-size: 13px; opacity: 1; transform: translateY(30px); }
+
+.button:hover::before { font-size: 13px; opacity: 1; transform: translateY(30px); transition-duration: .3s; }
+
+.button.pending { width: 140px; border-radius: 50px; background-color: rgb(255, 69, 69); }
+.button.pending .svgIcon { width: 50px; transform: translateY(60%); }
+.button.pending::before { font-size: 13px; opacity: 1; transform: translateY(30px); }
 
 .detail-meta {
   display: flex;
