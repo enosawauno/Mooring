@@ -889,11 +889,12 @@
   place-items: center;
 }
 
-/* 图标宽度写死 14、高度按各自比例算：这批图标格子不一样（24 方、448×512 竖长）。 */
+/* 高度统一 16，宽度按各自比例：垃圾桶那枚是 448×512 的竖长格子，宽出来会矮一截。
+   定高之后五枚的上缘与下缘在同一条线上，看着才是一套。 */
 .act-ico svg {
   display: block;
-  width: 14px;
-  height: auto;
+  width: auto;
+  height: 16px;
 }
 
 .act-label {

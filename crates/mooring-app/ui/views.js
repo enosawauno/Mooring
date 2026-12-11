@@ -339,16 +339,18 @@ function deleteBtn(t, label) {
 }
 
 const TRASH_ICON =
-  '<svg viewBox="0 0 448 512" aria-hidden="true"><path fill="currentColor" d="M135.2 17.7L128 32H32C14.3 32 0 46.3 0 64S14.3 96 32 96H416c17.7 0 32-14.3 32-32s-14.3-32-32-32H320l-7.2-14.3C307.4 6.8 296.3 0 284.2 0H163.8c-12.1 0-23.2 6.8-28.6 17.7zM416 128H32L53.2 467c1.6 25.3 22.6 45 47.9 45H346.9c25.3 0 46.3-19.7 47.9-45L416 128z"></path></svg>';
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9.4 3h5.2l1 1.8H20V7H4V4.8h4.4zM6.2 8.6h11.6l-.9 11.1a2 2 0 0 1-2 1.9H9.1a2 2 0 0 1-2-1.9z"/></svg>';
 
 const ACT_ICONS = {
-  /* 实心图标、24 网格、只吃 currentColor——和 fops 的 components/ui/toolbarPillIcons.tsx
-     同一套画法：那边也是 viewBox="0 0 24 24" 加 data-filled，靠 fill 而不是描边。 */
-  open: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2z"/></svg>',
-  retry: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 5V2L8 6l4 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg>',
-  mount: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 17h14v2H5zM12 5l6 8H6z"/></svg>',
-  edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>',
-  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+  /* 一律实心、24 网格、只吃 currentColor，与垃圾桶那枚同一画法：
+     都按「墨迹铺满 2..22」来画，所以五枚摆在一起时大小、重量是一致的。
+     线条版与实心版混排过一版，细线那些显得又小又轻，看着像从别处抠来的。 */
+  open: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 6.4A2.6 2.6 0 0 1 4.6 3.8h4.1l2.1 2.1H19.4A2.6 2.6 0 0 1 22 8.5v9.1a2.6 2.6 0 0 1-2.6 2.6H4.6A2.6 2.6 0 0 1 2 17.6z"/></svg>',
+  retry: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3a9 9 0 1 0 8.5 12h-2.2A6.8 6.8 0 1 1 12 5.2V9l5-4-5-4z"/></svg>',
+  mount: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 3h2v10.2l3.3-3.3 1.4 1.4L12 17l-5.7-5.7 1.4-1.4 3.3 3.3zM4 18h16v2.5H4z"/></svg>',
+  unmount: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 21h2V10.8l3.3 3.3 1.4-1.4L12 7l-5.7 5.7 1.4 1.4 3.3-3.3zM4 3.5h16V6H4z"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 17.2V21h3.8L19.9 6.9a1.6 1.6 0 0 0 0-2.3l-1.5-1.5a1.6 1.6 0 0 0-2.3 0L3 17.2z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5.8 3.5h4.7v17H5.8zM13.5 3.5h4.7v17h-4.7z"/></svg>',
 };
 
 function ringHTML(t) {
