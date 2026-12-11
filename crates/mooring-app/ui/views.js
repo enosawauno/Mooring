@@ -1097,10 +1097,12 @@ function windowHTML(model, view) {
   const needs = needsAttention(model.targets);
   const current = view;
   const dark = document.documentElement.dataset.theme === "dark";
+  /* 导航不带图标：三个入口的字自己说明去处，前面再挂一枚线描图标，
+     只是把文字往右推一截。字数放得开，名字也就敢写全——四个字比两个字少猜。 */
   const nav = [
-    ["shares", "共享", ICONS.shares, needs || ""],
-    ["doctor", "诊断", ICONS.doctor, ""],
-    ["about", "关于", ICONS.about, ""]
+    ["shares", "共享挂载", needs || ""],
+    ["doctor", "连接诊断", ""],
+    ["about", "关于", ""]
   ];
   const mac = model.platform !== "windows";
   const lights = mac
@@ -1164,9 +1166,9 @@ function windowHTML(model, view) {
           <nav class="side-nav">
             ${nav
               .map(
-                ([k, label, icon, badge]) => `
+                ([k, label, badge]) => `
               <button class="nav ${current === k ? "on" : ""}" data-view="${k}">
-                ${icon}<span>${label}</span>${badge ? `<i class="nav-badge">${badge}</i>` : ""}
+                <span>${label}</span>${badge ? `<i class="nav-badge">${badge}</i>` : ""}
               </button>`
               )
               .join("")}

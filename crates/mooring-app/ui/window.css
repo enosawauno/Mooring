@@ -395,20 +395,21 @@
 .side-nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 8px; /* 行高 44，再贴 2px 排就成了一整块字墙 */
 }
 
+/* 导航不带图标：左内边距就是文字左缘；四个字放得开，名字才敢写全。 */
 .nav {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 36px;
+  height: 44px;
   font: inherit;
-  font-size: 14px;
+  font-size: 16px;
   color: var(--text-secondary);
   background: transparent;
   border: 0;
-  padding: 0 10px;
+  padding: 0 12px;
   border-radius: var(--radius-control);
   cursor: pointer;
   text-align: left;
