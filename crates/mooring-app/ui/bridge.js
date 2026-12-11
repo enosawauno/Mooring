@@ -255,17 +255,26 @@ function subFor(target) {
   const reason = REASON[target.last] || "尚未探过";
   // 还在连接路上就别念「尚未探过 · 不会自动重试」：那是在描述失败，而不是进行中。
   if (isConnecting(target)) {
-    return target.probes ? "已连通，正在挂载" : "正在连接";
+    // 按「探通了没有」分句，不按探测次数：次数只说明问过几次，不说明通没通。
+    return target.last === "ok" ? "已连通，正在挂载" : "正在连接";
   }
   switch (target.state) {
     case "moored":
       return target.last_ms === null || target.last_ms === undefined
         ? "等待下一次探测"
         : `延迟 ${target.last_ms} ms`;
-    case "adrift":
-      return target.next === null || target.next === undefined
-        ? `${reason} · 不会自动重试`
-        : `${reason} · ${target.next} 秒后重试`;
+    case "adrift": {
+      const tail =
+        target.next === null || target.next === undefined
+          ? "不会自动重试"
+          : `${target.next} 秒后重试`;
+      /* 探测通了却还是断开，卡住的是挂载那一步。这时写「探测成功」会和右边那颗
+         「已断开」互相拆台——同一行两个结论就是这么来的。 */
+      if (target.last === "ok" && target.lastMount && target.lastMount !== "ok") {
+        return `挂载没成功 · ${tail}`;
+      }
+      return `${reason} · ${tail}`;
+    }
     case "hauling":
       return `上次：${reason}${target.next ? ` · ${target.next} 秒后继续` : ""}`;
     case "snagged":
@@ -300,12 +309,18 @@ function noteFor(target) {
   }
   if (target.state === "adrift") {
     // 手动挂载的目标探通了也不会自己挂，不能写成「挂载没成功」。
-    if (target.last === "ok" && target.auto_mount === false) {
-      if (target.last_mount && target.last_mount !== "ok") {
-        const why = MOUNT_REASON[target.last_mount] || "挂载失败";
+    if (target.last === "ok" && target.autoMount === false) {
+      if (target.lastMount && target.lastMount !== "ok") {
+        const why = MOUNT_REASON[target.lastMount] || "挂载失败";
         return `上次挂载失败：${why}。处理后可再点「立即挂载」。`;
       }
       return "探测通过，但这台共享设成了手动挂载。点「立即挂载」挂上。";
+    }
+    // 还在连的路上：这时候说「挂载没成功」是在提前宣布一个还没发生的结果。
+    if (isConnecting(target)) {
+      return target.last === "ok"
+        ? "探测通过，正在往挂载点走。这一步不需要你做什么。"
+        : "还没探过，正在连过去。这一步不需要你做什么。";
     }
     // 探测成功却已断开，失败在挂载那一步；再说「探测未通过」会自相矛盾。
     if (target.last === "ok") {
@@ -326,7 +341,7 @@ function latencyOf(ms) {
 function liveModel(snap, selected) {
   const targets = snap.targets.map((t) => {
     const latency = latencyOf(t.last_ms);
-    return {
+    const item = {
       id: t.id,
       label: t.label,
       host: t.host,
@@ -334,8 +349,6 @@ function liveModel(snap, selected) {
       user: t.user,
       mount: t.mount,
       state: t.state,
-      sub: subFor(t),
-      note: noteFor(t),
       meter: meterFor(t),
       // 容量由核心里那份挂载表带出来。读不到就是 null，界面据此不画环。
       capacity:
@@ -359,6 +372,12 @@ function liveModel(snap, selected) {
       autoMount: t.auto_mount,
       intent: t.intent
     };
+    /* 副行与说明必须拿转换后的条目算。原始条目是 snake_case，`lastMount` 在那儿
+       根本不存在，isConnecting 会把「挂过一次、失败了」当成「还在连第一次」，
+       于是副行写「已连通，正在挂载」，右边那颗状态却是「已断开」（同一条两种结论）。 */
+    item.sub = subFor(item);
+    item.note = noteFor(item);
+    return item;
   });
   return {
     degraded: snap.degraded,
