@@ -573,6 +573,11 @@ function sharesView(model) {
             </div>`
             )
             .join("")}
+          <button class="add-pill" data-act="add-shared">
+            <span class="add-pill-fill" aria-hidden="true"></span>
+            <span class="add-pill-icon">${ICONS["tb-plus"]}</span>
+            <span class="add-pill-text">添加挂载</span>
+          </button>
         </div>
       </div>
       <div class="detail-wrap">
