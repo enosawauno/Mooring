@@ -326,7 +326,10 @@ function actBtn(act, icon, label, id, extra) {
 /* 删除挂载：形变按钮（见 window.css 的 .act-del）。文案走 data-label，
    由 ::before 取用——原版把 "Delete" 写死在 CSS 里，这里要能跟着状态变。 */
 function deleteBtn(t, label) {
-  return `<button class="act-del" data-act="delete-target" data-id="${t.id}"
+  /* 二次确认要看得见：文案只在悬停时浮出来的话，点完第一下界面毫无变化，
+     用户不知道自己在确认什么。pending 时直接常驻展开（见 .act-del.pending）。 */
+  const pending = t.id === state.pendingDelete ? " pending" : "";
+  return `<button class="act-del${pending}" data-act="delete-target" data-id="${t.id}"
           data-label="${label}" aria-label="${label}" title="${label}">
           <span class="act-del-ico">${ACT_ICONS.trash}</span>
         </button>`;

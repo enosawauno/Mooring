@@ -932,6 +932,14 @@
 
 .act-del:hover::before { font-size: 13px; opacity: 1; transform: translateY(30px); }
 
+/* 二次确认：点过一下之后常驻展开。悬停才出字的话，第一下点完界面毫无变化，
+   用户不知道自己在确认什么。展开用的是同一套数值，只是不靠鼠标。 */
+.act-del.pending {
+  width: 140px; border-radius: 50px; background-color: rgb(255, 69, 69);
+}
+.act-del.pending .act-del-ico { width: 50px; transform: translateY(60%); }
+.act-del.pending::before { font-size: 13px; opacity: 1; transform: translateY(30px); }
+
 .detail-meta {
   display: flex;
   flex-direction: column;
