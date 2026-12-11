@@ -165,14 +165,33 @@ fn main() {
     }
 
     // 锁要在引擎之前拿：第二个实例连启动都不该启动，否则两边会互相覆盖意图表。
-    let Some(_single) = single_instance(&dir) else {
+    let Some(single) = single_instance(&dir) else {
         // 已经在跑：把「抬窗口」的请求留给它，然后自己退出。
         if !hidden {
             write_show_request(&dir);
         }
-        eprintln!("Mooring 已经在运行，已请它把窗口抬出来");
-        return;
+        match instance::owner(&dir.join("instance.lock")) {
+            Some(pid) => eprintln!("Mooring 已经在运行（pid {pid}），已请它把窗口抬出来"),
+            None => eprintln!("Mooring 已经在运行，已请它把窗口抬出来"),
+        }
+        // 必须是 exit 而不是 return：return 之后仍有若干析构与运行时收尾，
+        // 而窗口一旦建起来就不再有「这台机器上只有一个实例」这回事。
+        std::process::exit(0);
     };
+    /* 锁必须活到进程结束。flock 绑的是文件描述符，描述符一关锁就没了，
+       而进程还在跑——那一刻第二个实例就能拿到锁，于是两个界面共用同一份意图表，
+       其中一个还没有引擎（界面停在「还没有共享」）。等到 main 返回太侥幸：
+       编译器有权提前结束它，进程被信号杀掉也不会走 Drop。 */
+    std::mem::forget(single);
+
+    // 建窗口之前再核一次归属：锁文件记的 pid 不是我们，说明锁已经丢了，
+    // 这时再开一个界面就是那个「没有引擎的空窗口」。
+    if let Some(pid) = instance::owner(&dir.join("instance.lock")) {
+        if pid != std::process::id() {
+            eprintln!("单实例锁已经不在本进程手上（现在是 pid {pid}），退出");
+            std::process::exit(0);
+        }
+    }
 
     let watcher_dir = dir.clone();
 

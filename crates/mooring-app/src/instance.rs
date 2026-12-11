@@ -8,6 +8,7 @@
 #[cfg(unix)]
 mod platform {
     use std::fs::File;
+    use std::io::Write;
     use std::os::unix::io::AsRawFd;
     use std::path::Path;
 
@@ -24,14 +25,30 @@ mod platform {
     }
 
     pub fn acquire(path: &Path) -> Option<Guard> {
-        // 文件内容没有意义，只借它的 inode 挂锁。
-        let file = File::create(path).ok()?;
+        /* 不截断地打开：File::create 会先把文件清空，而被拒绝的那个实例同样会走到这一步——
+           于是一个没抢到锁的进程能把正在跑的那位的 pid 抹掉，诊断线索当场消失。
+           文件内容是「谁占着」，只有拿到锁的人才有资格改写它。 */
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .ok()?;
         let locked = unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) } == 0;
-        if locked {
-            Some(Guard { _file: file })
-        } else {
-            None
+        if !locked {
+            return None;
         }
+        // 写不进去不影响互斥（互斥靠 flock），只影响报错时能不能说出是谁在跑。
+        let _ = file.set_len(0);
+        let _ = file.write_all(std::process::id().to_string().as_bytes());
+        let _ = file.flush();
+        Some(Guard { _file: file })
+    }
+
+    /// 锁文件里记的进程号。拿不到锁的一方靠它告诉用户「谁在跑」。
+    pub fn owner(path: &Path) -> Option<u32> {
+        std::fs::read_to_string(path).ok()?.trim().parse().ok()
     }
 }
 
@@ -74,6 +91,11 @@ mod platform {
         acquire_wait(MUTEX_NAME, LOCK_WAIT)
     }
 
+    /// Windows 用命名互斥体，没有可读的归属方：只回答「不知道」。
+    pub fn owner(_path: &Path) -> Option<u32> {
+        None
+    }
+
     /// 旧实例退出时，内核释放锁与它真正结束之间有一小段窗口。
     /// 正在重启时立刻判「已存在」会把一次正常重启误报成「已经在运行」。
     pub fn acquire_wait(name: &str, timeout: std::time::Duration) -> Option<Guard> {
@@ -114,7 +136,7 @@ mod platform {
     }
 }
 
-pub use platform::{acquire, Guard};
+pub use platform::{acquire, owner, Guard};
 
 #[cfg(test)]
 mod tests {
@@ -159,4 +181,27 @@ mod tests {
         assert!(second.is_some(), "旧实例释放锁后，重启应当能接上");
         holder.join().expect("持有者线程没结束");
     }
+}
+
+/// 锁文件里要写下持有者，否则「已经在运行」这句话说不清是谁在跑，
+/// 用户只能自己去翻进程列表。
+#[test]
+fn the_lock_file_names_its_owner() {
+    let dir = std::env::temp_dir().join(format!("mooring-owner-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("建不出临时目录");
+    let path = dir.join("instance.lock");
+
+    let guard = acquire(&path).expect("第一个实例应当拿到锁");
+    assert_eq!(
+        owner(&path),
+        Some(std::process::id()),
+        "锁定后文件里应当是本进程的 pid"
+    );
+
+    // 第二个实例拿不到锁，也就不会覆盖这一个数字：它读到的是「谁在跑」。
+    assert!(acquire(&path).is_none(), "锁还在手上时第二个必须被拒");
+    assert_eq!(owner(&path), Some(std::process::id()));
+
+    drop(guard);
+    assert!(acquire(&path).is_some(), "释放之后应当能再拿到");
 }
