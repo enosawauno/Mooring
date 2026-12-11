@@ -1079,10 +1079,10 @@ function feedbackOverlayHTML() {
       <div class="fb-actions">
         ${
           fb.text || fb.attachments.length
-            ? `<button class="btn" data-act="fb-clear" ${fb.busy ? "disabled" : ""}>清空</button>`
+            ? `<button class="btn quiet" data-act="fb-clear" ${fb.busy ? "disabled" : ""}>清空</button>`
             : ""
         }
-        <button class="btn" data-act="fb-add" ${fb.busy ? "disabled" : ""}>添加附件</button>
+        <button class="btn quiet" data-act="fb-add" ${fb.busy ? "disabled" : ""}>添加附件</button>
         <button class="btn primary fb-gap-lg" data-act="fb-submit" ${fb.busy ? "disabled" : ""}>${fb.busy ? "正在提交…" : "提交反馈"}</button>
       </div>
     </div>`;
@@ -1092,7 +1092,7 @@ function feedbackOverlayHTML() {
     <div class="fb-actions">
       ${
         fb.result && fb.result.uploaded && fb.result.remoteId
-          ? `<button class="btn" data-act="fb-copy">复制编号</button>`
+          ? `<button class="btn quiet" data-act="fb-copy">复制编号</button>`
           : ""
       }
       <button class="btn" data-act="fb-close">关闭</button>

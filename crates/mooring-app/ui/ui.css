@@ -103,6 +103,24 @@
   background: transparent;
 }
 
+/* 次级动作：只留发丝描边、不给底色，宽度按内容走。
+   反馈弹窗底栏原本四个动作全吃主按钮那一套（84 宽 + 实心底 + 强描边），
+   两个字的「清空」被撑成和「提交反馈」一样大的方块，四个按钮读起来像四个同级主操作。
+   这一档只给「清空 / 添加附件 / 复制编号」这类辅助动作；
+   出口（关闭）与主操作仍留在 .btn 上——同一个底栏里最轻的那一档不能是"要不要继续"。
+   宽度不跟着字数走的规则仍对 .btn 生效，这里放开只是因为它不再是"主按钮的备胎"。 */
+.btn.quiet {
+  min-width: 0;
+  background: transparent;
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.btn.quiet:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
 .s-moored {
   color: var(--state-moored);
 }
@@ -1125,19 +1143,22 @@ body.is-row-dragging {
   font-variant-numeric: tabular-nums;
 }
 
+/* 附件行的移除是行内动作，不是按钮：实心底的小胶囊比它要删的那行 13px 文件名还重，
+   夹在「文件名 … 76 KB」中间看起来像贴上去的标签。留文字色与浅底悬停就够了。 */
 .fb-att-remove {
   font: inherit;
   font-size: 12px;
   padding: 3px 9px;
   border: 0;
   border-radius: var(--radius-control);
-  background: var(--button-grey);
-  color: var(--text-primary);
+  background: transparent;
+  color: var(--text-tertiary);
   cursor: pointer;
 }
 
 .fb-att-remove:hover {
   background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .fb-check {
