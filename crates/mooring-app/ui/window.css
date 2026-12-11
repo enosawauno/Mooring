@@ -902,44 +902,39 @@
   border-color: color-mix(in srgb, var(--accent-red) 40%, var(--border-strong));
 }
 
-/* 「删除挂载」一枚单独走形变：静止是 32 的圆，只有一枚垃圾桶；
-   悬停长成红胶囊，文案从宽度里挤出来。破坏性动作值得这一下确认感，
-   其它四枚保持标准按钮——一排五个都在动，动的那一个就不再是重点。
-   原版是 50×50、图标放大到 50 并下沉 60%；这里行高是 32，下沉那一步去掉，
-   否则只有它比旁边高一截（标题栏那排的教训）。 */
-.detail-actions .btn.act.act-del {
-  flex: 0 0 32px;
-  min-width: 0;
-  padding: 0;
-  gap: 0;
-  justify-content: center;
-  border-radius: 999px;
+/* 「删除挂载」：照抄给定的那段形变（50 圆 → 悬停 140 红胶囊，图标 12 放大到 50
+   并下沉 60%，文案由 ::before 从 2px 浮到 13px）。数值一处未改；类名换成 .act-del
+   以免撞名，文案改由 attr(data-label) 取真实动作名。 */
+.act-del {
+  position: relative; display: flex; align-items: center; justify-content: center;
+  width: 50px; height: 50px;
+  border: none; border-radius: 50%;
+  background-color: rgb(20, 20, 20);
+  box-shadow: 0px 0px 20px rgba(0, 0, 0, 0.164);
+  font-weight: 600; cursor: pointer; transition-duration: 0.3s;
   overflow: hidden;
-  transition-duration: 0.3s;
+  flex: none; /* 原版独立摆放；这里在 flex 行里，不加会被压窄 */
 }
 
-.detail-actions .btn.act.act-del > span:last-child {
-  max-width: 0;
-  opacity: 0;
-  overflow: hidden;
+.act-del-ico {
+  width: 12px; transition-duration: 0.3s;
+  display: flex; align-items: center; justify-content: center;
+}
+
+.act-del-ico svg { width: 12px; height: 12px; display: block; }
+.act-del-ico svg path { fill: white; }
+
+.act-del:hover { width: 140px; border-radius: 50px; background-color: rgb(255, 69, 69); }
+.act-del:hover .act-del-ico { width: 50px; transform: translateY(60%); }
+
+.act-del::before {
+  position: absolute; top: -20px;
+  content: attr(data-label); color: white;
+  transition-duration: 0.3s; font-size: 2px;
   white-space: nowrap;
-  transition-duration: 0.3s;
 }
 
-.detail-actions .btn.act.act-del:hover {
-  flex-basis: 104px;
-  padding: 0 12px 0 10px;
-  gap: 6px;
-  border-radius: 999px;
-  background: var(--accent-red);
-  border-color: transparent;
-  color: var(--on-accent);
-}
-
-.detail-actions .btn.act.act-del:hover > span:last-child {
-  max-width: 72px;
-  opacity: 1;
-}
+.act-del:hover::before { font-size: 13px; opacity: 1; transform: translateY(30px); }
 
 .detail-actions .btn.act.danger.pending {
   background: color-mix(in srgb, var(--accent-red) 22%, var(--button-grey));

@@ -325,6 +325,15 @@ function actBtn(act, icon, label, id, extra) {
         </button>`;
 }
 
+/* 删除挂载：形变按钮（见 window.css 的 .act-del）。文案走 data-label，
+   由 ::before 取用——原版把 "Delete" 写死在 CSS 里，这里要能跟着状态变。 */
+function deleteBtn(t, label) {
+  return `<button class="act-del" data-act="delete-target" data-id="${t.id}"
+          data-label="${label}" aria-label="${label}" title="${label}">
+          <span class="act-del-ico">${ACT_ICONS.trash}</span>
+        </button>`;
+}
+
 const ACT_ICONS = {
   /* 实心图标、24 网格、只吃 currentColor——和 fops 的 components/ui/toolbarPillIcons.tsx
      同一套画法：那边也是 viewBox="0 0 24 24" 加 data-filled，靠 fill 而不是描边。 */
@@ -501,13 +510,7 @@ function detailHTML(t, model) {
           t.id
         )}
         ${actBtn("disable-target", ACT_ICONS.pause, "暂停巡检", t.id)}
-        ${actBtn(
-          "delete-target",
-          ACT_ICONS.trash,
-          state.pendingDelete === t.id ? "确认删除" : "删除挂载",
-          t.id,
-          state.pendingDelete === t.id ? "danger pending act-del" : "danger act-del"
-        )}
+        ${deleteBtn(t, state.pendingDelete === t.id ? "确认删除" : "删除挂载")}
       </div>
 
       <div class="events">
