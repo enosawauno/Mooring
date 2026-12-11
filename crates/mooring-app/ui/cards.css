@@ -12,9 +12,11 @@
 /* 每一个共享都是同一张卡。行间距 10px：贴在一起时投影互相吃掉，看不出张数。
    圆角取窗口壳那一档：卡片外缘与主窗口同一条弧线。
    材质与右侧详情卡完全一致：只有一块实色和圆角，不描边、不压内高光、不投影。
-   卡片之间的分界靠 10px 留白和明度差，不靠外加的光影。 */
+   卡片之间的分界靠 10px 留白和明度差，不靠外加的光影。
+   上下内边距 9 / 8 而不是各 12：两行文字加一条容量条只有 44 高，上下各留 12
+   等于三成面积是空边——七张叠在一起就显得整列很重。左边留 26 是给卡内的拖拽手柄。 */
 .list .row {
-  padding: 12px;
+  padding: 9px 12px 8px 26px;
   border-radius: var(--radius-window);
   background: var(--card-face);
   cursor: pointer;
@@ -22,10 +24,14 @@
   transition: transform 0.1s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
-/* 拖拽手柄搬进卡片里：行外不再留槽，卡片左缘就是列左缘（与侧栏、详情卡同一条线），
-   手柄改在卡片内部左侧，正文再让出 26px 给它。 */
-.list .row {
-  padding-left: 26px;
+/* 地址与容量条各让 1～3px：内容与排布不动，整卡再矮一档。
+   底部那条容量条是行的收尾，离正文比离卡片下缘该近一点。 */
+.list .row-sub {
+  margin-top: 3px;
+}
+
+.list .row .meter {
+  margin-top: 5px;
 }
 
 .list .row-grip {
@@ -58,7 +64,8 @@
    地址、共享名、延迟才不会被右列挤成省略号。 */
 .list .row-side {
   position: absolute;
-  top: 12px;
+  /* 与标题同一行：内边距收到 9 之后，12 会让胶囊比标题低三像素。 */
+  top: 9px;
   right: 12px;
 }
 
