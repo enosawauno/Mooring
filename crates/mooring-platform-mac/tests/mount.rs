@@ -34,10 +34,12 @@ fn server_rejecting_credentials_is_auth() {
 fn permission_denied_is_not_auth() {
     // 权限不足同样出现在共享权限与本地挂载点权限上。判成密码错会让目标直接停手等用户，
     // 而真正的问题在别处——这正是同类产品踩过的坑。
-    assert_eq!(
-        classify_mount(1, "mount_smbfs: mount error: Permission denied"),
-        MountOutcome::Other
-    );
+    match classify_mount(1, "mount_smbfs: mount error: Permission denied") {
+        MountOutcome::Other(reason) => {
+            assert!(reason.contains("Permission denied"), "原因要带原文：{reason}");
+        }
+        other => panic!("权限不足不应判成认证失败，实际 {other:?}"),
+    }
 }
 
 #[test]
@@ -53,9 +55,14 @@ fn already_mounted_is_busy() {
 
 #[test]
 fn unknown_failure_stays_other() {
-    assert_eq!(classify_mount(1, "mount_smbfs: something odd"), MountOutcome::Other);
-    // 启动失败时执行器给的 code 是 -1，也走这条。
-    assert_eq!(classify_mount(-1, "无法启动子进程"), MountOutcome::Other);
+    for (code, stderr) in [(1, "mount_smbfs: something odd"), (-1, "无法启动子进程")] {
+        match classify_mount(code, stderr) {
+            MountOutcome::Other(reason) => {
+                assert!(!reason.trim().is_empty(), "原因不能是空话");
+            }
+            other => panic!("{stderr} 应落在其余失败，实际 {other:?}"),
+        }
+    }
 }
 
 // ── 卸载 ──────────────────────────────────────────────────────────────

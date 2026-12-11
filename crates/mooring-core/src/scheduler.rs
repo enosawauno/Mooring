@@ -103,8 +103,8 @@ pub enum Command {
     Teardown(TargetId),
     /// 写时间线。
     Record(TargetId, Timeline),
-    /// 告警。
-    Warn(TargetId, &'static str),
+    /// 告警。带原因原文，不只是静态字面量。
+    Warn(TargetId, String),
     /// 落盘用户意图。
     Persist(TargetId, Intent),
 }
@@ -381,8 +381,9 @@ impl Scheduler {
     /// 挂载回来了。`Ok` 只是「命令报成功」，验证探针由状态机随后发出。
     pub fn on_mount(&mut self, now: Tick, id: TargetId, outcome: MountOutcome) -> Vec<Command> {
         self.slots[id.0].acting = false;
-        self.slots[id.0].last_mount = Some(outcome);
-        if outcome == MountOutcome::Ok {
+        let mounted = outcome == MountOutcome::Ok;
+        self.slots[id.0].last_mount = Some(outcome.clone());
+        if mounted {
             self.slots[id.0].mounted = true;
         }
         self.apply(id, Event::Mount(outcome), now)
@@ -489,7 +490,7 @@ impl Scheduler {
                 probes: slot.probes,
                 last: slot.last,
                 last_ms: slot.last_ms,
-                last_mount: slot.last_mount,
+                last_mount: slot.last_mount.clone(),
             })
             .collect()
     }

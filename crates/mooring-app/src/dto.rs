@@ -166,7 +166,7 @@ pub fn mount_name(outcome: MountOutcome) -> &'static str {
         MountOutcome::Busy => "busy",
         MountOutcome::MountpointDirty => "dirty",
         MountOutcome::Timeout => "timeout",
-        MountOutcome::Other => "other",
+        MountOutcome::Other(_) => "other",
     }
 }
 
@@ -216,7 +216,7 @@ pub fn target_view(
         next,
         last: entry.last.map(|outcome| outcome_name(outcome).to_string()),
         last_ms: entry.last_ms,
-        last_mount: entry.last_mount.map(|outcome| mount_name(outcome).to_string()),
+        last_mount: entry.last_mount.as_ref().map(|outcome| mount_name(outcome.clone()).to_string()),
         series: series.to_vec(),
         interval: meta.interval,
         auto_mount: meta.auto_mount,

@@ -88,7 +88,7 @@ fn from_moored() {
     ];
     for (event, want) in cases {
         let mut m = machine(State::Moored);
-        assert_eq!(m.apply(event).to, want, "Moored + {:?}", event);
+        assert_eq!(m.apply(event.clone()).to, want, "Moored + {:?}", event);
     }
 }
 
@@ -109,7 +109,7 @@ fn from_adrift() {
     ];
     for (event, want) in cases {
         let mut m = machine(State::Adrift);
-        assert_eq!(m.apply(event).to, want, "Adrift + {:?}", event);
+        assert_eq!(m.apply(event.clone()).to, want, "Adrift + {:?}", event);
     }
 }
 
@@ -156,14 +156,17 @@ fn from_hauling() {
         (Event::Mount(MountOutcome::CredentialConflict), State::Snagged),
         (Event::Mount(MountOutcome::AuthRejected), State::Adrift),
         (Event::Mount(MountOutcome::Busy), State::Adrift),
-        (Event::Mount(MountOutcome::Other), State::Adrift),
+        (
+            Event::Mount(MountOutcome::Other("连接失败：错误码 53".into())),
+            State::Adrift,
+        ),
         (probe(ProbeOutcome::Ok), State::Moored),
         (probe(ProbeOutcome::Hung), State::Adrift),
         (user(UserAction::Disable), State::Unmoored),
     ];
     for (event, want) in cases {
         let mut m = machine(State::Hauling);
-        assert_eq!(m.apply(event).to, want, "Hauling + {:?}", event);
+        assert_eq!(m.apply(event.clone()).to, want, "Hauling + {:?}", event);
     }
 }
 
@@ -177,7 +180,7 @@ fn from_snagged_and_unmoored() {
     ];
     for (event, want) in snagged {
         let mut m = machine(State::Snagged);
-        assert_eq!(m.apply(event).to, want, "Snagged + {:?}", event);
+        assert_eq!(m.apply(event.clone()).to, want, "Snagged + {:?}", event);
     }
 
     let unmoored: Vec<(Event, State)> = vec![
@@ -186,7 +189,7 @@ fn from_snagged_and_unmoored() {
     ];
     for (event, want) in unmoored {
         let mut m = machine(State::Unmoored);
-        assert_eq!(m.apply(event).to, want, "Unmoored + {:?}", event);
+        assert_eq!(m.apply(event.clone()).to, want, "Unmoored + {:?}", event);
     }
 }
 
@@ -218,7 +221,7 @@ fn stalled_states_have_no_automatic_out_edges() {
     for state in [State::Snagged, State::Unmoored] {
         for event in &automatic {
             let mut m = machine(state);
-            let outcome = m.apply(*event);
+            let outcome = m.apply(event.clone());
             assert_eq!(outcome.to, state, "{:?} + {:?} 不该迁移", state, event);
             assert!(
                 outcome.actions.is_empty(),
@@ -247,7 +250,7 @@ fn moored_never_jumps_straight_to_hauling() {
     for event in events {
         let mut m = machine(State::Moored);
         assert_ne!(
-            m.apply(event).to,
+            m.apply(event.clone()).to,
             State::Hauling,
             "Moored 不该直达 Hauling，必须先有失败判定（事件 {:?}）",
             event
@@ -264,7 +267,7 @@ fn disconnected_state_never_touches_the_mount() {
     ];
     for event in failures {
         let mut m = machine(State::Adrift);
-        let outcome = m.apply(event);
+        let outcome = m.apply(event.clone());
         assert!(
             !has_any(&outcome.actions, &["unmount", "mount", "haul"]),
             "断开期间不该发起拆卸或重挂，实际 {:?}",
@@ -531,16 +534,20 @@ fn a_mount_timeout_fails_like_the_others_but_says_why() {
     );
 }
 
-/// 普通失败不留告警：每次都报一条会把时间线冲成噪声。
+/// 普通失败必须把原因写进时间线：界面上能看到的唯一线索就是这一行。
 #[test]
-fn a_plain_mount_failure_stays_quiet() {
+fn a_plain_mount_failure_records_the_reason() {
     let mut m = machine(State::Hauling);
-    let outcome = m.apply(Event::Mount(MountOutcome::Other));
+    let reason = "连接失败：错误码 53（找不到网络路径）";
+    let outcome = m.apply(Event::Mount(MountOutcome::Other(reason.to_string())));
 
     assert_eq!(outcome.to, State::Adrift);
     assert!(
-        !has_any(&outcome.actions, &["warn"]),
-        "只有超时才需要解释，其余失败各自有明确返回值，实际动作：{:?}",
+        outcome
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::Warn(text) if text == reason)),
+        "失败原因必须原样进 Warn，实际动作：{:?}",
         outcome.actions
     );
 }

@@ -93,12 +93,12 @@ pub fn mount(
         // 挂载点非空就停手，绝不自行清理：那里面可能是用户放的本地文件。
         Ok(MountpointState::Dirty) => return MountOutcome::MountpointDirty,
         Ok(MountpointState::Missing) => {
-            if std::fs::create_dir_all(target.mountpoint).is_err() {
-                return MountOutcome::Other;
+            if let Err(err) = std::fs::create_dir_all(target.mountpoint) {
+                return MountOutcome::Other(format!("挂载点建不出来：{err}"));
             }
         }
         Ok(MountpointState::Empty) => {}
-        Err(_) => return MountOutcome::Other,
+        Err(err) => return MountOutcome::Other(format!("挂载点读不了：{err}")),
     }
 
     if let Some((user, password)) = creds {
@@ -164,7 +164,7 @@ fn mount_with_helper(
                 if !stderr.trim().is_empty() {
                     eprintln!("带凭据挂载失败：{}", stderr.trim());
                 }
-                MountOutcome::Other
+                MountOutcome::Other(describe_mount_failure(code, &stderr))
             }
         },
     }
@@ -188,7 +188,18 @@ pub fn classify_mount(code: i32, stderr: &str) -> MountOutcome {
     {
         MountOutcome::Busy
     } else {
-        MountOutcome::Other
+        MountOutcome::Other(describe_mount_failure(code, stderr))
+    }
+}
+
+/// 挂载失败的原文。有 stderr 就用它（mount_smbfs 的报错比退出码有用得多），
+/// 没有就给退出码，绝不返回一句空话。
+fn describe_mount_failure(code: i32, stderr: &str) -> String {
+    let detail = stderr.trim();
+    if detail.is_empty() {
+        format!("挂载失败：退出码 {code}")
+    } else {
+        format!("挂载失败：{detail}")
     }
 }
 

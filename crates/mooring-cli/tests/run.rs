@@ -46,7 +46,7 @@ impl Platform for Unreachable {
         ProbeOutcome::HostDown
     }
     fn mount(&self, _target: &Target<'_>, _timeout: Duration) -> MountOutcome {
-        MountOutcome::Other
+        MountOutcome::Other("主机不可达".into())
     }
     fn unmount(&self, _mountpoint: &Path, _timeout: Duration) -> UnmountOutcome {
         UnmountOutcome::Failed

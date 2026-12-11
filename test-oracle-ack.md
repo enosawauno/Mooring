@@ -71,3 +71,6 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `hooks/tests/test_static.py` | release 用例只覆盖包与清单，不涉及签名 | 新增 5 例：清单无签名、签名与公钥匹配、清单被改后验签失败、rel-unsigned 与 rel-sig-bad 各自命中 | 签名是发布链的开关；「没签」与「签错」必须由门禁分别报出，不能靠人肉核对
 `hooks/tests/test_static.py` | 验签只走环境变量指定的公钥 | 新增 1 例：公钥放在仓库 hooks/lib 时同样通过 | 公钥改为入库，两台机器都靠它验签；这条用例锁住「不再依赖本机家目录」这一行为
 `hooks/tests/test_static.py` | 签名相关用例无条件调用 openssl | 无 openssl 时打印跳过，并提前返回 | 另一端的门禁要能跑完整自测；缺工具必须显式跳过，不能抛栈也不能假装绿
+`crates/mooring-core/tests/state_machine.rs` | a_plain_mount_failure_stays_quiet：断言普通挂载失败不发 warn | a_plain_mount_failure_records_the_reason：断言 Warn 原文等于平台给的原因 | 旧断言记录的是「失败不解释」这个行为，而问题正是界面看不到原因；新断言锁住原因必须原样进时间线
+`crates/mooring-platform-win/tests/connect.rs` | 四个异常码各断言等于 MountOutcome::Other | 逐码断言 Other(reason) 且 reason 含错误码 | Other 现在带原因，断言必须同时锁住「分类没变」和「原因带码」
+`crates/mooring-platform-mac/tests/mount.rs` | 权限不足/未知失败断言等于 MountOutcome::Other | 断言 Other(reason) 且含 stderr 原文或非空 | 同上：分类不变，原因不能是空话

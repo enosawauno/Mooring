@@ -149,7 +149,20 @@ pub fn classify_connect(rc: u32) -> MountOutcome {
         // 服务器上已有一套别的凭据，客户端拒绝再开一套。这不是密码错。
         SESSION_CREDENTIAL_CONFLICT => MountOutcome::CredentialConflict,
         LOGON_FAILURE | ACCOUNT_RESTRICTION => MountOutcome::AuthRejected,
-        _ => MountOutcome::Other,
+        // 其余一律带上系统原文：界面能给的唯一排查线索就是这个码与这句话。
+        _ => MountOutcome::Other(describe_connect_error(rc)),
+    }
+}
+
+/// 把 Win32 错误码翻成「码 + 系统原文」。
+///
+/// 码本身一定要留：系统消息随语言变化，而排障时两边说的常常是同一个码。
+fn describe_connect_error(code: u32) -> String {
+    let text = sys::error_text(code);
+    if text.is_empty() {
+        format!("连接失败：错误码 {code}")
+    } else {
+        format!("连接失败：错误码 {code}（{text}）")
     }
 }
 
@@ -248,7 +261,7 @@ pub fn mount_at(
     timeout: Duration,
 ) -> MountOutcome {
     let Some(want) = unc(host, share) else {
-        return MountOutcome::Other;
+        return MountOutcome::Other(format!("共享路径拼不出来：{host}/{share}"));
     };
 
     let (rc, remote) = sys::get_connection(letter);
@@ -338,6 +351,39 @@ mod sys {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetLogicalDrives() -> u32;
+        fn FormatMessageW(
+            flags: u32,
+            source: *const core::ffi::c_void,
+            message_id: u32,
+            language_id: u32,
+            buffer: *mut u16,
+            size: u32,
+            arguments: *const *const i8,
+        ) -> u32;
+    }
+
+    /// 系统错误码的原文。取不到就给空串，调用方自己退化成「只说码」。
+    pub fn error_text(code: u32) -> String {
+        const FORMAT_MESSAGE_FROM_SYSTEM: u32 = 0x0000_1000;
+        const FORMAT_MESSAGE_IGNORE_INSERTS: u32 = 0x0000_0200;
+        let mut buf = [0u16; 512];
+        let len = unsafe {
+            FormatMessageW(
+                FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                core::ptr::null(),
+                code,
+                0,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                core::ptr::null(),
+            )
+        };
+        if len == 0 {
+            return String::new();
+        }
+        let text = from_wide(&buf[..len as usize]);
+        // 系统消息结尾常带换行与句点，进时间线会被打成两行。
+        text.trim().trim_end_matches('。').trim().to_string()
     }
 
     fn wide(text: &str) -> Vec<u16> {
@@ -415,5 +461,10 @@ mod sys {
 
     pub fn cancel_connection(_letter: char) -> u32 {
         NOT_SUPPORTED
+    }
+
+    /// 这一端没有 Win32 错误表，交给调用方退化成「只说码」。
+    pub fn error_text(_code: u32) -> String {
+        String::new()
     }
 }

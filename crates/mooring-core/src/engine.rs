@@ -382,7 +382,7 @@ fn dispatch<P: Platform + 'static>(
             Command::Mount(id) => spawn_mount(ctx, tx, id),
             Command::Teardown(id) => spawn_teardown(ctx, tx, id),
             Command::Record(id, what) => ctx.recorder.timeline(&goal_of(ctx, id), what),
-            Command::Warn(id, reason) => ctx.recorder.warn(&goal_of(ctx, id), reason),
+            Command::Warn(id, reason) => ctx.recorder.warn(&goal_of(ctx, id), &reason),
             Command::Persist(id, intent) => ctx.recorder.intent(&goal_of(ctx, id), intent),
         }
     }

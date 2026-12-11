@@ -182,6 +182,9 @@ pub struct FileRecorder {
     /// 上一次挂载清单的内容（不含心跳时间）与写入时刻。内容没变就不重写，
     /// 否则每轮一次小文件写入，白白磨 SSD。
     mounts_last: Mutex<Option<(String, Instant)>>,
+    /// 每个目标上一条告警的原文。同一条原因反复重试只在第一次落盘，
+    /// 否则退避期间时间线会被同一句话刷满，真正的新原因反而被淹掉。
+    last_warn: Mutex<HashMap<(String, String), String>>,
 }
 
 impl FileRecorder {
@@ -197,6 +200,7 @@ impl FileRecorder {
             dir,
             last_error: Mutex::new(None),
             mounts_last: Mutex::new(None),
+            last_warn: Mutex::new(HashMap::new()),
         }
     }
 
@@ -285,10 +289,23 @@ impl Recorder for FileRecorder {
             Timeline::Recovered => "recovered",
             Timeline::Connected => "connected",
         };
+        // 连上了就把「上一次告警」清掉：之后再失败一次，原因必须重新可见。
+        if !matches!(what, Timeline::Dropout) {
+            if let Ok(mut seen) = self.last_warn.lock() {
+                seen.remove(&(goal.host.clone(), goal.share.clone()));
+            }
+        }
         self.append(&self.line(goal, name));
     }
 
     fn warn(&self, goal: &Goal, reason: &str) {
+        let key = (goal.host.clone(), goal.share.clone());
+        if let Ok(mut seen) = self.last_warn.lock() {
+            if seen.get(&key).map(String::as_str) == Some(reason) {
+                return;
+            }
+            seen.insert(key, reason.to_string());
+        }
         self.append(&self.line(goal, &format!("warn: {}", escape(reason))));
     }
 

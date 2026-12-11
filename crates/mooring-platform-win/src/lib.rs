@@ -77,7 +77,10 @@ impl Platform for WindowsPlatform {
     /// 登录的本机账号去连，那会撞在这台服务器已有的会话上，失败信息还会指向密码。
     fn mount(&self, target: &Target<'_>, timeout: Duration) -> MountOutcome {
         let Some(letter) = connect::letter_of(target.mountpoint) else {
-            return MountOutcome::Other;
+            return MountOutcome::Other(format!(
+                "挂载点不是盘符：{}",
+                target.mountpoint.display()
+            ));
         };
         let creds = match self.credentials.as_ref() {
             None => None,

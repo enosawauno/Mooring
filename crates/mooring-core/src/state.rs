@@ -164,7 +164,7 @@ pub enum SystemEvent {
 }
 
 /// 事件。四类来源分开，避免把平台返回的结果与人的操作混成一个枚举值。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Probe(Observation),
     Mount(MountOutcome),
@@ -212,7 +212,10 @@ pub enum Action {
     /// 写时间线。
     Record(Timeline),
     /// 告警。只记录，不升级成重试删除。
-    Warn(&'static str),
+    ///
+    /// 带字符串而不是静态字面量：平台层拿到的错误原文必须能原样进时间线，
+    /// 否则界面只能说「失败了」，用户问的却是「为什么」。
+    Warn(String),
 }
 
 /// 一次迁移的结果。
@@ -406,7 +409,7 @@ impl Machine {
             }
             (State::Hauling, Event::Teardown(TeardownOutcome::Failed)) => {
                 // 卸载失败只告警、回脱缆等下一轮。绝不升级成重试删除。
-                actions.push(Action::Warn("清障失败，留在脱缆等待，不重试删除"));
+                actions.push(Action::Warn("清障失败，留在脱缆等待，不重试删除".into()));
                 actions.push(Action::ProbeAfter(self.policy.backoff(self.fails.max(1))));
                 State::Adrift
             }
@@ -417,25 +420,34 @@ impl Machine {
             }
             (State::Hauling, Event::Mount(MountOutcome::MountpointDirty)) => {
                 // 挂载点非空，重挂会遮蔽本地新文件。交给人处理。
-                actions.push(Action::Warn("挂载点非空，需人工确认"));
+                actions.push(Action::Warn("挂载点非空，需人工确认".into()));
                 State::Snagged
             }
             (State::Hauling, Event::Mount(MountOutcome::NoCredential)) => {
                 // 没有密码就没有可试的东西：自动重试只会把同一次空凭据重复一遍。
-                actions.push(Action::Warn("这台服务器还没存密码，填好后再重试"));
+                actions.push(Action::Warn("这台服务器还没存密码，填好后再重试".into()));
                 State::Snagged
             }
             (State::Hauling, Event::Mount(MountOutcome::CredentialConflict)) => {
                 // 被挡的不是密码，是「这台服务器上已经有一套别的凭据」。
-                actions.push(Action::Warn("这台服务器上已有别的凭据建立的连接，先断开它或改成同一个账号"));
+                actions.push(Action::Warn("这台服务器上已有别的凭据建立的连接，先断开它或改成同一个账号".into()));
                 State::Snagged
             }
             (State::Hauling, Event::Mount(MountOutcome::AuthRejected)) => {
                 self.auths += 1;
                 self.handle_auth(actions)
             }
-            (State::Hauling, Event::Mount(MountOutcome::Busy | MountOutcome::Other)) => {
+            (State::Hauling, Event::Mount(MountOutcome::Busy)) => {
+                // 盘符或挂载点被占：退避照算，但必须留一行——否则界面看起来就是「什么都没发生」。
                 self.fails += 1;
+                actions.push(Action::Warn("挂载点或盘符被占用，下一轮再试".into()));
+                actions.push(Action::ProbeAfter(self.policy.backoff(self.fails)));
+                State::Adrift
+            }
+            (State::Hauling, Event::Mount(MountOutcome::Other(reason))) => {
+                // 平台层带回来的原文直接进时间线：用户能看到的唯一线索就是它。
+                self.fails += 1;
+                actions.push(Action::Warn(reason));
                 actions.push(Action::ProbeAfter(self.policy.backoff(self.fails)));
                 State::Adrift
             }
@@ -443,7 +455,7 @@ impl Machine {
                 // 与上面同一条边：超时也是失败，退避照算。多一条告警是因为这一类的现场
                 // 最容易误读——连接可能在本程序报失败之后才建起来，日志里得留下这个线索。
                 self.fails += 1;
-                actions.push(Action::Warn("挂载超时：服务器没有在时限内回应"));
+                actions.push(Action::Warn("挂载超时：服务器没有在时限内回应".into()));
                 actions.push(Action::ProbeAfter(self.policy.backoff(self.fails)));
                 State::Adrift
             }

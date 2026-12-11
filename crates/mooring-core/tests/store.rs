@@ -278,3 +278,28 @@ fn an_unreadable_table_is_published_as_unknown_not_unmounted() {
     assert!(text.contains("\"table_ok\":false"), "{text}");
     assert!(text.contains("\"mounts\":[]"), "{text}");
 }
+
+#[test]
+fn the_same_warning_is_written_once_per_streak() {
+    let scratch = Scratch::new("warn-dedupe");
+    let recorder = FileRecorder::open(scratch.path());
+    let nas = goal("nas", "media");
+
+    // 退避期间同一条原因会被反复报出来，落盘只该留一次。
+    recorder.warn(&nas, "连接失败：错误码 53（找不到网络路径）");
+    recorder.warn(&nas, "连接失败：错误码 53（找不到网络路径）");
+
+    let once = fs::read_to_string(scratch.path().join("timeline.jsonl")).expect("时间线该有");
+    assert_eq!(once.lines().count(), 1, "{once}");
+
+    // 原因变了要重新可见：用户据此判断「这次为什么还是不通」。
+    recorder.warn(&nas, "连接失败：错误码 1219（凭据冲突）");
+    let twice = fs::read_to_string(scratch.path().join("timeline.jsonl")).expect("时间线该有");
+    assert_eq!(twice.lines().count(), 2, "{twice}");
+
+    // 连上之后再失败一次，同一条原因必须重新出现，不能被历史吞掉。
+    recorder.timeline(&nas, Timeline::Connected);
+    recorder.warn(&nas, "连接失败：错误码 1219（凭据冲突）");
+    let thrice = fs::read_to_string(scratch.path().join("timeline.jsonl")).expect("时间线该有");
+    assert_eq!(thrice.lines().count(), 4, "{thrice}");
+}
