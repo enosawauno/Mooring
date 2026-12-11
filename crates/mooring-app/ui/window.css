@@ -864,12 +864,14 @@
   display: flex;
   align-items: center;
   flex: none;
-  width: 32px;
-  height: 32px;
+  /* 与标题栏右上角那三个工具按钮同尺寸（30×30），一排才是一条线。 */
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: var(--hairline) solid var(--border-strong);
   border-radius: 999px;
-  background: var(--button-grey);
+  /* 容器只留两成色：原来那层灰底比卡片还深，五个圆看过去像五个洞。 */
+  background: color-mix(in srgb, var(--button-grey) 20%, transparent);
   color: var(--text-primary);
   /* 底色与描边由色调类覆盖：绿底、中性、红，见下方三档。 */
   font: inherit;
@@ -883,8 +885,8 @@
 
 .act-ico {
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   display: grid;
   place-items: center;
   /* 五枚图标同一个亮度，与标题栏右上角那几个工具按钮一致。
@@ -916,7 +918,7 @@
 /* 主操作静止时与其余四枚长得一样（同样的底、同样的描边、同样的图标亮度），
    悬停展开时才变绿——绿底静止摆着，会让这一排看起来是两个体系。 */
 .act.t-primary {
-  background: var(--button-grey);
+  background: color-mix(in srgb, var(--button-grey) 20%, transparent);
   color: var(--text-primary);
   border-color: var(--border-strong);
 }
@@ -944,7 +946,8 @@
 
 /* 破坏性动作：底色、描边、投影都保持删除按钮原样，只有悬停态是红的。 */
 .act.t-danger {
-  background: rgb(20, 20, 20);
+  /* 与其余四枚同一档：容器两成色，深色描边与投影保留，删除仍是最重的那一枚。 */
+  background: color-mix(in srgb, rgb(20, 20, 20) 20%, transparent);
   border-color: transparent;
   box-shadow: 0px 0px 20px rgba(0, 0, 0, 0.164);
 }
