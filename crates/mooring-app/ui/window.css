@@ -14,9 +14,11 @@
   overflow: hidden;
 }
 
+/* 侧栏是一张卡：列宽里含它左边那 16 的留白，卡本身 188 宽。
+   右侧 .page 的左内边距同步收到 24，列表卡与详情卡的绝对位置不变。 */
 .win-body {
   display: grid;
-  grid-template-columns: 196px 1fr;
+  grid-template-columns: 204px 1fr;
   min-height: 0;
 }
 
@@ -284,23 +286,18 @@
   cursor: sw-resize;
 }
 
+/* 侧栏与详情面板同材质：同一块实色、同一条 25 弧线，不描边、不投影。
+   靠 16 的左留白与 24 的列间距分区——侧栏自己铺底或画竖线，就会变成
+   网页侧边栏那种第二条语言，和右边的卡不是一个体系。
+   顶边与 h1 同高（标题栏 48 + 16），底边与 .page.split 的 48 一致。 */
 .side {
   display: flex;
   flex-direction: column;
-  /* 整个画布一个底色：侧栏不铺自己的底，只用右侧一条发丝线分区。
-     靠明度差的话，深浅一换要重调两处底色，还容易「左栏比页面黑一截」。 */
-  border-right: var(--hairline) solid var(--border-subtle);
-  padding: 60px 16px 12px;
+  margin: 16px 0 48px 16px;
+  padding: 16px 12px 12px;
+  background: var(--card-face);
+  border-radius: var(--radius-window);
   min-height: 0;
-}
-
-.side-brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px 16px;
-  font-size: 13px;
-  font-weight: 500;
 }
 
 .side-nav {
@@ -313,7 +310,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 38px;
+  height: 36px;
   font: inherit;
   font-size: 14px;
   color: var(--text-secondary);
@@ -326,63 +323,62 @@
   transition: background var(--motion-fade) var(--ease), color var(--motion-fade) var(--ease);
 }
 
+/* 悬停要提亮：卡底（#303030）比 surface-hover（#262626）亮，直接用那个变量
+   会在卡里陷成一个凹槽，看起来像可折叠的标题栏。 */
 .nav:hover {
-  background: var(--surface-hover);
+  background: color-mix(in srgb, var(--text-primary) 6%, var(--card-face));
   color: var(--text-primary);
 }
 
-/* 选中态是一块浅灰，不是实心绿。左侧那条 2px 的竖条只负责「你在哪」，
-   不参与配色——旁边已经有一个绿色计数徽标，再加绿色就吵了。 */
-/* 选中态用唯一那个冷调高光：14% 的蓝当底，左侧 2px 蓝条指位置。
-   之前是纯灰底 + 白条，等于把高光让给了「添加共享」一个按钮，整屏没有落点。 */
+/* 选中态与列表行同一配方：8% 的品牌绿混进卡底，靠底色与字重指位置。
+   不叠左侧实心竖条——列表没有，侧栏有，同一屏就成了两套选中语言；
+   浓度也不能到 16%，那会让侧栏成为主按钮之外第二块成片的绿。 */
 .nav.on {
-  background: color-mix(in srgb, var(--border-glow) 16%, transparent);
+  background: color-mix(in srgb, var(--border-glow) 8%, var(--card-face));
   color: var(--text-primary);
   font-weight: 500;
-  box-shadow: inset 2px 0 0 var(--border-glow);
 }
 
+/* 徽标只是一个数，不是状态芯片：去掉药丸底，只留橙色数字。
+   橙色在这一屏的语义是「需要人看一眼」，与 Snagged 同档，不另开颜色。 */
 .nav-badge {
   margin-left: auto;
-  font-size: 12px;
   font-style: normal;
   color: var(--accent-orange);
-  background: var(--ui-inset);
-  border-radius: 999px;
-  padding: 1px 6px;
-}
-
-/* 侧栏底部只留品牌与版本；三枚全局入口在标题栏右上。
-   底部留白比侧边小一档：脚注贴底会显得被窗口裁掉一截。 */
-.side-foot {
-  margin-top: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px 0 14px;
-  border-top: 0.5px solid var(--ui-line-soft);
-}
-
-.side-id {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  font-variant-numeric: tabular-nums;
   padding: 0 2px;
 }
 
-.side-id .mark {
-  width: 21px;
-  height: 21px;
-  border-radius: 8px;
+/* 侧栏底部只留一行品牌与版本，左缘与导航文字同一条线（12 + 10）。
+   分隔线用卡上的 border-subtle，不用 ui-line-soft：那一条比卡底还暗，
+   在实色卡上会变成一道凹槽。 */
+.side-foot {
+  margin-top: auto;
+  padding: 12px 10px 0;
+  border-top: var(--hairline) solid var(--border-subtle);
+}
+
+/* 三段按基线排、间距统一 6：品牌名后面直接跟 Beta 与版本号。
+   版本号不再 margin-left:auto 推到右端——那会把一行拆成两头，中间空出整条。 */
+.side-id {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
 }
 
 .side-name {
+  font-size: 13px;
   font-weight: 500;
   color: var(--text-secondary);
 }
 
+.side-beta {
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+}
+
 .side-ver {
-  margin-left: auto;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
@@ -396,7 +392,7 @@
 }
 
 .page {
-  padding: 16px 32px 24px;
+  padding: 16px 32px 24px 24px;
 }
 
 /* 设置这类表单页限宽：一行横跨 850px 时，标签在左、控件在右，
@@ -422,8 +418,9 @@
   /* 行高锁在页面高度里：默认 auto 会被详情内容顶高，整页跟着滚，底部内边距被推出窗口。 */
   grid-template-rows: minmax(0, 1fr);
   gap: 24px;
-  /* 右、下各留 48：卡片贴到窗口右下角时离圆角与边线太近，上、左保持 16/32。 */
-  padding: 16px 48px 48px 32px;
+  /* 右、下各留 48：卡片贴到窗口右下角时离圆角与边线太近，上、左保持 16/24。
+     左侧 24 与侧栏那张卡的右边距同值，两卡之间的留白和列表卡到详情卡一样。 */
+  padding: 16px 48px 48px 24px;
   height: 100%;
   box-sizing: border-box;
   min-height: 0;
@@ -1498,6 +1495,7 @@
 .fb-pending,
 .fb-result-upload,
 .fb-result-reason,
+.side-beta,
 .side-ver {
   font-size: 12px;
 }
@@ -1535,8 +1533,6 @@
 /* 行标题与小节标题 */
 .brand,
 .row-title,
-.side-brand,
-.side-name,
 .set-k,
 .stat-v.small,
 .about-card h2,
@@ -1544,7 +1540,6 @@
   font-size: 15px;
 }
 
-.nav,
 .empty-title {
   font-size: 15px;
 }

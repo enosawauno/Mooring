@@ -1160,8 +1160,8 @@ function windowHTML(model, view) {
           </nav>
           <div class="side-foot">
             <div class="side-id">
-              <span class="mark">${ICONS.mark}</span>
               <span class="side-name">Mooring</span>
+              <span class="side-beta">Beta</span>
               <span class="side-ver">${esc(model.version)}</span>
             </div>
           </div>
