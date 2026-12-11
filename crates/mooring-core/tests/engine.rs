@@ -719,3 +719,148 @@ fn the_mount_list_tracks_what_the_engine_actually_sees() {
     assert!(text.contains("\"mounted\":false"), "解缆之后外部应当看到 false：{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 记录每次挂载的起跑时刻；挂载本身成功。
+struct Paced {
+    started: Mutex<Vec<Instant>>,
+}
+
+impl Platform for Paced {
+    fn probe(&self, _target: &mooring_core::Target<'_>, _timeout: Duration) -> ProbeOutcome {
+        ProbeOutcome::Ok
+    }
+
+    fn mount(&self, _target: &mooring_core::Target<'_>, _timeout: Duration) -> MountOutcome {
+        if let Ok(mut log) = self.started.lock() {
+            log.push(Instant::now());
+        }
+        MountOutcome::Ok
+    }
+
+    fn unmount(&self, _mountpoint: &std::path::Path, _timeout: Duration) -> UnmountOutcome {
+        UnmountOutcome::Ok
+    }
+
+    fn list_mounts(&self) -> Option<Vec<MountEntry>> {
+        Some(Vec::new())
+    }
+
+    fn watch(&self) -> Box<dyn EventSource> {
+        Box::new(NoEvents)
+    }
+}
+
+/// 挂载永远超时、探针通的平台：模拟「系统挂载代理僵住」的现场。
+struct Wedged {
+    revives: Mutex<usize>,
+}
+
+impl Platform for Wedged {
+    fn probe(&self, _target: &mooring_core::Target<'_>, _timeout: Duration) -> ProbeOutcome {
+        ProbeOutcome::Ok
+    }
+
+    fn mount(&self, _target: &mooring_core::Target<'_>, _timeout: Duration) -> MountOutcome {
+        MountOutcome::Timeout
+    }
+
+    fn unmount(&self, _mountpoint: &std::path::Path, _timeout: Duration) -> UnmountOutcome {
+        UnmountOutcome::Ok
+    }
+
+    fn list_mounts(&self) -> Option<Vec<MountEntry>> {
+        Some(Vec::new())
+    }
+
+    fn revive_mount_agent(&self) -> Option<String> {
+        if let Ok(mut count) = self.revives.lock() {
+            *count += 1;
+        }
+        Some("网络挂载代理没有响，已把它重启，下一轮重新挂".into())
+    }
+
+    fn watch(&self) -> Box<dyn EventSource> {
+        Box::new(NoEvents)
+    }
+}
+
+/// 把 `Arc<平台>` 交给引擎，同时留一份给断言用。
+struct Wrap<P>(Arc<P>);
+
+impl<P: Platform + 'static> Platform for Wrap<P> {
+    fn probe(&self, target: &mooring_core::Target<'_>, timeout: Duration) -> ProbeOutcome {
+        self.0.probe(target, timeout)
+    }
+    fn mount(&self, target: &mooring_core::Target<'_>, timeout: Duration) -> MountOutcome {
+        self.0.mount(target, timeout)
+    }
+    fn unmount(&self, mountpoint: &std::path::Path, timeout: Duration) -> UnmountOutcome {
+        self.0.unmount(mountpoint, timeout)
+    }
+    fn list_mounts(&self) -> Option<Vec<MountEntry>> {
+        self.0.list_mounts()
+    }
+    fn revive_mount_agent(&self) -> Option<String> {
+        self.0.revive_mount_agent()
+    }
+    fn watch(&self) -> Box<dyn EventSource> {
+        self.0.watch()
+    }
+}
+
+/// 开机时所有目标同时到点：挂载要错峰，不能一股脑砸下去。
+///
+/// 同时扑上去正是把系统挂载代理堵死的那个动作——堵住之后每一次都超时。
+#[test]
+fn mounts_start_staggered() {
+    let paced = Arc::new(Paced {
+        started: Mutex::new(Vec::new()),
+    });
+    let engine = Engine::start(
+        Wrap(Arc::clone(&paced)),
+        vec![goal("a-nas", "/mnt/a"), goal("b-nas", "/mnt/b")],
+        Policy::new(Interval::Secs15),
+        Arc::new(Silent),
+    );
+    // 两枚挂载都发出去要 ~1.2 秒，留足余量。
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if paced.started.lock().map(|log| log.len()).unwrap_or(0) >= 2 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let log = paced.started.lock().expect("锁坏了");
+    assert!(log.len() >= 2, "两枚都应当开始挂，实际 {:?}", log.len());
+    let gap = log[1].duration_since(log[0]);
+    assert!(
+        gap >= Duration::from_millis(1000),
+        "相邻两次挂载至少隔一秒，实际 {gap:?}"
+    );
+    drop(engine);
+}
+
+/// 连着两次挂载超时，就请平台去松开挂载代理；此后有冷却，不会反复动它。
+#[test]
+fn a_wedged_agent_is_revived_once() {
+    let wedged = Arc::new(Wedged {
+        revives: Mutex::new(0),
+    });
+    let engine = Engine::start(
+        Wrap(Arc::clone(&wedged)),
+        vec![goal("a-nas", "/mnt/a"), goal("b-nas", "/mnt/b")],
+        Policy::new(Interval::Secs15),
+        Arc::new(Silent),
+    );
+    // 两枚都超时 → 连续两次 → 触发一次自愈。给足错峰与退避的时间。
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < deadline {
+        if wedged.revives.lock().map(|n| *n).unwrap_or(0) >= 1 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let revives = wedged.revives.lock().map(|n| *n).unwrap_or(0);
+    assert_eq!(revives, 1, "应当只重启一次代理，实际 {revives}");
+    drop(engine);
+}

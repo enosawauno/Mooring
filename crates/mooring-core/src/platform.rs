@@ -298,6 +298,15 @@ pub trait Platform: Send + Sync {
     /// 实现必须是纯状态读取：不得产生网络 I/O，也不得让调用方等在无响应的挂载上。
     fn list_mounts(&self) -> Option<Vec<MountEntry>>;
 
+    /// 挂载一直超时、而探针是通的时，判断是不是平台自己这边的挂载代理僵住了，
+    /// 顺手把它松开。返回一句人话（说明做了什么），`None` 表示不归平台管或已经放弃。
+    ///
+    /// 为什么放在平台层：卡住的是系统组件（有的机器上负责网络挂载的那个代理会僵死），
+    /// 核心层不该知道它叫什么、怎么重启。
+    fn revive_mount_agent(&self) -> Option<String> {
+        None
+    }
+
     /// 事件源。拿不到事件的平台返回一个永远 `Closed` 的源，不要返回 `None`，
     /// 也不要假装能收到事件——降级成纯轮询是允许的，假装有能力不行。
     fn watch(&self) -> Box<dyn EventSource>;

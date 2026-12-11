@@ -66,6 +66,28 @@ struct Ctx<P> {
     platform: Arc<P>,
     sched: Mutex<Scheduler>,
     recorder: Arc<dyn Recorder>,
+    /// 下一枚挂载最早可以起跑的时刻。见 [`MOUNT_PACE`]。
+    mount_slot: Mutex<Option<Instant>>,
+    /// 挂载一直超时时的自愈记录：连着几次、上次重启代理是什么时候。
+    heal: Mutex<Heal>,
+}
+
+/// 相邻两次挂载至少隔这么久。
+///
+/// 开机时所有目标同时到点，一股脑扑上去会把系统那边负责网络挂载的代理堵死——
+/// 堵住之后每一次都超时，看上去就是「全都挂不上」。错开一秒多，代价可忽略。
+const MOUNT_PACE: Duration = Duration::from_millis(1200);
+
+/// 连续这么多次挂载超时，才怀疑是挂载代理僵住。
+const HEAL_STREAK: u32 = 2;
+
+/// 两次自愈之间至少隔这么久：重启代理会影响当前会话里别的挂载，不能连着做。
+const HEAL_COOLDOWN: Duration = Duration::from_secs(600);
+
+#[derive(Default)]
+struct Heal {
+    streak: u32,
+    last: Option<Instant>,
 }
 
 /// 守望线程每次最多等这么久。
@@ -148,6 +170,8 @@ impl<P: Platform + 'static> Engine<P> {
             platform: Arc::new(platform),
             sched: Mutex::new(Scheduler::restore_with_prev(goals, policies, intent, prev)),
             recorder,
+            mount_slot: Mutex::new(None),
+            heal: Mutex::new(Heal::default()),
         });
         let (tx, rx) = channel();
         let work = Arc::clone(&ctx);
@@ -278,6 +302,14 @@ fn run<P: Platform + 'static>(ctx: Arc<Ctx<P>>, rx: Receiver<Msg>, tx: Sender<Ms
             Msg::Mount(id, outcome) => {
                 table = None;
                 table_at = None;
+                /* 同一次故障会连累所有目标：挂载代理僵住时，每个目标都按时超时。
+                   连续两次超时就问平台要不要把它松开——只问一次，之后有冷却；
+                   重启代理会影响当前会话里别的挂载，不能反复做。 */
+                if matches!(outcome, MountOutcome::Timeout) && heal_due(&ctx) {
+                    if let Some(done) = ctx.platform.revive_mount_agent() {
+                        ctx.recorder.warn(&goal_of(&ctx, id), &done);
+                    }
+                }
                 lock(&ctx.sched).on_mount(now, id, outcome)
             }
             Msg::Teardown(id, outcome) => {
@@ -415,10 +447,49 @@ fn spawn_probe<P: Platform + 'static>(ctx: &Arc<Ctx<P>>, tx: &Sender<Msg>, id: T
     });
 }
 
+/// 记一次挂载超时，并回答「现在该试着松开挂载代理吗」。
+///
+/// 判据只有两条：连着超时到阈值、且距上次动手已经过了冷却。不猜代理死活——
+/// 平台若发现没什么可做，会回 `None`，这里也不会再问第二遍。
+fn heal_due(ctx: &Ctx<impl Platform>) -> bool {
+    let mut heal = lock(&ctx.heal);
+    heal.streak += 1;
+    if heal.streak < HEAL_STREAK {
+        return false;
+    }
+    if let Some(last) = heal.last {
+        if last.elapsed() < HEAL_COOLDOWN {
+            return false;
+        }
+    }
+    heal.streak = 0;
+    heal.last = Some(Instant::now());
+    true
+}
+
+/// 排队领一个起跑时刻：相邻两次挂载至少隔 [`MOUNT_PACE`]。
+///
+/// 等在这里的是挂载线程自己，主循环不受影响；代价是这一枚挂载晚一两秒开始，
+/// 换来的是不会在开机那一刻把所有挂载同时砸给系统。
+fn pace_mount(ctx: &Ctx<impl Platform>) {
+    let now = Instant::now();
+    let mut slot = lock(&ctx.mount_slot);
+    let start = match *slot {
+        Some(at) if at > now => at,
+        _ => now,
+    };
+    *slot = Some(start + MOUNT_PACE);
+    drop(slot);
+    if start > now {
+        std::thread::sleep(start - now);
+    }
+}
+
 fn spawn_mount<P: Platform + 'static>(ctx: &Arc<Ctx<P>>, tx: &Sender<Msg>, id: TargetId) {
     let ctx = Arc::clone(ctx);
     let tx = tx.clone();
     thread::spawn(move || {
+        pace_mount(&ctx);
         let goal = lock(&ctx.sched).goal(id).clone();
         /* 先看表：同一个共享是不是已经被别的程序挂在别处了。
            是的话连挂载命令都不发——系统只会回「已存在」，而挂上去的那份数据其实是好的，

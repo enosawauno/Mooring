@@ -84,6 +84,25 @@ impl Platform for MacPlatform {
         mounts::read()
     }
 
+    /// 系统里负责网络挂载的代理僵住时，把它重启。
+    ///
+    /// 实测过的现场：开机同时挂多个还没就绪的服务器，`NetAuthSysAgent` 会一直挂在
+    /// 某一次调用上不返回；之后**每一次** NetFS 挂载都卡在它里面，按时超时，
+    /// 看上去就是「全都挂不上」。杀掉它之后系统会按需拉一个新的，同一次调用立刻返回。
+    ///
+    /// 只杀这一个固定名字的系统组件，不用通配符；失败就返回 `None`，不重试。
+    fn revive_mount_agent(&self) -> Option<String> {
+        let status = std::process::Command::new("/usr/bin/killall")
+            .arg("NetAuthSysAgent")
+            .status()
+            .ok()?;
+        if status.success() {
+            Some("网络挂载代理没有响，已把它重启，下一轮重新挂".into())
+        } else {
+            None
+        }
+    }
+
     fn watch(&self) -> Box<dyn EventSource> {
         Box::new(watch::InterfaceWatcher::new())
     }
