@@ -897,11 +897,6 @@
   background: var(--btn-solid-hover);
 }
 
-.detail-actions .btn.act.danger {
-  color: var(--accent-red);
-  border-color: color-mix(in srgb, var(--accent-red) 40%, var(--border-strong));
-}
-
 /* 「删除挂载」：照抄给定的那段形变（50 圆 → 悬停 140 红胶囊，图标 12 放大到 50
    并下沉 60%，文案由 ::before 从 2px 浮到 13px）。数值一处未改；类名换成 .act-del
    以免撞名，文案改由 attr(data-label) 取真实动作名。 */
@@ -914,6 +909,7 @@
   font-weight: 600; cursor: pointer; transition-duration: 0.3s;
   overflow: hidden;
   flex: none; /* 原版独立摆放；这里在 flex 行里，不加会被压窄 */
+  margin-left: auto; /* 换行之后落在最右，免得同行的「暂停巡检」被拉成半行 */
 }
 
 .act-del-ico {
@@ -935,11 +931,6 @@
 }
 
 .act-del:hover::before { font-size: 13px; opacity: 1; transform: translateY(30px); }
-
-.detail-actions .btn.act.danger.pending {
-  background: color-mix(in srgb, var(--accent-red) 22%, var(--button-grey));
-  color: var(--text-primary);
-}
 
 .detail-meta {
   display: flex;
