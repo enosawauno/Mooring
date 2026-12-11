@@ -1128,18 +1128,16 @@ function windowHTML(model, view) {
             <span class="add-pill-icon">${ICONS["tb-plus"]}</span>
             <span class="add-pill-text">添加挂载</span>
           </button>
-          <div class="tb-tools">
-            <button class="tb-tool" data-act="theme-toggle" role="switch" aria-checked="${dark}"
-              aria-label="深色模式" title="${dark ? "切换到亮色" : "切换到深色"}">
-              ${themeTrackHTML(dark)}
-            </button>
-            <button class="tb-tool ${state.settings.open ? "on" : ""}" data-act="tb-settings" title="设置" aria-label="设置">
-              ${ICONS["tb-gear"]}
-            </button>
-            <button class="tb-tool ${state.feedback.open ? "on" : ""}" data-act="tb-feedback" title="发送反馈" aria-label="发送反馈">
-              ${ICONS.feedback}
-            </button>
-          </div>
+          <button class="tb-tool" data-act="theme-toggle" role="switch" aria-checked="${dark}"
+            aria-label="深色模式" title="${dark ? "切换到亮色" : "切换到深色"}">
+            ${themeTrackHTML(dark)}
+          </button>
+          <button class="tb-tool ${state.settings.open ? "on" : ""}" data-act="tb-settings" title="设置" aria-label="设置">
+            ${ICONS["tb-gear"]}
+          </button>
+          <button class="tb-tool ${state.feedback.open ? "on" : ""}" data-act="tb-feedback" title="发送反馈" aria-label="发送反馈">
+            ${ICONS.feedback}
+          </button>
           ${caption}
         </div>
       </header>
