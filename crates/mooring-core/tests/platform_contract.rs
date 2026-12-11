@@ -206,3 +206,76 @@ fn capacity_is_none_when_the_entry_does_not_carry_one() {
     assert_eq!(mooring_core::platform::capacity_at(&bare, mp), None);
     assert_eq!(mooring_core::platform::capacity_at(&[], mp), None);
 }
+
+/// 认出挂载表条目指向哪台服务器上的哪个共享。
+///
+/// 两端的 `source` 写法不同：macOS 是 `//user@host:445/编码名`，Windows 是 `\\host\share`。
+/// 认不出来就只能逐字比字符串，而共享名里带空格时那是比不上的——所以这条用带空格的假名。
+#[test]
+fn a_mount_entry_names_its_remote_share() {
+    let mac = MountEntry {
+        mountpoint: "/Volumes/media pool".into(),
+        source: "//nas.lan:445/media%20pool".into(),
+        fs_type: "smbfs".into(),
+        capacity: None,
+    };
+    assert_eq!(
+        mooring_core::platform::remote_of(&mac),
+        Some(("nas.lan".to_string(), "media pool".to_string()))
+    );
+
+    let win = MountEntry {
+        mountpoint: "Z:".into(),
+        source: r"\\nas\media".into(),
+        fs_type: "smb".into(),
+        capacity: None,
+    };
+    assert_eq!(
+        mooring_core::platform::remote_of(&win),
+        Some(("nas".to_string(), "media".to_string()))
+    );
+
+    let local = MountEntry {
+        mountpoint: "/".into(),
+        source: "/dev/disk1s1".into(),
+        fs_type: "apfs".into(),
+        capacity: None,
+    };
+    assert_eq!(mooring_core::platform::remote_of(&local), None);
+}
+
+/// 「同一个共享挂在别处」要认出来，而「同一台服务器上的另一个共享」不算。
+#[test]
+fn elsewhere_only_matches_the_same_share() {
+    let mounts = vec![
+        MountEntry {
+            mountpoint: "/Volumes/media pool".into(),
+            source: "//nas.lan:445/media%20pool".into(),
+            fs_type: "smbfs".into(),
+            capacity: None,
+        },
+        MountEntry {
+            mountpoint: "/Volumes/backup".into(),
+            source: "//nas.lan/backup".into(),
+            fs_type: "smbfs".into(),
+            capacity: None,
+        },
+    ];
+    let own = Path::new("/Users/someone/mountmate/media pool");
+
+    assert_eq!(
+        mooring_core::platform::elsewhere(&mounts, "nas.lan", "media pool", own),
+        Some(Path::new("/Volumes/media pool").to_path_buf()),
+        "同名共享挂在别处要认出来"
+    );
+    assert_eq!(
+        mooring_core::platform::elsewhere(&mounts, "nas.lan", "backup", Path::new("/Volumes/backup")),
+        None,
+        "挂在自己的挂载点上不算冲突"
+    );
+    assert_eq!(
+        mooring_core::platform::elsewhere(&mounts, "nas.lan", "music", own),
+        None,
+        "同服务器上的别的共享与这个目标无关"
+    );
+}

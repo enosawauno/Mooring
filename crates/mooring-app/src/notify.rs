@@ -150,6 +150,7 @@ mod tests {
             last: last.map(str::to_string),
             last_ms: None,
             last_mount: None,
+            elsewhere: None,
             series: Vec::new(),
             interval: 15,
             auto_mount: true,

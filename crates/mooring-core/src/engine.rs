@@ -420,6 +420,17 @@ fn spawn_mount<P: Platform + 'static>(ctx: &Arc<Ctx<P>>, tx: &Sender<Msg>, id: T
     let tx = tx.clone();
     thread::spawn(move || {
         let goal = lock(&ctx.sched).goal(id).clone();
+        /* 先看表：同一个共享是不是已经被别的程序挂在别处了。
+           是的话连挂载命令都不发——系统只会回「已存在」，而挂上去的那份数据其实是好的，
+           该做的是把路径报上去，让人决定谁管它。这条检查在挂载之前，所以不会多建会话。 */
+        let foreign = ctx
+            .platform
+            .list_mounts()
+            .and_then(|mounts| platform::elsewhere(&mounts, &goal.host, &goal.share, &goal.mountpoint));
+        if let Some(path) = foreign {
+            let _ = tx.send(Msg::Mount(id, MountOutcome::Elsewhere(path.display().to_string())));
+            return;
+        }
         let outcome = ctx.platform.mount(&goal.target(), platform::timeout::MOUNT);
         let _ = tx.send(Msg::Mount(id, outcome));
     });

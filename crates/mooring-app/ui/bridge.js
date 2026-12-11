@@ -251,6 +251,7 @@ function meterFor(target) {
 /* 副标题只写「这一行还能补充什么」，不重复右边那格状态字。
    两处同时写「已挂载」，用户读到的是同一件事说两遍。 */
 function subFor(target) {
+  if (target.elsewhere) return `已由别的程序挂在 ${target.elsewhere}`;
   const reason = REASON[target.last] || "尚未探过";
   // 还在连接路上就别念「尚未探过 · 不会自动重试」：那是在描述失败，而不是进行中。
   if (isConnecting(target)) {
@@ -282,6 +283,10 @@ function noteFor(target) {
     // 正常挂载不写说明：右上那颗「已挂载」已经说完了，再来一条只是复读。
     // 但「探测通过、挂载表里却没有这条路径」是真异常，留着。
     return target.mounted ? "" : "探测通过，但挂载表里没有这条路径";
+  }
+  if (target.elsewhere) {
+    // 数据是好的，只是不在我们的挂载点。说清楚该动谁：先把它从那个程序里退出。
+    return `同一共享已经挂在 ${target.elsewhere}。要让本程序接管，先在那里退出这个卷。`;
   }
   if (target.state === "snagged") {
     return target.last === "auth"
@@ -341,6 +346,9 @@ function liveModel(snap, selected) {
       mounted: t.mounted,
       last: t.last,
       lastMount: t.last_mount,
+      // 「已由别的程序挂在别处」时那个路径。没这一格，界面只能说「需处理」，
+      // 而用户真正要知道的是它现在挂在哪儿。
+      elsewhere: t.elsewhere || null,
       series: t.series || [],
       interval: t.interval,
       autoMount: t.auto_mount,

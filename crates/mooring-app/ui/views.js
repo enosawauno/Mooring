@@ -66,6 +66,11 @@ function stateMeta(t) {
     }
     return { text: "待挂载", cls: "s-unmoored", act: "retry", actText: "立即挂载" };
   }
+  // 挂在别处是另一种事：共享是通的、数据也在，只是不归本程序管。
+  // 给它自己的词和颜色，不混进「需处理」那一格的橙。
+  if (t.elsewhere) {
+    return { text: "他人挂载", cls: "s-elsewhere", act: "retry", actText: "重新尝试" };
+  }
   const meta = STATE_META[t.state] || STATE_META.adrift;
   // 挂载作业在跑的时候不给「立即重试」：再点一次只是排第二个动作，不会更快。
   if (t.state === "hauling") return { ...meta, act: null };

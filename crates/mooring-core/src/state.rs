@@ -437,6 +437,12 @@ impl Machine {
                 self.auths += 1;
                 self.handle_auth(actions)
             }
+            (State::Hauling, Event::Mount(MountOutcome::Elsewhere(path))) => {
+                // 同一共享已经由别的程序挂在别处：数据是好的，只是不在我们的挂载点。
+                // 再挂一次系统只会回「已存在」，退避重试不会有第二种结果——停下等人决定。
+                actions.push(Action::Warn(format!("已由别的程序挂在 {path}")));
+                State::Snagged
+            }
             (State::Hauling, Event::Mount(MountOutcome::Busy)) => {
                 // 盘符或挂载点被占：退避照算，但必须留一行——否则界面看起来就是「什么都没发生」。
                 self.fails += 1;

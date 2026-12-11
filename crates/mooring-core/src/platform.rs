@@ -71,6 +71,12 @@ pub enum MountOutcome {
     /// 到点我们先返回，那条线程还在原地跑，连接最后成没成得靠上层重新读表。日志里
     /// 「服务器不回」和「其余失败」混在一起，就没法回答「这次为什么没挂上」。
     Timeout,
+    /// 同一台服务器上的这个共享，已经由别的程序挂在另一个路径上。
+    ///
+    /// 单独列出来，是因为它既不是「连不上」也不是「密码错」：数据是好的、能读，
+    /// 只是不在我们给的那个挂载点。再挂一次系统只会回「已存在」，退避重试再多次
+    /// 也不会有第二种结果——该做的是一眼看出它在哪儿，然后交给人决定谁管。
+    Elsewhere(String),
     /// 其余失败，带上平台给出的原因。
     ///
     /// 必须是字符串而不是 `()`：这一格吞掉的正是「53 找不到网络路径」「1219 凭据冲突」
@@ -126,6 +132,66 @@ pub struct MountEntry {
     pub fs_type: String,
     /// 容量。平台这端没读到就是 `None`，读不到不等于 0。
     pub capacity: Option<Capacity>,
+}
+
+/// 从挂载表条目的 `source` 里认出「哪台服务器上的哪个共享」。
+///
+/// 两端的写法不一样：macOS 是 `//user@host:445/百分号编码名`，Windows 是 `\\host\share`。
+/// 认出来才能回答「这个共享是不是已经被挂在别处了」——名字带空格、带中文时，
+/// 逐字比字符串是比不上的。
+pub fn remote_of(entry: &MountEntry) -> Option<(String, String)> {
+    let source = entry.source.as_str();
+    if let Some(rest) = source.strip_prefix("//") {
+        // //user@host:445/share
+        let rest = rest.split('@').last()?;
+        let (host_port, share) = rest.split_once('/')?;
+        let host = host_port.split(':').next()?.to_string();
+        let share = percent_decode(share);
+        if host.is_empty() || share.is_empty() {
+            return None;
+        }
+        return Some((host.to_lowercase(), share.to_lowercase()));
+    }
+    if let Some(rest) = source.strip_prefix(r"\\") {
+        // \host\share
+        let (host, share) = rest.split_once('\\')?;
+        if host.is_empty() || share.is_empty() {
+            return None;
+        }
+        return Some((host.to_lowercase(), share.to_lowercase()));
+    }
+    None
+}
+
+/// 表里有没有「同一个 host+share、但不在我们那个挂载点」的条目。
+///
+/// 只认同一个共享：同一台服务器上的别的共享挂着不算冲突，它们各有各的挂载点。
+pub fn elsewhere(mounts: &[MountEntry], host: &str, share: &str, own: &std::path::Path) -> Option<std::path::PathBuf> {
+    let want = (host.to_lowercase(), share.to_lowercase());
+    mounts
+        .iter()
+        .find(|entry| remote_of(entry).as_ref() == Some(&want) && entry.mountpoint != own)
+        .map(|entry| entry.mountpoint.clone())
+}
+
+/// 只解 `%XX` 这一种：挂载表里的共享名由 NetFS 按 URL 规则编码，其余字符原样。
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok();
+            if let Some(value) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(value);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// 表里有没有这个挂载点。

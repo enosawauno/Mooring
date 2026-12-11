@@ -160,6 +160,11 @@ fn from_hauling() {
             Event::Mount(MountOutcome::Other("连接失败：错误码 53".into())),
             State::Adrift,
         ),
+        // 挂在别处不是失败：退避重试不会有第二种结果，停在需处理等人决定。
+        (
+            Event::Mount(MountOutcome::Elsewhere("/Volumes/media pool".into())),
+            State::Snagged,
+        ),
         (probe(ProbeOutcome::Ok), State::Moored),
         (probe(ProbeOutcome::Hung), State::Adrift),
         (user(UserAction::Disable), State::Unmoored),
@@ -616,4 +621,19 @@ fn a_first_successful_mount_is_recorded_as_connected() {
         &outcome.actions,
         &Action::Record(Timeline::Connected)
     ));
+}
+
+/// 挂在别处：告警里必须带上那个路径，否则界面只能说「需处理」，
+/// 而用户真正要知道的是它现在挂在哪儿、该去哪个程序里退出它。
+#[test]
+fn elsewhere_names_the_foreign_mountpoint() {
+    let mut m = machine(State::Hauling);
+    let outcome = m.apply(Event::Mount(MountOutcome::Elsewhere(
+        "/Volumes/media pool".into(),
+    )));
+    let warned = outcome.actions.iter().any(|action| match action {
+        Action::Warn(reason) => reason.contains("/Volumes/media pool"),
+        _ => false,
+    });
+    assert!(warned, "告警里要写出路径，实际：{:?}", outcome.actions);
 }

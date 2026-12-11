@@ -31,6 +31,8 @@ pub struct TargetView {
     pub last_ms: Option<u64>,
     /// 最近一次挂载动作的结果。还没挂过时为 `None`。
     pub last_mount: Option<String>,
+    /// 「已由别的程序挂在别处」时那个挂载点的路径。界面要把它原样写出来。
+    pub elsewhere: Option<String>,
     /// 最近若干次探针耗时，最旧在前。
     pub series: Vec<u64>,
     pub interval: u64,
@@ -166,6 +168,7 @@ pub fn mount_name(outcome: MountOutcome) -> &'static str {
         MountOutcome::Busy => "busy",
         MountOutcome::MountpointDirty => "dirty",
         MountOutcome::Timeout => "timeout",
+        MountOutcome::Elsewhere(_) => "elsewhere",
         MountOutcome::Other(_) => "other",
     }
 }
@@ -217,6 +220,10 @@ pub fn target_view(
         last: entry.last.map(|outcome| outcome_name(outcome).to_string()),
         last_ms: entry.last_ms,
         last_mount: entry.last_mount.as_ref().map(|outcome| mount_name(outcome.clone()).to_string()),
+        elsewhere: match entry.last_mount.as_ref() {
+            Some(MountOutcome::Elsewhere(path)) => Some(path.clone()),
+            _ => None,
+        },
         series: series.to_vec(),
         interval: meta.interval,
         auto_mount: meta.auto_mount,

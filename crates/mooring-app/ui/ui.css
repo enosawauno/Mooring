@@ -119,6 +119,11 @@
   color: var(--state-snagged);
 }
 
+/* 挂在别处：不是故障，也不能算我们自己挂上的。紫色是这条专用的。 */
+.s-elsewhere {
+  color: var(--state-elsewhere);
+}
+
 .s-unmoored {
   color: var(--text-faint);
 }
