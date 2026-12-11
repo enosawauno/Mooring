@@ -902,6 +902,45 @@
   border-color: color-mix(in srgb, var(--accent-red) 40%, var(--border-strong));
 }
 
+/* 「删除挂载」一枚单独走形变：静止是 32 的圆，只有一枚垃圾桶；
+   悬停长成红胶囊，文案从宽度里挤出来。破坏性动作值得这一下确认感，
+   其它四枚保持标准按钮——一排五个都在动，动的那一个就不再是重点。
+   原版是 50×50、图标放大到 50 并下沉 60%；这里行高是 32，下沉那一步去掉，
+   否则只有它比旁边高一截（标题栏那排的教训）。 */
+.detail-actions .btn.act.act-del {
+  flex: 0 0 32px;
+  min-width: 0;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  border-radius: 999px;
+  overflow: hidden;
+  transition-duration: 0.3s;
+}
+
+.detail-actions .btn.act.act-del > span:last-child {
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  transition-duration: 0.3s;
+}
+
+.detail-actions .btn.act.act-del:hover {
+  flex-basis: 104px;
+  padding: 0 12px 0 10px;
+  gap: 6px;
+  border-radius: 999px;
+  background: var(--accent-red);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+
+.detail-actions .btn.act.act-del:hover > span:last-child {
+  max-width: 72px;
+  opacity: 1;
+}
+
 .detail-actions .btn.act.danger.pending {
   background: color-mix(in srgb, var(--accent-red) 22%, var(--button-grey));
   color: var(--text-primary);

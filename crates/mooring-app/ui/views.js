@@ -506,7 +506,7 @@ function detailHTML(t, model) {
           ACT_ICONS.trash,
           state.pendingDelete === t.id ? "确认删除" : "删除挂载",
           t.id,
-          state.pendingDelete === t.id ? "danger pending" : "danger"
+          state.pendingDelete === t.id ? "danger pending act-del" : "danger act-del"
         )}
       </div>
 
