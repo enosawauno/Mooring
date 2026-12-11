@@ -296,7 +296,14 @@ function signatureOf(model) {
     view: state.view,
     stage: state.stage,
     selected: model.selected,
-    rows: model.targets.map((t) => [t.id, t.state, t.sub, t.meter, t.latency, t.series.length]),
+    // sub 与 meter 不进签名：它们跟着「离下次探测还有几秒」每秒都变，
+    // 放进来就等于每秒整块重建一次内容区——悬停中的按钮被换掉、动画从头再来，
+    // 看上去就是一直在抖。这两个字段由 patchLive 就地改写。
+    // 延迟与探测序列只在诊断页画成读数和曲线；共享页不拿它们触发重建，
+    // 行里的延迟文字由 patchLive 就地改写。
+    rows: model.targets.map((t) =>
+      state.view === "doctor" ? [t.id, t.state, t.latency, t.series.length] : [t.id, t.state]
+    ),
     doctor: model.doctor ? model.doctor.steps.map((s) => s.result).join("") : "",
     // 旧演示数据把时间线塞成数组；这里只认带 rows 的新形状，别让预览因为形状不对就抛错。
     timeline:
@@ -318,6 +325,8 @@ function patchLive() {
     // 只剩一句延迟文字——下次整页重绘又长回来，看上去就是小字在跳。
     if (sub.classList.contains("row-sub-meta")) sub.innerHTML = rowMetaHTML(target);
     else sub.textContent = target.sub;
+    const fill = row.querySelector(".meter > i");
+    if (fill) fill.style.width = `${Math.max(0, Math.min(100, target.meter))}%`;
   });
   const note = document.querySelector(".panel-foot-note");
   if (note && model.uptime !== null) {
