@@ -1186,7 +1186,9 @@ function windowHTML(model, view) {
       <header class="titlebar" data-tauri-drag-region="deep">
         <div class="tb-left">${lights}</div>
         <div class="tb-right">
-          <button class="add-pill ${state.add.open ? "on" : ""}" data-act="tb-add" title="添加挂载" aria-label="添加挂载">
+          <!-- 不挂 title（反馈 P · M-0026）：这枚按钮自带「添加挂载」四个字，
+               原生气泡只是把同样的字再说一遍，而它贴着窗口右缘会被切掉一半。 -->
+          <button class="add-pill ${state.add.open ? "on" : ""}" data-act="tb-add" aria-label="添加挂载">
             <span class="add-pill-fill" aria-hidden="true"></span>
             <span class="add-pill-icon">${ICONS["tb-plus"]}</span>
             <span class="add-pill-text">添加挂载</span>
