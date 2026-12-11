@@ -740,7 +740,8 @@ body.is-row-dragging {
 }
 
 .add-input::placeholder {
-  color: var(--text-faint);
+  color: var(--text-placeholder);
+  font-size: var(--text-small);
 }
 
 .add-interval-wrap {
