@@ -162,7 +162,7 @@
 }
 
 /* ── 标题栏的添加挂载 ──────────────────────────────────────────────
-   静止：左端一枚 24 的圆，渐变取两档邻近绿（上亮 `--btn-solid-hover`、下深
+   静止：左端一枚 22 的圆，渐变取两档邻近绿（上亮 `--btn-solid-hover`、下深
    `--accent-green-edge`），右边「添加挂载」14 号。悬停时这枚圆向左上右下四个边
    一起长开、铺满整颗按钮，文字与加号同时落到 `--btn-solid-fg`。
 
@@ -194,9 +194,12 @@
 .add-pill-fill {
   position: absolute;
   left: 4px;
-  top: 4px;
-  bottom: 4px;
-  width: 24px;
+  /* 22 而不是 24：旁边三枚是 16 的线描图标，24 的实心圆比它们高出整整一圈，
+     并排看就像这枚按钮比邻居大一号。圆缩到 22，胶囊外面仍是 33 高，
+     四件的中轴与上下边完全一致。 */
+  top: 5.5px;
+  bottom: 5.5px;
+  width: 22px;
   border-radius: 999px;
   background: linear-gradient(to bottom, var(--btn-solid-hover), var(--accent-green-edge));
   /* 四个边一起过渡：只改宽度的话，胶囊长不高，悬停后成了一条窄带。 */
@@ -219,8 +222,8 @@
 .add-pill-icon {
   position: relative;
   z-index: 1;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   display: grid;
   place-items: center;
   color: var(--btn-solid-fg);
