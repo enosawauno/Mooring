@@ -28,7 +28,10 @@ $d.Multiselect = $true
 $d.Title = '选择反馈附件'
 $d.Filter = '支持的附件|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.txt;*.log;*.md;*.json;*.csv;*.zip;*.7z;*.rar;*.pdf|所有文件|*.*'
 if ($d.ShowDialog() -eq 'OK') { $d.FileNames -join "`n" }"#;
-        match Command::new("powershell")
+        let mut powershell = Command::new("powershell");
+        // 取附件是文件选择框，powershell 自己的控制台不该跟着出来。
+        crate::console::quiet(&mut powershell);
+        match powershell
             .args(["-NoProfile", "-STA", "-Command", script])
             .output()
         {

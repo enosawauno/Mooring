@@ -7,6 +7,7 @@
 
 mod commands;
 mod config_write;
+mod console;
 mod diagnose;
 mod dto;
 mod feedback;

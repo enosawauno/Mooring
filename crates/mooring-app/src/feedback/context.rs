@@ -136,7 +136,9 @@ fn os_version() -> String {
     }
     #[cfg(windows)]
     {
-        if let Ok(out) = Command::new("cmd").args(["/c", "ver"]).output() {
+        let mut ver = Command::new("cmd");
+        crate::console::quiet(&mut ver);
+        if let Ok(out) = ver.args(["/c", "ver"]).output() {
             if out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 if !text.is_empty() {
@@ -157,8 +159,9 @@ fn hostname() -> String {
     if !from_env.is_empty() {
         return from_env;
     }
-    Command::new("hostname")
-        .output()
+    let mut host = Command::new("hostname");
+    crate::console::quiet(&mut host);
+    host.output()
         .ok()
         .filter(|out| out.status.success())
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())

@@ -43,7 +43,10 @@ fn ask_path(suggested: &str) -> Result<Option<String>, String> {
             "Add-Type -AssemblyName System.Windows.Forms\n$d = New-Object System.Windows.Forms.SaveFileDialog\n$d.Title = '保存恢复码'\n$d.FileName = '{}'\n$d.Filter = '文本文件|*.txt|所有文件|*.*'\nif ($d.ShowDialog() -eq 'OK') {{ $d.FileName }}",
             escape_powershell(suggested)
         );
-        let out = Command::new("powershell")
+        let mut powershell = Command::new("powershell");
+        // 保存对话框是给用户看的，powershell 的控制台不该同时闪一下。
+        crate::console::quiet(&mut powershell);
+        let out = powershell
             .args(["-NoProfile", "-STA", "-Command", &script])
             .output()
             .map_err(|err| format!("叫不出保存对话框：{err}"))?;

@@ -123,18 +123,20 @@ mod platform {
     pub fn migrate() {}
 
     pub fn enabled() -> bool {
-        Command::new("reg")
-            .args(["query", KEY, "/v", VALUE])
+        let mut reg = Command::new("reg");
+        crate::console::quiet(&mut reg);
+        reg.args(["query", KEY, "/v", VALUE])
             .output()
             .map(|out| out.status.success())
             .unwrap_or(false)
     }
 
     pub fn set(on: bool) -> Result<(), String> {
+        let mut reg = Command::new("reg");
+        crate::console::quiet(&mut reg);
         let status = if on {
             let exe = executable()?;
-            Command::new("reg")
-                .args([
+            reg.args([
                     "add",
                     KEY,
                     "/v",
@@ -149,8 +151,7 @@ mod platform {
                 ])
                 .status()
         } else {
-            Command::new("reg")
-                .args(["delete", KEY, "/v", VALUE, "/f"])
+            reg.args(["delete", KEY, "/v", VALUE, "/f"])
                 .status()
         };
         match status {

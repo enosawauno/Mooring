@@ -31,7 +31,10 @@ pub fn send(package: &Path) -> Result<String, String> {
     let content_type = format!("Content-Type: multipart/form-data; boundary={boundary}");
     let body_arg = format!("@{}", body.display());
     let response_arg = response.display().to_string();
-    let result = Command::new("curl")
+    let mut curl = Command::new("curl");
+    // curl 是控制台程序：不压住控制台，点「提交」就会闪一个黑框。
+    crate::console::quiet(&mut curl);
+    let result = curl
         .args([
             "--silent",
             "--show-error",

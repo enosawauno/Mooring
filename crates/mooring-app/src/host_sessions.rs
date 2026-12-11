@@ -43,7 +43,10 @@ pub fn disconnect(_host: &str) -> Result<Vec<HostSession>, String> {
 
 #[cfg(windows)]
 fn run(script: &str) -> Result<Vec<HostSession>, String> {
-    let out = std::process::Command::new("powershell")
+    let mut powershell = std::process::Command::new("powershell");
+    // 会话列表是后台查询，不能让用户看到控制台窗口。
+    crate::console::quiet(&mut powershell);
+    let out = powershell
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .output()
         .map_err(|err| format!("叫不出 PowerShell：{err}"))?;
