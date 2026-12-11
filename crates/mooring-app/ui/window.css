@@ -849,117 +849,58 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 详情卡的动作条：五个标准按钮平分一行。
+   以前这里是「圆球 + 悬停长成胶囊」的工具栏形制，抄自另一个产品的顶部工具条：
+   静止时只剩五枚灰图标，在详情卡里既不像按钮，也和界面里其它按钮不是一回事。
+   现在就是 .btn —— 高 32、圆角 8、13 号字、左右 14，图标 14 加两个字；
+   参数与全站按钮同一套，唯一的差别是等宽平分、内边距收到 10 才排得下五个。 */
 .detail-actions {
   display: flex;
-  /* 靠右：胶囊长开时向左让位，和工具栏那一排的展开方向一致。 */
-  justify-content: flex-end;
   align-items: center;
   gap: 8px;
   margin: 20px 0;
 }
 
-/* ── 工具栏胶囊 ────────────────────────────────────────────────
-   逐条照搬 fops 的 styles/shell-v2/controls.css (.shell-v2-toolbar-pill)：
-   直径 26、圆角 50%、静止图标 13、悬停宽度 max(1.4×直径, 文字宽 + 0.6×直径)、
-   图标宽在展开时变成直径并下移 60%、文字绝对定位在上半部 4px 处、
-   起始 scale(0.82) 与 translateY(-2px)、时长 0.3s（缓动用默认 ease，
-   他们只写 duration，没有自定义曲线）。 */
-.act-pill {
-  --pill-d: 32px;
-  /* 不许被压：一排按钮总宽超过容器时，flex 默认会把它们均匀压窄，
-     压窄又改回 hover 判定，就成了来回抽动的抖动。 */
-  flex: none;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--pill-d);
-  height: var(--pill-d);
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  /* 扁平：没有玻璃拟态、没有内描边、没有彩色投影。悬停才浮出底色，
-     这排按钮在静止时应该退成图标，而不是五个塑料圆片。 */
-  background: transparent;
-  color: var(--text-secondary);
-  font-weight: 500;
-  cursor: pointer;
-  overflow: hidden;
-  transition-duration: 0.24s;
+.detail-actions .btn.act {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 10px;
+  gap: 6px;
+  font-weight: 400;
 }
 
-.act-pill > span {
+.act-ico {
+  display: grid;
+  place-items: center;
   flex: none;
 }
 
-.act-pill > span > svg {
+.act-ico svg {
   display: block;
-  width: 16px;
-  height: auto;
-  transition-duration: 0.3s;
+  width: 14px;
+  height: 14px;
 }
 
-.act-pill:not(:disabled):is(:hover, :focus-visible, .pending) {
-  width: max(
-    calc(var(--pill-d) * 1.4),
-    calc(var(--label-w, 44px) + var(--pill-d) * 0.6)
-  );
-  border-radius: var(--pill-d);
-  background: var(--surface-hover);
+/* 两个色调：工作动作走品牌绿，破坏性动作走红。静止就分得出来，
+   不必等悬停——按钮本身要能说明自己是什么。 */
+.detail-actions .btn.act.accent {
+  background: var(--btn-solid-bg);
+  color: var(--btn-solid-fg);
+  border-color: var(--btn-solid-edge);
+}
+
+.detail-actions .btn.act.accent:hover {
+  background: var(--btn-solid-hover);
+}
+
+.detail-actions .btn.act.danger {
+  color: var(--accent-red);
+  border-color: color-mix(in srgb, var(--accent-red) 40%, var(--border-strong));
+}
+
+.detail-actions .btn.act.danger.pending {
+  background: color-mix(in srgb, var(--accent-red) 22%, var(--button-grey));
   color: var(--text-primary);
-  transition-duration: 0.24s;
-}
-
-/* 图标只下移、不改尺寸。原来跟着把宽也放大到直径，宽和 transform 两条动画
-   各自插值，中间那几帧看得见它往前一窜，就是你看到的「抖一下」。 */
-.act-pill:not(:disabled):is(:hover, :focus-visible, .pending) > span > svg {
-  transform: translateY(150%);
-  opacity: 0;
-  transition-duration: 0.3s;
-}
-
-.act-pill-label {
-  position: absolute;
-  top: 4px;
-  right: 0;
-  left: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 50%;
-  color: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-  opacity: 0;
-  transform: translateY(-2px) scale(0.82);
-  transition-duration: 0.3s;
-}
-
-.act-pill:not(:disabled):is(:hover, :focus-visible, .pending) .act-pill-label {
-  opacity: 1;
-  transform: translateY(0) scale(0.82);
-  transition-duration: 0.3s;
-}
-
-/* 两个色调：工作中的动作走品牌绿，破坏性动作走红。 */
-.act-pill.accent:not(:disabled):is(:hover, :focus-visible, .pending) {
-  background-color: var(--accent-green);
-  color: var(--on-accent);
-}
-
-.act-pill.danger:not(:disabled):is(:hover, :focus-visible, .pending) {
-  background-color: var(--accent-red);
-  color: var(--on-accent);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .act-pill,
-  .act-pill > span > svg,
-  .act-pill-label {
-    transition-duration: 0s;
-  }
 }
 
 .detail-meta {

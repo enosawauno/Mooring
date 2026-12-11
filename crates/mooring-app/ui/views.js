@@ -9,11 +9,11 @@ const PASSWORD_MASK = "********";
 const ROW_GRIP = `<span class="row-grip" title="拖动排序" aria-hidden="true">${"<i></i>".repeat(6)}</span>`;
 
 const STATE_META = {
-  moored: { text: "已挂载", cls: "s-moored", act: "open", actText: "立即打开" },
-  adrift: { text: "已断开", cls: "s-adrift", act: "retry", actText: "立即重试" },
-  hauling: { text: "挂载中", cls: "s-hauling", act: "retry", actText: "立即重试" },
-  snagged: { text: "需处理", cls: "s-snagged", act: "resolve", actText: "立即重试" },
-  unmoored: { text: "已卸载", cls: "s-unmoored", act: "mount", actText: "立即挂载" }
+  moored: { text: "已挂载", cls: "s-moored", act: "open", actText: "打开" },
+  adrift: { text: "已断开", cls: "s-adrift", act: "retry", actText: "重试" },
+  hauling: { text: "挂载中", cls: "s-hauling", act: "retry", actText: "重试" },
+  snagged: { text: "需处理", cls: "s-snagged", act: "resolve", actText: "重试" },
+  unmoored: { text: "已卸载", cls: "s-unmoored", act: "mount", actText: "挂载" }
 };
 
 const ICONS = {
@@ -64,9 +64,9 @@ function stateMeta(t) {
   }
   if (!t.autoMount && t.state === "adrift" && t.last === "ok" && !t.mounted) {
     if (t.lastMount && t.lastMount !== "ok") {
-      return { text: "未挂上", cls: "s-adrift", act: "retry", actText: "立即挂载" };
+      return { text: "未挂上", cls: "s-adrift", act: "retry", actText: "挂载" };
     }
-    return { text: "待挂载", cls: "s-unmoored", act: "retry", actText: "立即挂载" };
+    return { text: "待挂载", cls: "s-unmoored", act: "retry", actText: "挂载" };
   }
   const meta = STATE_META[t.state] || STATE_META.adrift;
   // 挂载作业在跑的时候不给「立即重试」：再点一次只是排第二个动作，不会更快。
@@ -314,18 +314,14 @@ function fmtBytes(bytes) {
 /* 三个同心环，由外到内：已用、可用、总容量。
    前两个是真比例，第三个画满当基准——总容量本身不是一个占比，套进度没有意义。
    容量读不到就不画：三个空环比不画更让人以为盘是空的。 */
-/* 工具栏胶囊：静止是圆，只有一个图标；悬停时圆变胶囊，图标放大并向下滑出，
-   文字浮在上半部。行为和尺寸照搬 fops 的 components/ui/toolbarPill.tsx 与
-   styles/shell-v2/controls.css 里的 .shell-v2-toolbar-pill：宽 = max(1.4×直径,
-   文字宽 + 0.6×直径)，图标宽在展开时变成直径并下移 60%，文字 0.3s、scale(0.82)。
-   文字宽度量不到时按每字 12px 兜底，这一点也照抄。 */
+/* 详情卡的动作按钮：一枚 14 的图标加两个字。 */
 function actBtn(act, icon, label, id, extra) {
-  const width = label.length * 12;
-  return `<button class="act-pill ${extra || ""}" data-act="${act}" data-id="${id}"
-          aria-label="${label}" title="${label}"
-          style="--label-w: ${width}px">
-          <span class="act-pill-icon">${icon}</span>
-          <span class="act-pill-label">${label}</span>
+  /* 与全站按钮同一套参数：.btn 的高 32、圆角 8、13 号字、左右 14。
+     以前这里是「圆球 + 悬停长成胶囊」的工具栏形制，静止时只剩一枚灰图标，
+     在详情卡里既不像按钮、又和其它按钮不是一回事。 */
+  return `<button class="btn act ${extra || ""}" data-act="${act}" data-id="${id}"
+          aria-label="${label}" title="${label}">
+          <span class="act-ico">${icon}</span><span>${label}</span>
         </button>`;
 }
 
@@ -497,18 +493,18 @@ function detailHTML(t, model) {
 
       <div class="detail-actions">
         ${m.act ? actBtn(m.act, ACT_ICONS[m.act] || ACT_ICONS.open, m.actText, t.id, "accent") : ""}
-        ${actBtn("edit-target", ACT_ICONS.edit, "编辑连接", t.id)}
+        ${actBtn("edit-target", ACT_ICONS.edit, "编辑", t.id)}
         ${actBtn(
           t.intent === "mounted" ? "unmount" : "mount",
           ACT_ICONS.mount,
-          t.intent === "mounted" ? "立即卸载" : "立即挂载",
+          t.intent === "mounted" ? "卸载" : "挂载",
           t.id
         )}
-        ${actBtn("disable-target", ACT_ICONS.pause, "暂停巡检", t.id)}
+        ${actBtn("disable-target", ACT_ICONS.pause, "暂停", t.id)}
         ${actBtn(
           "delete-target",
           ACT_ICONS.trash,
-          state.pendingDelete === t.id ? "确认删除" : "删除挂载",
+          state.pendingDelete === t.id ? "确认" : "删除",
           t.id,
           state.pendingDelete === t.id ? "danger pending" : "danger"
         )}
