@@ -372,6 +372,27 @@ function ringHTML(t) {
       </div>`;
 }
 
+/* 三列读数：延迟、连续失败、探测次数。
+   原来长在共享页的详情面板里，诊断页也要看这三个数——详情面板只留容量与动作，
+   读数跟着「为什么连不上」这个问题走到诊断页。 */
+function metricsHTML(t) {
+  return `
+    <div class="metrics">
+      <div class="metric">
+        <div class="metric-k">延迟</div>
+        <div class="metric-v">${t.latencyText}<span>${t.latencyUnit}</span></div>
+      </div>
+      <div class="metric">
+        <div class="metric-k">连续失败</div>
+        <div class="metric-v">${t.fails}<span>次</span></div>
+      </div>
+      <div class="metric">
+        <div class="metric-k">探测次数</div>
+        <div class="metric-v">${t.probes}<span>次</span></div>
+      </div>
+    </div>`;
+}
+
 function sparkHTML(t) {
   const m = stateMeta(t);
   const filled = t.series.filter((v) => v > 0);
@@ -474,20 +495,7 @@ function detailHTML(t, model) {
 
       ${ringHTML(t)}
 
-      <div class="metrics">
-        <div class="metric">
-          <div class="metric-k">延迟</div>
-          <div class="metric-v">${t.latencyText}<span>${t.latencyUnit}</span></div>
-        </div>
-        <div class="metric">
-          <div class="metric-k">连续失败</div>
-          <div class="metric-v">${t.fails}<span>次</span></div>
-        </div>
-        <div class="metric">
-          <div class="metric-k">探测次数</div>
-          <div class="metric-v">${t.probes}<span>次</span></div>
-        </div>
-      </div>
+      ${metricsHTML(t)}
 
       ${sparkHTML(t)}
 
@@ -652,6 +660,9 @@ function doctorView(model) {
       </div>`;
   }
   const mark = { ok: "✓", fail: "✗", skip: "—", hang: "!" };
+  /* 诊断页回答的是「这一条共享怎么了」，所以三列读数与耗时曲线跟过来：
+     它们在详情面板里时，用户要判断「是断了还是一直慢」得来回切页。 */
+  const t = (model.targets || []).find((x) => x.id === model.selected) || null;
   return `
     <div class="page">
       <div class="page-head">
@@ -682,6 +693,16 @@ function doctorView(model) {
       </ol>
 
       <div class="verdict ${d.tone}">${esc(d.verdict)}</div>
+      ${
+        t
+          ? `<div class="doctor-bar">
+              <span class="doctor-target">探测</span>
+              <span class="doctor-host">延迟、连续失败与探测次数只在命中这一条时刷新</span>
+            </div>
+            ${metricsHTML(t)}
+            ${sparkHTML(t)}`
+          : ""
+      }
       ${timelineHTML(model)}
     </div>`;
 }
