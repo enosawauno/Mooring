@@ -1149,9 +1149,9 @@ function windowHTML(model, view) {
     ["doctor", "连接诊断", ""],
     ["about", "关于", ""]
   ];
-  const mac = model.platform !== "windows";
-  const lights = mac
-    ? `
+  /* 两端同一套交通灯，都在左上角。窗口没有系统边框，右侧也不再画「— ×」：
+     同一条标题栏上摆两套关闭键，用户得先分辨哪个是真的。 */
+  const lights = `
       <div class="win-lights">
         <button class="win-dot close" data-act="win-close" title="关闭" aria-label="关闭">
           <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden="true"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
@@ -1160,18 +1160,6 @@ function windowHTML(model, view) {
           <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden="true"><path d="M1 4h6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
         </button>
         <button class="win-dot zoom is-off" disabled aria-label="窗口不可最大化"></button>
-      </div>`
-    : "";
-  const caption = mac
-    ? ""
-    : `
-      <div class="tb-caption">
-        <button class="tb-cap" data-act="win-min" title="最小化" aria-label="最小化">
-          <svg width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true"><path d="M2.5 8.5h12" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
-        </button>
-        <button class="tb-cap close" data-act="win-close" title="关闭" aria-label="关闭">
-          <svg width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true"><path d="M3 3l11 11M14 3L3 14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
-        </button>
       </div>`;
 
   const resizeZones = state.live
@@ -1181,7 +1169,7 @@ function windowHTML(model, view) {
     : "";
 
   return `
-    <div class="win ${mac ? "is-mac" : "is-windows"}">
+    <div class="win">
       ${resizeZones}
       <!-- 整条标题栏可拖：deep 才会覆盖子元素；按钮与输入仍由 Tauri 的 clickable 判定拦下。 -->
       <header class="titlebar" data-tauri-drag-region="deep">
@@ -1202,7 +1190,6 @@ function windowHTML(model, view) {
           <button class="tb-tool ${state.feedback.open ? "on" : ""}" data-act="tb-feedback" title="发送反馈" aria-label="发送反馈">
             ${ICONS.feedback}
           </button>
-          ${caption}
         </div>
       </header>
 

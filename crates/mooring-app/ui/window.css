@@ -1,5 +1,7 @@
 /* 主窗口：标题栏、侧栏、共享列表、详情、时间线、诊断、设置。
-   标题栏是自己画的：macOS 只留系统交通灯，Windows 的控制按钮在右上角。 */
+   标题栏是自己画的，两端同形：左上角三枚自绘交通灯，右侧只放页面级入口。
+   窗口本身没有系统边框（decorations(false)），所以关闭与最小化只有这一处入口，
+   Windows 上也不另画一套系统风格的「— ×」——两套控制语言并排就是这个界面最响的噪点。 */
 
 .win {
   width: 1280px;
@@ -41,7 +43,8 @@
   flex: none;
 }
 
-.win.is-mac .tb-left {
+.tb-left {
+  flex: none;
   width: 96px;
   padding-left: 20px;
   display: flex;
@@ -57,9 +60,14 @@
   gap: 8px;
 }
 
+/* 灯珠 14：16 的实心圆和右侧那三枚线描图标一样大，但圆的墨量是线的好几倍，
+   并排时灯先被看见——标题栏的第一眼不该落在关闭键上。缩 15% 之后圆退到图标后面。
+   间距不跟着缩：8 是两枚灯之间的呼吸位，缩到 7 会让三枚重新挤成一团；
+   左边距 20 也不动，那是照窗口 30 弧线定的同心位，与灯珠大小无关。
+   水平轴心由 .titlebar 的 align-items 统一给到 30，两端一致，不另加位移。 */
 .win-dot {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   border: 0;
   border-radius: 50%;
   padding: 0;
@@ -92,19 +100,16 @@
   background: #d8d8dc;
 }
 
+/* 悬停时露出的记号跟着灯缩：10 放在 14 的圆里四周只剩 2，笔画会贴边。 */
 .win-dot svg {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   color: #000;
   opacity: 0;
 }
 
 .win-lights:hover .win-dot svg {
   opacity: 0.55;
-}
-
-.win.is-windows .tb-left {
-  width: 10px;
 }
 
 .tb-right {
@@ -115,11 +120,9 @@
   padding-right: 36px;
 }
 
-/* 下移 10 是 QV 对着 Windows 系统框画的：那边没有交通灯，图标压低才落在标题带的视觉中线上。
-   macOS 的锚点在交通灯，挪下去反而比灯低半格，所以只在 Windows 用这个位移。 */
-.win.is-windows .tb-right {
-  transform: translateY(10px);
-}
+/* 右侧图标与左端灯珠同处一条轴线，靠 .titlebar 的 align-items 一律居中到 30。
+   不能再给这一侧加下沉位移：那是给「右边是系统框、左边没有灯」的旧布局补的，
+   现在两端左边都有灯，位移只会把图标画到灯下面的那条线上。 */
 
 /* 三枚全局入口：日夜开关、设置、反馈。格子 30×33，宽度 30 同时是彼此的间距，
    不另加外边距。三者直接排在 .tb-right 里，不套容器。
@@ -261,24 +264,6 @@
   }
 }
 
-/* 标题栏按钮：30×33 承载 17 的字形，四周不留外边距，靠按钮宽度形成间距。
-   底色只有透明，悬停只换前景色（QV 的模板不铺底）。 */
-.tb-cap {
-  width: 30px;
-  height: 33px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  padding: 0;
-}
-
-.tb-cap:hover {
-  color: var(--text-primary);
-}
-
 /* 日/夜开关：一枚 16px 单色图标，与旁边两枚同一套线宽。
    之前那个带太阳、云、星星的 iOS 药丸在桌面标题栏里像个玩具，而且自带
    #2196f3 / #ffe14d 两个不跟主题走的硬编码色。 */
@@ -306,13 +291,7 @@
   display: none;
 }
 
-.tb-caption {
-  display: flex;
-  align-items: center;
-}
-
-/* 无边框窗口的缩放热区：两端都没有系统边框，缩放由这 8 个热区交给 Rust 循环。 */
-.rz {
+/* 无边框窗口的缩放热区：两端都没有系统边框，缩放由这 8 个热区交给 Rust 循环。 */.rz {
   position: absolute;
   z-index: 30;
 }
