@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 from pathlib import Path
 
+import dev_gate as dg
 from _support import ROOT, expect_code, expect_hit, mg, put
 
 
@@ -253,3 +255,111 @@ def run_retired(work: Path) -> None:
     )
     out = expect_code("扫描目标不存在即失败", 1, mg.gate_retired, missing, "all", [])
     expect_hit("目标缺失被点名", r"rt-target-missing", out)
+
+
+def _dev_fixture(base: Path, files: dict, marker: dict | None = None) -> Path:
+    """拼一个能判新鲜度的小树：规则表 + 改动文件 + 可选启动记录。"""
+    put(base, "hooks/lib/dev-rules.tsv",
+        (ROOT / "hooks/lib/dev-rules.tsv").read_text(encoding="utf-8"))
+    for rel, body in files.items():
+        put(base, rel, body)
+    if marker is not None:
+        put(base, "target/tmp/dev-session.json", json.dumps(marker) + "\n")
+    return base
+
+
+def _pids(rows: list[tuple[int, str]]):
+    """把进程表替换成夹具：门禁只做「在不在表里」的判定，真起 GUI 才能验的部分不在这里。"""
+    original = dg.dev_processes
+    dg.dev_processes = lambda binaries: rows
+    return original
+
+
+def run_dev(work: Path) -> None:
+    print("\n== dev")
+
+    plain = _dev_fixture(work / "dv-plain", {"README.md": "# x\n"})
+    out = expect_code("改动不在范围内时跳过", 0, dg.run_dev, plain, "paths", ["README.md"])
+    expect_hit("跳过说了原因", r"跳过：本次没有改动界面或核心源码", out)
+
+    untouched = _dev_fixture(work / "dv-all", {"crates/app/src/main.rs": "fn main() {}\n"})
+    out = expect_code("整棵树模式判不了新鲜度就跳过", 0, dg.run_dev, untouched, "all", [])
+    expect_hit("跳过说明了理由", r"只在提交时检查", out)
+
+    missing = _dev_fixture(work / "dv-missing", {"crates/app/src/main.rs": "fn main() {}\n"})
+    out = expect_code("没有启动记录即失败", 1, dg.run_dev, missing, "paths",
+                      ["crates/app/src/main.rs"])
+    expect_hit("给出重启命令", r"dev-no-marker", out)
+
+    broken = _dev_fixture(work / "dv-broken", {"crates/app/src/main.rs": "fn main() {}\n"})
+    put(broken, "target/tmp/dev-session.json", "not json\n")
+    out = expect_code("记录读不出来即失败", 1, dg.run_dev, broken, "paths",
+                      ["crates/app/src/main.rs"])
+    expect_hit("坏记录被点名", r"dev-bad-marker", out)
+
+    fresh_dir = work / "dv-fresh"
+    fresh = _dev_fixture(fresh_dir, {"crates/app/src/main.rs": "fn main() {}\n"})
+    stamp = int((fresh / "crates/app/src/main.rs").stat().st_mtime * 1000)
+    put(fresh, "target/tmp/dev-session.json",
+        json.dumps({"pid": 4242, "at": stamp + 1000, "exe": "target/debug/mooring-app"}) + "\n")
+    original = _pids([(4242, "/repo/target/debug/mooring-app")])
+    try:
+        expect_code("改完重启过、实例唯一时通过", 0, dg.run_dev, fresh, "paths",
+                    ["crates/app/src/main.rs"])
+        _pids([(4242, "/repo/target/debug/mooring-app"),
+               (77, "/repo/target/debug/mooring-app --smb-mount-helper")])
+        expect_code("辅助进程不算第二个实例", 0, dg.run_dev, fresh, "paths",
+                    ["crates/app/src/main.rs"])
+    finally:
+        dg.dev_processes = original
+
+    stale = _dev_fixture(work / "dv-stale", {"crates/app/src/main.rs": "fn main() {}\n"},
+                         marker={"pid": 4242, "at": 1, "exe": "target/debug/mooring-app"})
+    original = _pids([(4242, "/repo/target/debug/mooring-app")])
+    try:
+        out = expect_code("文件比启动记录新即失败", 1, dg.run_dev, stale, "paths",
+                          ["crates/app/src/main.rs"])
+        expect_hit("落后被点名", r"dev-stale", out)
+    finally:
+        dg.dev_processes = original
+
+    gone = _dev_fixture(work / "dv-gone", {"crates/app/src/main.rs": "fn main() {}\n"})
+    stamp = int((gone / "crates/app/src/main.rs").stat().st_mtime * 1000)
+    put(gone, "target/tmp/dev-session.json",
+        json.dumps({"pid": 4242, "at": stamp + 1000, "exe": "x"}) + "\n")
+    original = _pids([])
+    try:
+        out = expect_code("记录里的进程已经退出即失败", 1, dg.run_dev, gone, "paths",
+                          ["crates/app/src/main.rs"])
+        expect_hit("进程不在被点名", r"dev-not-running", out)
+    finally:
+        dg.dev_processes = original
+
+    both = _dev_fixture(work / "dv-both", {"crates/app/src/main.rs": "fn main() {}\n"})
+    stamp = int((both / "crates/app/src/main.rs").stat().st_mtime * 1000)
+    put(both, "target/tmp/dev-session.json",
+        json.dumps({"pid": 4242, "at": stamp + 1000, "exe": "x"}) + "\n")
+    original = _pids([(4242, "/repo/target/debug/mooring-app"),
+                      (9, "/Applications/Mooring.app/Contents/MacOS/mooring-app")])
+    try:
+        out = expect_code("安装版还开着即失败", 1, dg.run_dev, both, "paths",
+                          ["crates/app/src/main.rs"])
+        expect_hit("多出来的实例被点名", r"dev-foreign", out)
+    finally:
+        dg.dev_processes = original
+
+    blind = _dev_fixture(work / "dv-blind", {"crates/app/src/main.rs": "fn main() {}\n"})
+    stamp = int((blind / "crates/app/src/main.rs").stat().st_mtime * 1000)
+    put(blind, "target/tmp/dev-session.json",
+        json.dumps({"pid": 4242, "at": stamp + 1000, "exe": "x"}) + "\n")
+    original = _pids(None)
+    try:
+        out = expect_code("读不到进程表时拒绝判定", 1, dg.run_dev, blind, "paths",
+                          ["crates/app/src/main.rs"])
+        expect_hit("判不了就说出来", r"dev-no-process-table", out)
+    finally:
+        dg.dev_processes = original
+
+    norules = work / "dv-norules"
+    put(norules, "crates/app/src/main.rs", "fn main() {}\n")
+    expect_code("缺规则表拒绝判定", 2, dg.run_dev, norules, "paths", ["crates/app/src/main.rs"])

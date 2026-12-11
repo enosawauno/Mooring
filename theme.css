@@ -22,11 +22,14 @@
   --border-strong: #4a4a4a;
   --border-glow: #3fbf7f;
 
-  /* 文字。三层足够：主、次、辅助；不用纯白，长盯不刺眼。 */
+  /* 文字。四层阶梯，每层在卡片底（#303030）上的对比度都要跨过一档：
+     8.4 / 6.8 / 5.0。12px 的小字在透明窗口里是灰度抗锯齿，笔画会被摊细，
+     低于 5 的灰看着不是「淡」而是「糊」；次级承担阅读，压到 8 以上才不累眼。
+     不用纯白，长盯不刺眼。 */
   --text-primary: #ecedef;
-  --text-secondary: #a8adb6;
-  --text-tertiary: #868a91;
-  --text-faint: #6a6e74;
+  --text-secondary: #c9ced6;
+  --text-tertiary: #b4bac3;
+  --text-faint: #9aa0a8;
   /* 标题栏右侧齿轮与反馈的线条色。它们只是入口，不该和标题一样重；
      亮色下单独再浅一档。 */
   --tb-icon-soft: var(--text-secondary);

@@ -21,7 +21,11 @@
   background: var(--card-face);
   cursor: pointer;
   transform-origin: center;
-  transition: transform 0.1s cubic-bezier(0.22, 0.61, 0.36, 1);
+  /* 选中态是整卡换色，两个色层都要过渡；只管 transform 的话，点一下是硬切。 */
+  transition:
+    transform 0.1s cubic-bezier(0.22, 0.61, 0.36, 1),
+    background-color var(--motion-fade) var(--ease),
+    box-shadow var(--motion-fade) var(--ease);
 }
 
 /* 行外不留槽：卡片左缘就是列左缘，与侧栏、详情卡同一条竖线。
@@ -126,7 +130,11 @@
   flex: none;
   gap: 5px;
   height: 20px;
-  padding: 0 8px 0 6px;
+  /* 左右内边距必须相等：原来左 6 右 8，胶囊看起来像把字往左推了半格。
+     宽度按内容撑开，再用居中把「点 + 文字」这一组摆进正中间，
+     这样换成两个字的状态名（如「连接中」）也不会偏。 */
+  padding: 0 8px;
+  justify-content: center;
   border-radius: 999px;
   font-size: 11px;
   letter-spacing: 0;
@@ -191,14 +199,99 @@
   background: color-mix(in srgb, var(--text-primary) 24%, transparent);
 }
 
-/* 选中：卡片底色混 8% 主色，白边与投影原样保留；整块换成主色会压成色块。 */
-.row-wrap.on .row {
-  background: color-mix(in srgb, var(--border-glow) 8%, var(--card-face));
+/* 延迟分级只给「偏慢」和「拖」上色：橙 30–100 ms、红 >100 ms。
+   20 几毫秒是常态，标成绿色等于每张卡都带颜色，颜色就不再是信号。
+   复用既有的状态色，不另开配色；只改字色不加底色——
+   同一行里状态胶囊已经是一块色，两层色块会互相解释不清。 */
+.list .row-sub .lat-mid {
+  color: var(--state-snagged);
 }
 
-/* 停用的行不在 .row-wrap 里，但同样能选中，选中底色单独给一条。 */
+.list .row-sub .lat-slow {
+  color: var(--state-adrift);
+}
+
+/* ── 选中态：卡片中间一团光，四周压暗 ─────────────────────────────
+   参考是安装器窗口的底：颜色不平涂，只在中间有一层很淡的径向渐变，
+   向外衰减到完全透明，边缘回到暗色。渐变是唯一的光源，卡片本身不再着色。
+
+   光色跟着这张卡自己的状态走（已挂载绿、已断开红……）：
+   一张已断开的卡被选中时染成绿，等于把状态说反。
+   这层光只给**选中的那一张**；未选中的卡保持平底，选中才看得出来。
+   状态胶囊不加任何效果——状态颜色已经在胶囊的文字和圆点上。 */
+
+.list .row {
+  --sel: var(--text-faint);
+  --haze: 0;
+}
+
+.list .row.s-moored {
+  --sel: var(--state-moored);
+}
+
+.list .row.s-hauling {
+  --sel: var(--state-hauling);
+}
+
+.list .row.s-adrift {
+  --sel: var(--state-adrift);
+}
+
+.list .row.s-snagged {
+  --sel: var(--state-snagged);
+}
+
+.list .row.s-unmoored,
+.list .row.off {
+  --sel: var(--text-faint);
+}
+
+/* 建一个层叠上下文，雾才能压在卡片底色之上、文字之下。 */
+.list .row {
+  position: relative;
+  isolation: isolate;
+}
+
+/* 雾画在伪元素上，不用 background-image：只有 opacity 能过渡，
+   把浓度直接写进渐变色，选中一变就是硬切。 */
+.list .row::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  /* 光只在卡片正中，四周回到卡片原本的灰：椭圆收得比卡片小，
+     到边缘时早已衰减到透明。透明度从中心到边缘分五档缓慢下降，
+     中间亮、往外一点点暗下去，看不到明显的边界。 */
+  background-image: radial-gradient(
+    ellipse 45% 55% at 50% 50%,
+    color-mix(in srgb, var(--sel) 14%, transparent) 0%,
+    color-mix(in srgb, var(--sel) 9%, transparent) 30%,
+    color-mix(in srgb, var(--sel) 5%, transparent) 55%,
+    color-mix(in srgb, var(--sel) 2%, transparent) 75%,
+    transparent 100%
+  );
+  opacity: var(--haze);
+  transition: opacity var(--motion-fade) var(--ease);
+}
+
+/* 选中：只有卡片中间一团光，边缘比未选中时更暗。
+   不平涂底色，卡片外围不加光效、不加描边。
+   暗边用一层向内的阴影做：越靠边越接近页面底色，把中间的光包住，
+   对比来自「中间亮、四周暗」，而不是给卡片镶一圈颜色。 */
+.list .row-wrap.on .row,
 .list .row.off.on {
-  background: color-mix(in srgb, var(--border-glow) 8%, var(--card-face));
+  --haze: 1;
+  /* 范围只到离边约 22px 处：卡片只有约 67px 高，上下两层暗边再大一点就会叠到中间。 */
+  box-shadow: inset 0 0 22px 2px color-mix(in srgb, var(--bg-base) 65%, transparent);
+}
+
+/* 选中卡不画焦点框：重绘后代码会把焦点放回选中的卡，浏览器把它当成键盘焦点，
+   就会在卡片四周描出一圈亮绿——看上去像给卡片镶了边。
+   选中态本身就是位置指示，键盘用户看中间那团光就知道选到哪一张。 */
+.list .row:focus-visible {
+  outline: none;
 }
 
 /* 拖拽克隆体要和落点上的卡一模一样，否则拖起来像换了一张纸。 */
@@ -208,7 +301,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .list .row {
+  .list .row,
+  .list .row::before {
     transition: none;
   }
 

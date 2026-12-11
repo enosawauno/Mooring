@@ -39,6 +39,17 @@ function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
+/* 挂载点的最后一段。完整路径已经在标题下面那行出现过，字段行再抄一遍，
+   看起来像两个不同的东西；这里只留共享名，回答「挂在哪一级」。
+   Windows 的挂载点是一个盘符（`Z:`），没有可省的父目录，原样返回。 */
+function mountLeaf(path) {
+  const text = String(path == null ? "" : path);
+  const trimmed = text.replace(/[\\/]+$/, "");
+  if (!trimmed) return text;
+  const parts = trimmed.split(/[\\/]/);
+  return parts[parts.length - 1] || text;
+}
+
 /* 还在连接路上：刚加进来、或者主机已经探通、挂载还没开始。
    这两种都还不能算「断了」——画成红字会让人去点重试，替程序跑它本来就要跑的第一步。
    只看 `last`（上一次探测结论），不看探测次数：次数缺字段时会把真失败也判成连接中。 */
@@ -79,8 +90,33 @@ function stateMeta(t) {
 
 /* 卡片副行把地址、共享名与「延迟」并排：三段之间一条竖线。
    放回标题行会和名字抢宽度，名字一长就把地址挤成省略号。 */
+/* 延迟按网络质量上色：<30 不上色（就是副行原本的灰）、30–100 橙、>100 红。
+   顺畅是常态，常态不该带颜色；只有「偏慢」和「拖」值得被一眼看见。
+   只动字色，不加底色——同一行里状态胶囊已经是一块色，再叠一层会互相解释不清。
+   边界写死成两个显式比较：100 属于「一般」，差一个等号就成了红色。 */
+function latencyClass(ms) {
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
+  if (ms < 30) return "";
+  if (ms <= 100) return " lat-mid";
+  return " lat-slow";
+}
+
+/* 副行里的毫秒数，取的是那行文案本身而不是 `last_ms` 字段：
+   断线时字段可能还留着上一次的成功读数，而屏幕上写的是「密码被拒」——
+   照字段上色会把一句失败说明染成绿色。
+   名字不能叫 `latencyOf`：bridge.js 里那个同名函数返回 { text, unit }，
+   脚本按顺序加载、后声明的同名函数会覆盖前面一个，分级就永远拿不到数字。 */
+function subLatencyMs(sub) {
+  const hit = /^延迟 (\d+) ms$/.exec(sub);
+  return hit ? Number(hit[1]) : null;
+}
+
 function rowMetaHTML(t) {
-  return `<span>${esc(t.host)}</span><i class="sep" aria-hidden="true"></i><span>${esc(t.share)}</span><i class="sep" aria-hidden="true"></i><span>${esc(t.sub)}</span>`;
+  // 副行三段同一套字：地址与延迟不再走等宽，只由延迟分级给颜色。
+  const sub = String(t.sub == null ? "" : t.sub);
+  const ms = subLatencyMs(sub);
+  const telemetry = ms === null ? "" : ` class="${latencyClass(ms).trim()}"`;
+  return `<span>${esc(t.host)}</span><i class="sep" aria-hidden="true"></i><span>${esc(t.share)}</span><i class="sep" aria-hidden="true"></i><span${telemetry}>${esc(sub)}</span>`;
 }
 
 function rowHTML(t, card = false) {
@@ -467,14 +503,14 @@ function disabledDetailHTML(d) {
       <div class="detail-head">
         <div>
           <div class="detail-title">${esc(d.share)}</div>
-          <div class="detail-sub">${esc(d.host)}/${esc(d.share)} · ${esc(d.mount)}</div>
+          <div class="detail-sub">${esc(d.mount)}</div>
         </div>
       </div>
 
       <div class="detail-meta">
         <div><span>协议</span><b>SMB</b></div>
         <div><span>状态</span><b>已停用</b></div>
-        <div><span>挂载点</span><b>${esc(d.mount)}</b></div>
+        <div><span>挂载点</span><b>${esc(mountLeaf(d.mount))}</b></div>
         <div><span>登录后</span><b>${d.autoMount ? "自动挂载" : "手动挂载"}</b></div>
       </div>
 
@@ -493,14 +529,14 @@ function detailHTML(t, model) {
       <div class="detail-head">
         <div>
           <div class="detail-title">${esc(t.label)}</div>
-          <div class="detail-sub">${esc(t.host)}/${esc(t.share)} · ${esc(t.mount)}</div>
+          <div class="detail-sub">${esc(t.mount)}</div>
         </div>
       </div>
 
       <div class="detail-meta">
         <div><span>协议</span><b>SMB</b></div>
         <div><span>探测</span><b>每 ${t.interval} 秒</b></div>
-        <div><span>挂载点</span><b>${esc(t.mount)}</b></div>
+        <div><span>挂载点</span><b>${esc(mountLeaf(t.mount))}</b></div>
         <div><span>登录后</span><b>${t.autoMount ? "自动挂载" : "手动挂载"}</b></div>
       </div>
 

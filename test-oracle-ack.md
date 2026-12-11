@@ -80,3 +80,5 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-core/tests/platform_contract.rs` | 没有「挂载表条目指向哪个远程共享」的用例 | 新增 `a_mount_entry_names_its_remote_share` 与 `elsewhere_only_matches_the_same_share` | 两端的 `source` 写法不同（`//host:445/编码名` 与 `\\host\share`），认不出来就只能逐字比对，中文与空格名比不过；且「同服务器上的别的共享」不能算冲突。
 `crates/mooring-core/tests/engine.rs` | 没有「挂载是否错峰」与「代理僵死是否自愈」的用例 | 新增 `mounts_start_staggered`（相邻两次挂载间隔 ≥1 秒）与 `a_wedged_agent_is_revived_once`（连续两次超时只重启一次） | 开机同时挂多个共享会把系统挂载代理堵死，之后每次都超时；错峰是从源头避开，自愈是堵死之后的出路，两者都必须被锁住。既有 14 条用例未改。
 `crates/mooring-platform-mac/tests/mount.rs` | 没有「无密码时会不会退回钥匙串」的用例 | 新增 `without_a_stored_password_it_says_so`：无凭据必须返回 `NoCredential` | 凭据只许一处来源；退回系统钥匙串等于第二套密码，用哪套取决于用户以前在访达里连过没，且失败原因被掩盖。既有 13 条用例未改。
+`hooks/tests/test_scan.py` | 无 dev 用例 | 新增 19 例 dev 门禁用例（记录缺失 / 记录过期 / 坏记录 / pid 不在 / 多余实例 / 辅助进程放行 / 读不到进程表 / 缺规则表） | 新增 `gate dev`，按门禁卫生要求必须自带反向用例；既有用例的断言与用例名一字未改
+`hooks/selftest.py` | RUNNERS 里没有 dev | 增 `dev` 一项 | 新门禁不在自测入口注册就永远跑不到，那 19 例等于不存在

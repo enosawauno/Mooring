@@ -23,7 +23,7 @@ xtask 到位后逐个子命令换成 Rust，规则表（hooks/lib/*.tsv）不变
     mirror                                         PC 上的镜像拷贝必须与本机一致
     allow-push --sha S --reason TEXT [--ttl 秒]   写推送授权（只在用户明确同意后执行）
     revoke-push                                   撤销推送授权
-    pre-commit                                    repo→privacy→naming→comment→oracleack
+    pre-commit                                    repo→privacy→naming→danger→dev→comment→oracleack
     pre-push                                      同上（全仓）+ testlock 覆盖巡检
     rules                                         打印规则条数（自检用）
 
@@ -2126,6 +2126,8 @@ def run_chain(root: Path, mode: str) -> int:
         or gate_startup_keychain(root, "all", [])
         # 递归删除只看暂存新增行：整棵树扫会命中几百行测试夹具
         or gate_danger(root, mode, [])
+        # 改完之后有没有重启过 dev：证据是 dev 自己写的启动记录
+        or _extra_gate("dev", root, mode, [])
         or gate_comment(root, mode, [])
     )
 
@@ -2219,7 +2221,7 @@ def main(argv: list[str]) -> int:
         return gate_privacy(root, mode, paths, message_file)
     if cmd == "repo":
         return gate_repo(root, mode, paths)
-    if cmd in ("surface", "danger", "deps", "release"):
+    if cmd in ("surface", "danger", "deps", "release", "dev"):
         return _extra_gate(cmd, root, mode, paths)
     if cmd == "rule-index":
         return gate_rule_index(root, mode, paths)

@@ -20,6 +20,7 @@ import sys
 import tempfile as _tempfile
 from pathlib import Path
 
+from dev_gate import dev_processes, load_dev_rules, run_dev  # noqa: F401 注册用
 from mooring_gate import (
     Report,
     _git,
@@ -576,6 +577,7 @@ GATE_RUNNERS = {
     "surface": "run_surface",
     "release": "run_release",
     "ui-tokens": "run_ui_tokens",
+    "dev": "run_dev",
 }
 
 

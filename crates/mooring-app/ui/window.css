@@ -572,9 +572,6 @@
   padding: 0 6px;
 }
 
-.row-wrap.on .row {
-  background: color-mix(in srgb, var(--border-glow) 10%, transparent);
-}
 
 .detail {
   /* 竖排：上面的身份、容量、动作按内容高排，事件列表吃掉剩下的高度。 */
@@ -605,7 +602,11 @@
 .detail-sub {
   margin-top: 3px;
   font-size: 12px;
-  color: var(--text-faint);
+  /* 地址、共享名、挂载点是认「哪一条」的唯一凭据，不是装饰。
+     它原来挂 faint，2.6:1 在深底上等于没说清；faint 留给真正的退场文字。
+     字重与列表副行同一档：细一档退后，标题先被读到。 */
+  font-weight: 300;
+  color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
   /* 半屏宽度下长挂载点不能撑出横向滚动，按字符折行。 */
   overflow-wrap: anywhere;
@@ -976,9 +977,11 @@
   border-bottom: 0.5px solid var(--ui-line-soft);
 }
 
+/* 键比值淡一档，但不能淡到读不出：这四个标签是右列数值的唯一出处。
+   分档靠「键 tertiary / 值 secondary」的先后，不靠把键压到 faint。 */
 .detail-meta span {
   flex: none;
-  color: var(--text-faint);
+  color: var(--text-tertiary);
 }
 
 .detail-meta b {

@@ -138,6 +138,33 @@ fn single_instance(dir: &Path) -> Option<instance::Guard> {
     instance::acquire(&dir.join("instance.lock"))
 }
 
+/// 调试构建启动时留一条记录：谁、什么时候、哪个二进制。
+///
+/// 提交门禁据此判断「改完之后有没有重启过 dev」。只记真正拿到单实例锁的那个进程——
+/// 第二个实例会立刻退出，让它改写记录等于把证据换成一次没跑完的启动。
+/// 落点是源码树的 `target/tmp`，不放状态目录：这份记录属于构建，不属于用户配置。
+#[cfg(debug_assertions)]
+fn record_dev_session() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = root.join("target/tmp");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or(0);
+    let text = serde_json::json!({
+        "pid": std::process::id(),
+        "at": at,
+        "exe": exe.display().to_string(),
+    });
+    let _ = std::fs::write(dir.join("dev-session.json"), format!("{text}\n"));
+}
+
 fn main() {
     // 共享扫描辅助进程：读标准输入里的主机/用户名/密码，跑 script + smbutil，
     // 只把共享名写回标准输出。必须在拿锁、建窗口之前分流。
@@ -204,6 +231,10 @@ fn main() {
             std::process::exit(0);
         }
     }
+
+    // 记录放在锁之后：到这里才确定本次启动会活下来。
+    #[cfg(debug_assertions)]
+    record_dev_session();
 
     let watcher_dir = dir.clone();
 

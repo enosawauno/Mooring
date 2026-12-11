@@ -300,6 +300,9 @@ body.is-row-dragging {
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.45;
+  /* 副行是数据不是正文：细一档让它退后，标题与数值才是先被读到的东西。
+     颜色已经提到 5:1 以上，这里靠字重而不是再压灰度做层次。 */
+  font-weight: 300;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

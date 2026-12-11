@@ -8,7 +8,7 @@
     test_static.py  comment / naming / privacy / repo / surface / deps / danger
     test_git.py     testlock / oracleack / commitmsg / push / cross
     test_docs.py    rule-index / handoff
-    test_scan.py    startup-keychain / hygiene / size / ui-tokens / retired
+    test_scan.py    startup-keychain / hygiene / size / ui-tokens / retired / dev
 共享夹具（计数、断言、临时仓库）在 tests/_support.py。
 
     python3 hooks/selftest.py            测全部
@@ -47,6 +47,7 @@ RUNNERS = {
     "size": test_scan.run_size,
     "ui-tokens": test_scan.run_ui_tokens,
     "retired": test_scan.run_retired,
+    "dev": test_scan.run_dev,
     "testlock": test_git.run_testlock,
     "oracleack": test_git.run_oracleack,
     "commitmsg": test_git.run_commitmsg,
