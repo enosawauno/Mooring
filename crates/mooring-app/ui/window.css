@@ -926,7 +926,8 @@
 
 .act.t-primary:hover, .act.t-primary.is-open {
   background: var(--btn-solid-bg);
-  color: var(--btn-solid-fg);
+  /* 展开后的文字与图标跟其余四枚同色（浅色），不再用绿底上那套深色。 */
+  color: var(--text-primary);
 }
 
 /* 一旦落在彩色底上，图标跟着文案一起换色：灰图标压在绿底上只有 1.04:1。 */
@@ -951,7 +952,7 @@
 
 .act.t-danger:hover, .act.t-danger.is-open, .act.t-danger.pending {
   background: rgb(255, 69, 69);
-  color: var(--on-accent);
+  color: var(--text-primary);
 }
 
 .detail-meta {
