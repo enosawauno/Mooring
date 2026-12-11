@@ -856,13 +856,17 @@
    参数与全站按钮同一套，唯一的差别是等宽平分、内边距收到 10 才排得下五个。 */
 .detail-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin: 20px 0;
 }
 
+/* 一行放三个。四个字的文案加 14 的图标一个约 92 宽，五个一排要 470，
+   而卡里只有 376——所以换行，不缩字、不砍成两个字：按钮上写清楚比排成一行重要。
+   basis 取 1/3 减间距，剩下的两个在第二行各自长大到半行，右边不留空档。 */
 .detail-actions .btn.act {
-  flex: 1 1 0;
+  flex: 1 1 calc(33.333% - 6px);
   min-width: 0;
   padding: 0 10px;
   gap: 6px;

@@ -9,11 +9,11 @@ const PASSWORD_MASK = "********";
 const ROW_GRIP = `<span class="row-grip" title="拖动排序" aria-hidden="true">${"<i></i>".repeat(6)}</span>`;
 
 const STATE_META = {
-  moored: { text: "已挂载", cls: "s-moored", act: "open", actText: "打开" },
-  adrift: { text: "已断开", cls: "s-adrift", act: "retry", actText: "重试" },
-  hauling: { text: "挂载中", cls: "s-hauling", act: "retry", actText: "重试" },
-  snagged: { text: "需处理", cls: "s-snagged", act: "resolve", actText: "重试" },
-  unmoored: { text: "已卸载", cls: "s-unmoored", act: "mount", actText: "挂载" }
+  moored: { text: "已挂载", cls: "s-moored", act: "open", actText: "立即打开" },
+  adrift: { text: "已断开", cls: "s-adrift", act: "retry", actText: "立即重试" },
+  hauling: { text: "挂载中", cls: "s-hauling", act: "retry", actText: "立即重试" },
+  snagged: { text: "需处理", cls: "s-snagged", act: "resolve", actText: "立即重试" },
+  unmoored: { text: "已卸载", cls: "s-unmoored", act: "mount", actText: "立即挂载" }
 };
 
 const ICONS = {
@@ -64,9 +64,9 @@ function stateMeta(t) {
   }
   if (!t.autoMount && t.state === "adrift" && t.last === "ok" && !t.mounted) {
     if (t.lastMount && t.lastMount !== "ok") {
-      return { text: "未挂上", cls: "s-adrift", act: "retry", actText: "挂载" };
+      return { text: "未挂上", cls: "s-adrift", act: "retry", actText: "立即挂载" };
     }
-    return { text: "待挂载", cls: "s-unmoored", act: "retry", actText: "挂载" };
+    return { text: "待挂载", cls: "s-unmoored", act: "retry", actText: "立即挂载" };
   }
   const meta = STATE_META[t.state] || STATE_META.adrift;
   // 挂载作业在跑的时候不给「立即重试」：再点一次只是排第二个动作，不会更快。
@@ -493,18 +493,18 @@ function detailHTML(t, model) {
 
       <div class="detail-actions">
         ${m.act ? actBtn(m.act, ACT_ICONS[m.act] || ACT_ICONS.open, m.actText, t.id, "accent") : ""}
-        ${actBtn("edit-target", ACT_ICONS.edit, "编辑", t.id)}
+        ${actBtn("edit-target", ACT_ICONS.edit, "编辑连接", t.id)}
         ${actBtn(
           t.intent === "mounted" ? "unmount" : "mount",
           ACT_ICONS.mount,
-          t.intent === "mounted" ? "卸载" : "挂载",
+          t.intent === "mounted" ? "立即卸载" : "立即挂载",
           t.id
         )}
-        ${actBtn("disable-target", ACT_ICONS.pause, "暂停", t.id)}
+        ${actBtn("disable-target", ACT_ICONS.pause, "暂停巡检", t.id)}
         ${actBtn(
           "delete-target",
           ACT_ICONS.trash,
-          state.pendingDelete === t.id ? "确认" : "删除",
+          state.pendingDelete === t.id ? "确认删除" : "删除挂载",
           t.id,
           state.pendingDelete === t.id ? "danger pending" : "danger"
         )}
