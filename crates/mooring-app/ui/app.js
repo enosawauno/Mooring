@@ -695,6 +695,10 @@ async function handleFeedbackAction(action) {
 
 function resetAdd() {
   addScanSeq += 1;
+  /* 再次加挂载时保留上次填过的连接参数：同一台 NAS 加第二个共享，
+     主机、账号、间隔都要重打一遍才叫折磨。只清三样，它们每次都不一样：
+     标识、共享名称、盘符——留着任意一个都会挂到错的地方。 */
+  const prev = state.add.values || {};
   state.add.busy = false;
   state.add.error = "";
   state.add.mode = "add";
@@ -702,7 +706,15 @@ function resetAdd() {
   state.add.hasPassword = false;
   state.add.scan = { busy: false, items: [], error: "", open: false };
   state.add.animate = false;
-  state.add.values = { id: "", host: "", share: "", mount: "", user: "", pass: "", interval: 60 };
+  state.add.values = {
+    id: "",
+    host: prev.host || "",
+    share: "",
+    mount: "",
+    user: prev.user || "",
+    pass: prev.pass || "",
+    interval: prev.interval || 60
+  };
 }
 
 function openAdd() {
