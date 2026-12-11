@@ -868,7 +868,9 @@
   width: 30px;
   height: 30px;
   padding: 0;
-  border: var(--hairline) solid var(--border-strong);
+  /* 容器就是那块两成色的底，不再套一圈描边：五个圆排在一起时，
+     描边会变成五道独立的白线，比底色更显眼。 */
+  border: 0;
   border-radius: 999px;
   /* 容器只留两成色：原来那层灰底比卡片还深，五个圆看过去像五个洞。 */
   background: color-mix(in srgb, var(--button-grey) 20%, transparent);
@@ -880,7 +882,7 @@
   cursor: pointer;
   overflow: hidden;
   transition: width var(--motion-fade) var(--ease), background-color var(--motion-fade) var(--ease),
-    border-color var(--motion-fade) var(--ease), color var(--motion-fade) var(--ease);
+    color var(--motion-fade) var(--ease);
 }
 
 .act-ico {
@@ -920,13 +922,11 @@
 .act.t-primary {
   background: color-mix(in srgb, var(--button-grey) 20%, transparent);
   color: var(--text-primary);
-  border-color: var(--border-strong);
 }
 
 .act.t-primary:hover, .act.t-primary.is-open {
   background: var(--btn-solid-bg);
   color: var(--btn-solid-fg);
-  border-color: var(--btn-solid-edge);
 }
 
 /* 一旦落在彩色底上，图标跟着文案一起换色：灰图标压在绿底上只有 1.04:1。 */
@@ -944,12 +944,9 @@
   background: var(--surface-hover);
 }
 
-/* 破坏性动作：底色、描边、投影都保持删除按钮原样，只有悬停态是红的。 */
+/* 破坏性动作：容器与其余四枚同一档，只是悬停时是红的。 */
 .act.t-danger {
-  /* 与其余四枚同一档：容器两成色，深色描边与投影保留，删除仍是最重的那一枚。 */
   background: color-mix(in srgb, rgb(20, 20, 20) 20%, transparent);
-  border-color: transparent;
-  box-shadow: 0px 0px 20px rgba(0, 0, 0, 0.164);
 }
 
 .act.t-danger:hover, .act.t-danger.is-open, .act.t-danger.pending {
