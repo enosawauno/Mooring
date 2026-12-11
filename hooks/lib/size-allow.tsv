@@ -8,3 +8,4 @@
 files/internal/quality-gates.md	760	门禁细则单册，拆开会打断跨条引用，暂留一册
 hooks/mooring_gate.py	1900	retired 与 handoff 的实现已拆到 gate_extras.py，本次净减 29 行（兑现上次的收紧承诺）
 crates/mooring-app/src/host.rs	845	删除目标要动配置与凭据两处，与既有写入逻辑同源，拆分留到 reload 重构
+server/feedback/server.py	700	服务端按单文件挂进容器，拆分要同时改挂载与部署文档，暂留一册

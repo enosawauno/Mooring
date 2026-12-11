@@ -13,6 +13,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -227,28 +228,50 @@ class MultipartTests(unittest.TestCase):
 
 
 class RateLimiterTests(unittest.TestCase):
-    def test_blocks_before_limit(self):
+    def test_reservation_blocks_before_limit(self):
         limiter = feedback.RateLimiter(2, 60)
-        self.assertTrue(limiter.allow("1.1.1.1"))
-        self.assertTrue(limiter.allow("1.1.1.1"))
-        self.assertFalse(limiter.allow("1.1.1.1"))
+        self.assertIsNotNone(limiter.reserve("1.1.1.1"))
+        self.assertIsNotNone(limiter.reserve("1.1.1.1"))
+        self.assertIsNone(limiter.reserve("1.1.1.1"))
 
     def test_buckets_are_per_key(self):
         limiter = feedback.RateLimiter(1, 60)
-        self.assertTrue(limiter.allow("a"))
-        self.assertTrue(limiter.allow("b"))
+        self.assertIsNotNone(limiter.reserve("a"))
+        self.assertIsNotNone(limiter.reserve("b"))
 
     def test_window_expiry_frees_the_bucket(self):
         limiter = feedback.RateLimiter(1, 0.05)
-        self.assertTrue(limiter.allow("a"))
-        self.assertFalse(limiter.allow("a"))
-        import time
-
+        self.assertIsNotNone(limiter.reserve("a"))
+        self.assertIsNone(limiter.reserve("a"))
         time.sleep(0.08)
-        self.assertTrue(limiter.allow("a"))
+        self.assertIsNotNone(limiter.reserve("a"))
+
+    def test_release_returns_the_slot(self):
+        """没落盘的占位要能撤回：失败重试不该把额度耗光。"""
+        limiter = feedback.RateLimiter(1, 60)
+        token = limiter.reserve("a")
+        self.assertIsNone(limiter.reserve("a"))
+        limiter.release("a", token)
+        self.assertIsNotNone(limiter.reserve("a"))
+
+    def test_release_of_unknown_token_is_harmless(self):
+        limiter = feedback.RateLimiter(1, 60)
+        limiter.reserve("a")
+        limiter.release("a", 999)
+        limiter.release("never-seen", 1)
+        self.assertIsNone(limiter.reserve("a"))
 
     def test_retry_after_is_positive(self):
-        self.assertGreaterEqual(feedback.RateLimiter(1, 3600).retry_after(), 1)
+        limiter = feedback.RateLimiter(1, 3600)
+        limiter.reserve("a")
+        self.assertGreaterEqual(limiter.retry_after("a"), 1)
+
+    def test_retry_after_counts_only_the_remaining_window(self):
+        """等满整个窗口是骗人的：最早一条滑出去就能再发。"""
+        limiter = feedback.RateLimiter(1, 5)
+        limiter.reserve("a")
+        time.sleep(2)
+        self.assertLessEqual(limiter.retry_after("a"), 4)
 
 
 class LedgerAndPackagingTests(unittest.TestCase):
@@ -365,7 +388,30 @@ class HttpEndToEndTests(unittest.TestCase):
             self.post({"message": "3"})
         self.assertEqual(caught.exception.code, 429)
         self.assertEqual(json.loads(caught.exception.read())["error"], "rate_limited")
-        self.assertTrue(caught.exception.headers.get("Retry-After"))
+        retry_after = caught.exception.headers.get("Retry-After")
+        self.assertTrue(retry_after)
+        # 返回的是还剩多久，不是窗口全长：1..3600 之间都要合法。
+        self.assertTrue(1 <= int(retry_after) <= 3600)
+
+    def test_rejected_submission_does_not_spend_quota(self):
+        """被拒的上传不占名额：连发三条空反馈被挡后，两条正常提交仍要放行。"""
+        for _ in range(3):
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                self.post({}, [])
+            self.assertEqual(caught.exception.code, 400)
+
+        for index in (1, 2):
+            with self.post({"message": f"ok {index}"}) as response:
+                self.assertEqual(response.status, 201)
+
+    def test_rejected_submission_does_not_block_later_retry(self):
+        """限流只算成功的：一次 429 之后再等窗口，不该因为重试而越陷越深。"""
+        self.post({"message": "1"})
+        self.post({"message": "2"})
+        for _ in range(3):
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                self.post({"message": "over"})
+            self.assertEqual(caught.exception.code, 429)
 
     def test_no_id_is_reused_after_restart(self):
         self.post({"message": "first"})

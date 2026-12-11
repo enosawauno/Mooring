@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -97,7 +98,9 @@ def config_from_env() -> Config:
         max_header_bytes=integer("MOORING_MAX_HEADER_BYTES", 16 * 1024),
         max_parts=integer("MOORING_MAX_PARTS", 32),
         max_title_chars=integer("MOORING_MAX_TITLE_CHARS", 60),
-        rate_limit=integer("MOORING_RATE_LIMIT", 10),
+        # 10 条/小时挡不住脚本，却能挡住真人：单人一天集中反馈十几条是常态，
+        # 实测这台机器一天收到 16 条。30 条/小时对脚本仍紧（脚本一分钟就能刷满）。
+        rate_limit=integer("MOORING_RATE_LIMIT", 30),
         rate_window_seconds=float(os.environ.get("MOORING_RATE_WINDOW_SECONDS", "3600")),
     )
 
@@ -462,38 +465,71 @@ def write_package(cfg: Config, feedback_id: str, kind: str, message: str, metada
 # ---------------------------------------------------------------- state
 
 class RateLimiter:
-    """按来源 IP 的滑动窗口。
+    """按来源 IP 的滑动窗口，只有落盘成功的提交才占名额。
 
     键优先取反代带来的真实 IP：容器看到的对端是反代，用对端地址会让所有用户共用一个桶。
+
+    先预留、失败再撤回：上传失败的请求（包太大、附件格式不对、内部错误）不该吃配额。
+    早先在解析请求体之前就扣，测试时失败几次额度就耗光，真正要提交时反而被挡在门外。
     """
 
     def __init__(self, limit: int, window_seconds: float) -> None:
         self._limit = limit
         self._window = window_seconds
-        self._hits = defaultdict(deque)
+        self._hits: dict[str, deque[tuple[float, int]]] = defaultdict(deque)
         self._lock = threading.Lock()
         self._last_sweep = time.monotonic()
+        self._seq = 0
 
-    def allow(self, key: str) -> bool:
+    def reserve(self, key: str) -> int | None:
+        """占一个名额。放行返回票据，已满返回 None。"""
         now = time.monotonic()
         with self._lock:
             hits = self._hits[key]
-            while hits and now - hits[0] > self._window:
+            while hits and now - hits[0][0] > self._window:
                 hits.popleft()
             if len(hits) >= self._limit:
-                return False
-            hits.append(now)
+                return None
+            self._seq += 1
+            token = self._seq
+            hits.append((now, token))
             if now - self._last_sweep > self._window:
                 self._last_sweep = now
-                for other, bucket in list(self._hits.items()):
-                    while bucket and now - bucket[0] > self._window:
-                        bucket.popleft()
-                    if not bucket:
-                        self._hits.pop(other, None)
-            return True
+                self._sweep(now)
+            return token
 
-    def retry_after(self) -> int:
-        return max(1, int(self._window))
+    def release(self, key: str, token: int) -> None:
+        """撤回没有落盘的占位。"""
+        with self._lock:
+            hits = self._hits.get(key)
+            if not hits:
+                return
+            for index, (_, held) in enumerate(hits):
+                if held == token:
+                    del hits[index]
+                    break
+            if not hits:
+                self._hits.pop(key, None)
+
+    def retry_after(self, key: str) -> int:
+        """最早一条滑出窗口就能再放一条，不必等满整个窗口。"""
+        now = time.monotonic()
+        with self._lock:
+            hits = self._hits.get(key)
+            if not hits:
+                return 1
+            while hits and now - hits[0][0] > self._window:
+                hits.popleft()
+            if not hits:
+                return 1
+            return max(1, int(math.ceil(self._window - (now - hits[0][0]))))
+
+    def _sweep(self, now: float) -> None:
+        for other, bucket in list(self._hits.items()):
+            while bucket and now - bucket[0][0] > self._window:
+                bucket.popleft()
+            if not bucket:
+                self._hits.pop(other, None)
 
 
 LEDGER_LOCK = threading.Lock()
@@ -577,8 +613,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _fail(self, error: HttpError) -> None:
-        headers = {"Retry-After": str(self.server.limiter.retry_after())} if error.status == 429 else None
+    def _fail(self, error: HttpError, key: str = "") -> None:
+        headers = (
+            {"Retry-After": str(self.server.limiter.retry_after(key))}
+            if error.status == 429 and key
+            else None
+        )
         self._respond(error.status, {"error": error.code}, headers)
 
     def do_GET(self) -> None:
@@ -603,10 +643,12 @@ class Handler(BaseHTTPRequestHandler):
             or (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
             or self.client_address[0]
         )
-        if not self.server.limiter.allow(client_ip):
-            self._fail(HttpError(429, "rate_limited"))
+        ticket = self.server.limiter.reserve(client_ip)
+        if ticket is None:
+            self._fail(HttpError(429, "rate_limited"), client_ip)
             return
 
+        saved = False
         try:
             length_header = self.headers.get("Content-Length")
             if length_header is None:
@@ -669,6 +711,7 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 )
 
+                saved = True  # 包已落盘：这一条才占名额，后面的响应失败不退还
                 sys.stderr.write(
                     f"{self.log_date_time_string()} saved {feedback_id} kind={kind} "
                     f"bytes={target.stat().st_size} attachments={len(names)} logs={len(log_names)}\n"
@@ -679,6 +722,9 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exception:  # noqa: BLE001 - 任何异常都不能拖垮进程
             sys.stderr.write(f"{self.log_date_time_string()} internal error: {type(exception).__name__}\n")
             self._respond(500, {"error": "internal_error"})
+        finally:
+            if not saved:
+                self.server.limiter.release(client_ip, ticket)
 
 
 class FeedbackServer(ThreadingHTTPServer):

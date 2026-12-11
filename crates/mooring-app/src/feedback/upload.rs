@@ -24,6 +24,11 @@ pub fn send(package: &Path) -> Result<String, String> {
         record.id,
         std::process::id()
     ));
+    let headers = std::env::temp_dir().join(format!(
+        "mooring-fb-{}-{}.hdr",
+        record.id,
+        std::process::id()
+    ));
 
     let timeout = TIMEOUT_SECS.to_string();
     // `--header` 的值必须是完整的一行（含头名与冒号）；只写值的话 curl 会补上
@@ -31,6 +36,7 @@ pub fn send(package: &Path) -> Result<String, String> {
     let content_type = format!("Content-Type: multipart/form-data; boundary={boundary}");
     let body_arg = format!("@{}", body.display());
     let response_arg = response.display().to_string();
+    let headers_arg = headers.display().to_string();
     let mut curl = Command::new("curl");
     // curl 是控制台程序：不压住控制台，点「提交」就会闪一个黑框。
     crate::console::quiet(&mut curl);
@@ -48,6 +54,10 @@ pub fn send(package: &Path) -> Result<String, String> {
             body_arg.as_str(),
             "--output",
             response_arg.as_str(),
+            // 429 的等待秒数在响应头里，只取状态码看不到。落一份头文件，
+            // 私下解析——不把整段头拼进错误文本，界面上只留一句人能读的话。
+            "--dump-header",
+            headers_arg.as_str(),
             "--write-out",
             "%{http_code}",
             ENDPOINT,
@@ -64,8 +74,10 @@ pub fn send(package: &Path) -> Result<String, String> {
 
     let code_text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let reply = std::fs::read_to_string(&response).unwrap_or_default();
+    let header_text = std::fs::read_to_string(&headers).unwrap_or_default();
     remove_quiet(&body);
     remove_quiet(&response);
+    remove_quiet(&headers);
 
     let code: u16 = code_text.parse().unwrap_or(0);
     if code == 0 {
@@ -76,7 +88,28 @@ pub fn send(package: &Path) -> Result<String, String> {
             format!("连不上反馈接收服务：{detail}")
         });
     }
-    interpret(code, &reply, length)
+    interpret(code, &reply, length, retry_after(&header_text))
+}
+
+/// 从响应头里取 `Retry-After` 的秒数。取不到就是 `None`，界面上退回笼统的说法。
+fn retry_after(headers: &str) -> Option<u64> {
+    headers.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        if name.trim().eq_ignore_ascii_case("retry-after") {
+            value.trim().parse().ok()
+        } else {
+            None
+        }
+    })
+}
+
+/// 秒数翻成人话：等一分钟以上说分钟，不到就说秒。
+fn human_wait(seconds: u64) -> String {
+    if seconds >= 120 {
+        format!("约 {} 分钟", (seconds + 59) / 60)
+    } else {
+        format!("约 {seconds} 秒")
+    }
 }
 
 /// 请求体、边界与长度。body 落在临时目录，调用方负责删除。
@@ -213,7 +246,12 @@ fn ascii_name(name: &str) -> String {
 }
 
 /// 把接收端的答复翻成一句人能看的话。只认短错误码，不把正文原样抛给界面。
-pub fn interpret(code: u16, body: &str, _length: u64) -> Result<String, String> {
+pub fn interpret(
+    code: u16,
+    body: &str,
+    _length: u64,
+    wait: Option<u64>,
+) -> Result<String, String> {
     let payload = serde_json::from_str::<serde_json::Value>(body).ok();
     match code {
         201 => {
@@ -233,7 +271,12 @@ pub fn interpret(code: u16, body: &str, _length: u64) -> Result<String, String> 
                 Err("接收端返回异常，请稍后重试".into())
             }
         }
-        429 => Err("提交过于频繁，请稍后再试".into()),
+        429 => Err(match wait {
+            Some(seconds) if seconds > 0 => {
+                format!("提交过于频繁，{}后可再试", human_wait(seconds))
+            }
+            _ => "提交过于频繁，请稍后再试".into(),
+        }),
         413 => Err("整包超过接收端上限，请减少附件后重试".into()),
         400..=499 => {
             let code = payload
@@ -273,23 +316,42 @@ mod tests {
 
     #[test]
     fn a_201_with_an_id_is_success() {
-        let id = interpret(201, r#"{"ok":true,"id":"M-0007"}"#, 0).unwrap();
+        let id = interpret(201, r#"{"ok":true,"id":"M-0007"}"#, 0, None).unwrap();
         assert_eq!(id, "M-0007");
     }
 
     #[test]
     fn a_201_without_an_id_is_not_success() {
-        assert!(interpret(201, r#"{"ok":true}"#, 0).is_err());
-        assert!(interpret(201, r#"{"ok":true,"id":"X-1"}"#, 0).is_err());
+        assert!(interpret(201, r#"{"ok":true}"#, 0, None).is_err());
+        assert!(interpret(201, r#"{"ok":true,"id":"X-1"}"#, 0, None).is_err());
     }
 
     #[test]
     fn short_error_codes_become_readable_sentences() {
-        assert!(interpret(400, r#"{"error":"unsupported_attachment"}"#, 0)
+        assert!(interpret(400, r#"{"error":"unsupported_attachment"}"#, 0, None)
             .unwrap_err()
             .contains("格式"));
-        assert!(interpret(429, "{}", 0).unwrap_err().contains("频繁"));
-        assert!(interpret(413, "{}", 0).unwrap_err().contains("上限"));
+        assert!(interpret(429, "{}", 0, None).unwrap_err().contains("频繁"));
+        assert!(interpret(413, "{}", 0, None).unwrap_err().contains("上限"));
+    }
+
+    #[test]
+    fn a_429_says_how_long_to_wait() {
+        // 服务端给的是真实剩余秒数，不再是整个窗口。
+        let message = interpret(429, "{}", 0, Some(45)).unwrap_err();
+        assert!(message.contains("45 秒"), "{message}");
+        let message = interpret(429, "{}", 0, Some(3600)).unwrap_err();
+        assert!(message.contains("60 分钟"), "{message}");
+        // 头里没有秒数时退回笼统说法，不编一个数字出来。
+        assert!(interpret(429, "{}", 0, None).unwrap_err().contains("稍后"));
+    }
+
+    #[test]
+    fn retry_after_is_read_from_the_header() {
+        let headers = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 90\r\nX: y\r\n";
+        assert_eq!(retry_after(headers), Some(90));
+        assert_eq!(retry_after("HTTP/1.1 201 Created\r\n"), None);
+        assert_eq!(retry_after(""), None);
     }
 
     #[test]
