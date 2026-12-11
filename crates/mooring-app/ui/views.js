@@ -231,6 +231,8 @@ function lockHTML(lock) {
       </div>`;
   }
 
+  /* 格子本身不画描边（反馈 Q 追加）；`is-next` 只用来在那一格里放出闪烁的光标线，
+     这层样式在 window.css，别再给它加边框。 */
   const boxes = Array.from(
     { length: lock.length },
     (_, index) =>
