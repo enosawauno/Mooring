@@ -573,11 +573,6 @@ function sharesView(model) {
             </div>`
             )
             .join("")}
-          <button class="add-pill" data-act="add-shared">
-            <span class="add-pill-fill" aria-hidden="true"></span>
-            <span class="add-pill-icon">${ICONS["tb-plus"]}</span>
-            <span class="add-pill-text">添加挂载</span>
-          </button>
         </div>
       </div>
       <div class="detail-wrap">
@@ -1128,10 +1123,12 @@ function windowHTML(model, view) {
       <header class="titlebar" data-tauri-drag-region="deep">
         <div class="tb-left">${lights}</div>
         <div class="tb-right">
+          <button class="add-pill ${state.add.open ? "on" : ""}" data-act="tb-add" title="添加挂载" aria-label="添加挂载">
+            <span class="add-pill-fill" aria-hidden="true"></span>
+            <span class="add-pill-icon">${ICONS["tb-plus"]}</span>
+            <span class="add-pill-text">添加挂载</span>
+          </button>
           <div class="tb-tools">
-            <button class="tb-tool ${state.add.open ? "on" : ""}" data-act="tb-add" title="添加共享" aria-label="添加共享">
-              ${ICONS["tb-plus"]}
-            </button>
             <button class="tb-tool" data-act="theme-toggle" role="switch" aria-checked="${dark}"
               aria-label="深色模式" title="${dark ? "切换到亮色" : "切换到深色"}">
               ${themeTrackHTML(dark)}

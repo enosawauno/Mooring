@@ -165,6 +165,92 @@
   margin-right: 0;
 }
 
+/* ── 标题栏的添加挂载 ──────────────────────────────────────────────
+   静止：左端一枚 24 的圆，渐变取两档邻近绿（上亮 `--btn-solid-hover`、下深
+   `--accent-green-edge`），右边「添加挂载」14 号。悬停时这枚圆向左上右下四个边
+   一起长开、铺满整颗按钮，文字与加号同时落到 `--btn-solid-fg`。
+
+   32 高与 999 圆角是全套界面里唯一的按钮破例：右上角另外三枚是 30×33 的图标，
+   这一枚靠形状表明自己是动作、不是又一个工具图标，不靠颜色。
+   圆与文字谁也不能在悬停时消失——铺满之后仍要读得出点的是什么。
+   放在标题栏而不是列表里，还有一条硬理由：内容区每轮巡检都会整块重绘，
+   按钮在内容区时会被重建，悬停态跟着丢，看上去就是一直在闪。 */
+.add-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin-right: 10px;
+  padding: 0 14px 0 4px;
+  border: var(--hairline) solid var(--border-strong);
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  overflow: hidden;
+  transition: color var(--motion-fade) var(--ease), border-color var(--motion-fade) var(--ease);
+}
+
+.add-pill-fill {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  bottom: 4px;
+  width: 24px;
+  border-radius: 999px;
+  background: linear-gradient(to bottom, var(--btn-solid-hover), var(--accent-green-edge));
+  /* 四个边一起过渡：只改宽度的话，胶囊长不高，悬停后成了一条窄带。 */
+  transition:
+    left 220ms var(--ease),
+    top 220ms var(--ease),
+    bottom 220ms var(--ease),
+    width 220ms var(--ease);
+}
+
+.add-pill:hover .add-pill-fill,
+.add-pill:focus-visible .add-pill-fill,
+.add-pill.on .add-pill-fill {
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 100%;
+}
+
+.add-pill-icon {
+  position: relative;
+  z-index: 1;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  color: var(--btn-solid-fg);
+}
+
+.add-pill-text {
+  position: relative;
+  z-index: 1;
+}
+
+.add-pill:hover,
+.add-pill:focus-visible,
+.add-pill.on {
+  color: var(--btn-solid-fg);
+  border-color: transparent;
+}
+
+.add-pill:active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .add-pill-fill {
+    transition: none;
+  }
+}
+
 /* 标题栏按钮：30×33 承载 17 的字形，四周不留外边距，靠按钮宽度形成间距。
    底色只有透明，悬停只换前景色（QV 的模板不铺底）。 */
 .tb-cap {

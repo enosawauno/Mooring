@@ -185,80 +185,6 @@
   background: var(--card-face);
 }
 
-/* ── 列表底部的添加入口 ─────────────────────────────────────────────
-   静止：左边一枚 26 的圆，绿渐变取两档邻近色——亮的一档在上、深的一档在下，
-   没有第二个色相。右边是文字，整体 36 高、999 圆角。
-   悬停：这枚圆向右铺满整颗按钮，文字与加号一起落到深色前景上。
-   圆形与 999 只在这一处破例：它不是普通按钮，是「再加一条」的入口，
-   与列表里的行卡同一套材质（实色、无描边、无投影），只多了一道描边界定可点范围。 */
-.add-pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  height: 36px;
-  margin-top: 10px;
-  padding: 0 16px 0 5px;
-  border: var(--hairline) solid var(--border-strong);
-  border-radius: 999px;
-  background: transparent;
-  font: inherit;
-  font-size: 13px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  overflow: hidden;
-  transition: color var(--motion-fade) var(--ease), border-color var(--motion-fade) var(--ease);
-}
-
-.add-pill-fill {
-  position: absolute;
-  left: 5px;
-  top: 5px;
-  bottom: 5px;
-  width: 26px;
-  border-radius: 999px;
-  background: linear-gradient(to bottom, var(--btn-solid-hover), var(--accent-green-edge));
-  /* 四个边一起过渡：只改宽度的话，胶囊会长高不了，悬停后成了一条窄带。 */
-  transition:
-    left 220ms var(--ease),
-    top 220ms var(--ease),
-    bottom 220ms var(--ease),
-    width 220ms var(--ease);
-}
-
-.add-pill:hover .add-pill-fill,
-.add-pill:focus-visible .add-pill-fill {
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 100%;
-}
-
-.add-pill-icon {
-  position: relative;
-  z-index: 1;
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  color: var(--btn-solid-fg);
-}
-
-.add-pill-text {
-  position: relative;
-  z-index: 1;
-}
-
-.add-pill:hover,
-.add-pill:focus-visible {
-  color: var(--btn-solid-fg);
-  border-color: transparent;
-}
-
-.add-pill:active {
-  transform: scale(0.97);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .list .row {
     transition: none;
@@ -266,9 +192,5 @@
 
   .list .row:active {
     transform: none;
-  }
-
-  .add-pill-fill {
-    transition: none;
   }
 }
