@@ -30,6 +30,9 @@ const ICONS = {
      整枚渲到 16，墨水约 13.5，比气泡小一圈。字体里的齿轮是细线描边，夹在实心气泡
      与 3 px 的关闭之间像另一个控件。 */
   "tb-gear": '<svg width="16" height="16" viewBox="0 0 17 17" aria-hidden="true"><g fill="currentColor"><circle cx="8.5" cy="8.5" r="5"/><rect x="7.1" y="1.3" width="2.8" height="3.6"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(45 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(90 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(135 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(180 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(225 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(270 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(315 8.5 8.5)"/></g><circle cx="8.5" cy="8.5" r="2" fill="var(--bg-elevated)"/></svg>',
+  /* 标题栏加号：与齿轮同一套实心画法（17 画布、臂宽 2.8、总长 12），
+     旁边三枚里两枚是实心，描边加号会显得轻一档。 */
+  "tb-plus": '<svg width="16" height="16" viewBox="0 0 17 17" aria-hidden="true"><path fill="currentColor" d="M7.1 2.5h2.8v4.6h4.6v2.8h-4.6v4.6H7.1v-4.6H2.5V7.1h4.6z"/></svg>',
   about: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.3" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.3v4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="4.9" r="0.85" fill="currentColor"/></svg>',
   anchor: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="5" r="2" stroke="currentColor" stroke-width="1.5"/><path d="M12 7v11M6.5 14.5c0 3 2.5 4.5 5.5 4.5s5.5-1.5 5.5-4.5M8.6 10.4 12 12.6l3.4-2.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 };
@@ -535,7 +538,7 @@ function detailHTML(t, model) {
 function sharesView(model) {
   // 只剩停用项时也必须画出列表：否则全部停用后这一页会变成"空态"，再也点不到它们。
   if (!model.targets.length && !(model.disabled || []).length) {
-    return `<div class="page"><div class="page-head"><h1>共享</h1><p>管理 SMB 共享的挂载、探测与连接状态。</p></div>${emptyBlock(model)}</div>`;
+    return `<div class="page">${emptyBlock(model)}</div>`;
   }
   const disabled = model.disabled || [];
   const pickedDisabled = disabled.find((x) => x.id === model.selected);
@@ -543,13 +546,6 @@ function sharesView(model) {
   return `
     <div class="page split">
       <div class="list-col">
-        <div class="page-head compact list-head">
-          <div>
-            <h1>共享</h1>
-            <p>管理 SMB 共享的挂载、探测与连接状态。</p>
-          </div>
-          <button class="btn primary" data-act="add-shared">添加共享</button>
-        </div>
         <div class="list">
           ${model.targets
             .map(
@@ -577,11 +573,6 @@ function sharesView(model) {
             </div>`
             )
             .join("")}
-          <button class="row-add" data-act="add-shared" title="添加共享" aria-label="添加共享">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-            </svg>
-          </button>
         </div>
       </div>
       <div class="detail-wrap">
@@ -1133,6 +1124,9 @@ function windowHTML(model, view) {
         <div class="tb-left">${lights}</div>
         <div class="tb-right">
           <div class="tb-tools">
+            <button class="tb-tool ${state.add.open ? "on" : ""}" data-act="tb-add" title="添加共享" aria-label="添加共享">
+              ${ICONS["tb-plus"]}
+            </button>
             <button class="tb-tool" data-act="theme-toggle" role="switch" aria-checked="${dark}"
               aria-label="深色模式" title="${dark ? "切换到亮色" : "切换到深色"}">
               ${themeTrackHTML(dark)}

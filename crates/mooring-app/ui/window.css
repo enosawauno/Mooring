@@ -461,15 +461,8 @@
   max-width: 640px;
 }
 
-.page-head.compact {
-  margin: 0;
-  padding: 2px 0 12px;
-}
-
-.page-head.compact p {
-  max-width: 320px;
-}
-
+/* 共享页没有页头：视图名由侧栏承担，标题与说明重复一遍只是把列表推下去，
+   三张卡的顶边就对不齐。加共享的入口在标题栏右上。 */
 .list-col {
   display: flex;
   flex-direction: column;
@@ -478,54 +471,13 @@
   min-height: 0;
 }
 
-.page-head.compact {
-  padding: 0 4px 12px;
-}
-
-/* 添加共享是共享页的动作，压在标题行右侧，不进设置。 */
-.list-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.list-head .btn {
-  flex: none;
-  margin-top: 2px;
-}
-
+/* 撑满整列：内容少时滚动条槽位不跟着缩，行数变化不会让列表左右跳一下。 */
 .list {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   margin: 0 -6px;
   padding: 0 6px;
-}
-
-/* 列表末尾的添加入口：与一行共享同宽同高，虚线框 + 加号，一眼看出是“加一条”。 */
-/* 添加入口：静止时只有一个加号，悬停才浮出边界。之前默认就带一圈描边，
-   看起来像一个空输入框。 */
-.row-add {
-  width: 100%;
-  height: 40px;
-  box-sizing: border-box;
-  margin-top: 8px;
-  display: grid;
-  place-items: center;
-  border: var(--hairline) solid transparent;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--text-faint);
-  cursor: pointer;
-  transition:
-    border-color var(--motion-fade) var(--ease),
-    background var(--motion-fade) var(--ease),
-    color var(--motion-fade) var(--ease);
-}
-
-.row-add:hover {
-  border-color: var(--border-strong);
-  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
-  color: var(--text-secondary);
 }
 
 .row-wrap.on .row {

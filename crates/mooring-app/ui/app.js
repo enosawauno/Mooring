@@ -1418,6 +1418,11 @@ async function dispatch(action, id) {
     setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
     return;
   }
+  if (action === "tb-add") {
+    /* 已经在加共享时再点不加一遍：openAdd 会 resetAdd，把这个还没提交的表单清空。 */
+    if (!state.add.open) openAdd();
+    return;
+  }
   if (action === "tb-settings") {
     if (state.settings.open) closeSettings();
     else openSettings();
