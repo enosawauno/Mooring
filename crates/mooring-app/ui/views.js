@@ -239,6 +239,14 @@ function lockHTML(lock) {
       }"><i></i></span>`
   ).join("");
   const ready = lock.digits.length === lock.length && !lock.busy;
+  /* 解锁页只有「输入启动密码 / 6 位数字」，看不出这密码是什么、哪来的（反馈 Q · M-0027）。
+     补一句用途；有恢复码时才提重设的路，没有恢复码提了是空头支票。 */
+  const hint =
+    lock.phase === "unlock"
+      ? `<p class="lock-note">这是你自己在这台电脑上设的启动密码，用来保护已保存的共享凭据。${
+          lock.hasRecovery ? "忘了就用恢复码重设。" : ""
+        }</p>`
+      : "";
   const forgot =
     lock.phase === "unlock" && lock.hasRecovery
       ? '<button class="lock-link" data-act="lock-forgot">忘记密码</button>'
@@ -265,6 +273,7 @@ function lockHTML(lock) {
       <div class="lock-card" role="dialog" aria-modal="true" aria-label="${title}">
         <div class="lock-title">${title}</div>
         <p class="lock-sub">${note}</p>
+        ${hint}
         ${body}
       </div>
     </div>`;
