@@ -14,8 +14,9 @@ use mooring_core::{Engine, Entry, Goal, Intent, Policy, State, TargetId, Tick, U
 use crate::host_util::{interval_secs, lock, open_path};
 mod doctor;
 mod log;
-mod sessions;
 mod platform;
+mod retarget;
+mod sessions;
 
 use crate::secrets::Vault;
 use crate::dto::{target_view, SnapshotView, Step, TargetMeta, TimelineView};
@@ -536,8 +537,10 @@ impl Host {
     }
 
     /// 改一条已有的共享。id 不变，其余字段按表单覆盖。
+    ///
+    /// 挂载点变了要先拆旧的那条，顺序与告警口径见 `host::retarget`。
     pub fn update_target(&self, draft: crate::config_write::Draft) -> Result<(), String> {
-        crate::config_write::update(&self.config_path, &draft)
+        retarget::update(self, draft)
     }
 
     pub fn set_target_enabled(&self, id: &str, on: bool) -> Result<(), String> {
@@ -1059,3 +1062,4 @@ mod feedback_tests {
         let _ = std::fs::remove_dir_all(&host.state_dir);
     }
 }
+
