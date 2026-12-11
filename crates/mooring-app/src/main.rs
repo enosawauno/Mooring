@@ -496,7 +496,7 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &MenuItem::with_id(app, "panel", "打开面板", true, None::<&str>)?,
+            &MenuItem::with_id(app, "open-main", "打开主界面", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "退出 Mooring", true, None::<&str>)?,
         ],
@@ -514,7 +514,9 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "panel" => show_panel(app, None),
+            // 这一项说的是「打开主界面」就得打开主界面。早先接的是面板，
+            // 名字和结果对不上：点下去弹出的是托盘旁那块小窗，用户要找的东西还在后面一层。
+            "open-main" => show_main_window(app),
             "quit" => app.exit(0),
             _ => {}
         })
