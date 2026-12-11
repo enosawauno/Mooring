@@ -923,8 +923,10 @@
   transition: opacity var(--motion-fade) var(--ease);
 }
 
-.del:hover, .del.pending { width: 100px; background: rgb(255, 69, 69); }
-.del:hover .del-label, .del.pending .del-label { opacity: 1; transform: none; }
+/* 展开态有三个来源：指针悬停、脚本记着的「指针还在上面」、二次确认。
+   只靠 :hover 不够——内容区重建时节点被换掉，新节点会先收起再展开。 */
+.del:hover, .del.is-open, .del.pending { width: 100px; background: rgb(255, 69, 69); }
+.del:hover .del-label, .del.is-open .del-label, .del.pending .del-label { opacity: 1; }
 
 .detail-meta {
   display: flex;

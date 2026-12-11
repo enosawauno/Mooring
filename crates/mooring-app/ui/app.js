@@ -8,6 +8,10 @@ const state = {
   model: null,
   /* 详情页的逐行日志按共享缓存；切换选中或刚做过动作时重取。 */
   shareLog: null,
+  /* 指针正停在哪一条共享的删除按钮上（目标 id）。展开态由这里记着，
+     不只靠 :hover —— 内容区每次重建都会换掉按钮节点，只靠 :hover 的话，
+     新节点会先按收起画出来、再展开一次，看上去就是闪一下。 */
+  delHover: null,
   shareLogLoading: null,
   conflict: null,
   conflictLoading: null,
@@ -2021,6 +2025,31 @@ function schedulePanelHide() {
     if (state.stage === "panel") bridge.hidePanel().catch(() => {});
   }, 180);
 }
+
+/* 删除按钮的展开态跟着指针走：指进来记下，移出去清掉。
+   记在 state 里，重建出来的按钮就直接带着展开态，中间没有收起的那一帧。 */
+document.addEventListener("pointerover", (event) => {
+  const button = event.target.closest ? event.target.closest(".del") : null;
+  if (!button) return;
+  if (state.delHover !== button.dataset.id) {
+    state.delHover = button.dataset.id;
+    button.classList.add("is-open");
+  }
+});
+// 清掉展开态不靠 pointerout：内容区重建之后，浏览器记着的还是那个已被换掉的旧节点，
+// 移走时它报的是「从别的元素移出」，按 out 事件判会漏。改成每次指针移动都看它
+// 此刻到底在不在某个 .del 上面：不在就收起。
+document.addEventListener("pointermove", (event) => {
+  if (!state.delHover) return;
+  if (event.target.closest && event.target.closest(".del")) return;
+  state.delHover = null;
+  document.querySelectorAll(".del.is-open").forEach((button) => {
+    if (!button.classList.contains("pending")) button.classList.remove("is-open");
+  });
+});
+document.documentElement.addEventListener("mouseleave", () => {
+  state.delHover = null;
+});
 
 document.documentElement.addEventListener("mouseleave", schedulePanelHide);
 document.documentElement.addEventListener("mouseenter", cancelPanelHide);
