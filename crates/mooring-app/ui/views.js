@@ -495,10 +495,6 @@ function detailHTML(t, model) {
 
       ${ringHTML(t)}
 
-      ${metricsHTML(t)}
-
-      ${sparkHTML(t)}
-
       <div class="detail-actions">
         ${m.act ? actBtn(m.act, ACT_ICONS[m.act] || ACT_ICONS.open, m.actText, t.id, "accent") : ""}
         ${actBtn("edit-target", ACT_ICONS.edit, "编辑连接", t.id)}
