@@ -121,16 +121,20 @@
   transform: translateY(10px);
 }
 
-/* 三枚全局入口：日夜开关、设置、反馈。盒子与窗口按钮同高（33），
-   宽度 30 同时是彼此的间距，不另加外边距。三者直接排在 .tb-right 里，
-   不再套一层容器——那层容器不提供任何布局，只多一个要维护的盒子。 */
+/* 三枚全局入口：日夜开关、设置、反馈。格子 30×33，宽度 30 同时是彼此的间距，
+   不另加外边距。三者直接排在 .tb-right 里，不套容器。
+
+   这三枚**没有任何外框**：没有底色、没有圆角、没有描边。曾经悬停与打开态会铺一层
+   圆角底色，看起来就像三枚按钮各自带一个容器，而左边那枚胶囊是真容器——并排时
+   两种「框」互相解释，谁也说不清哪个才是可点的边界。现在只改图标颜色：
+   悬停变主文本色，打开态变品牌绿。可点范围仍是那 30×33 的格子。 */
 .tb-tool {
   width: 30px;
-  height: 33px;
+  height: var(--tb-cell);
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 8px;
+  border-radius: 0;
   background: transparent;
   color: var(--text-secondary);
   padding: 0;
@@ -138,14 +142,12 @@
 }
 
 .tb-tool:hover {
-  background: var(--surface-hover);
   color: var(--text-primary);
 }
 
-/* 停在设置页、或反馈浮层已打开。提亮前景 + 一层极淡的底，不引入第二种颜色。 */
+/* 停在设置页、或反馈浮层已打开：只提图标颜色，不铺底。 */
 .tb-tool.on {
-  background: color-mix(in srgb, var(--border-glow) 16%, transparent);
-  color: var(--text-primary);
+  color: var(--border-glow);
 }
 
 /* 齿轮与反馈在亮色下退一档：它们是标题栏的辅助入口，压到和标题同重会抢视线。
@@ -177,7 +179,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 33px;
+  height: var(--tb-cell);
   margin-right: 10px;
   padding: 0 14px 0 4px;
   border: var(--hairline) solid var(--border-strong);
