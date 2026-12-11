@@ -312,31 +312,29 @@ function fmtBytes(bytes) {
 /* 三个同心环，由外到内：已用、可用、总容量。
    前两个是真比例，第三个画满当基准——总容量本身不是一个占比，套进度没有意义。
    容量读不到就不画：三个空环比不画更让人以为盘是空的。 */
-/* 详情卡的动作按钮：一枚 14 的图标加两个字。 */
-function actBtn(act, icon, label, id, extra) {
-  /* 与全站按钮同一套参数：.btn 的高 32、圆角 8、13 号字、左右 14。
-     以前这里是「圆球 + 悬停长成胶囊」的工具栏形制，静止时只剩一枚灰图标，
-     在详情卡里既不像按钮、又和其它按钮不是一回事。 */
-  return `<button class="btn act ${extra || ""}" data-act="${act}" data-id="${id}"
-          aria-label="${label}" title="${label}">
-          <span class="act-ico">${icon}</span><span>${label}</span>
+/* 详情卡的动作按钮：静止是 32 的圆，悬停长成 100 的胶囊并露出文案。
+   五个动作同一形态，色调分三种：primary（绿，当前最该做的那件事）、
+   plain（中性）、danger（红，删除）。
+   展开态记在 state.pillHover 里，重建出来的按钮直接带着它，见 app.js 的指针处理。 */
+function actBtn(act, icon, label, id, tone, extra) {
+  const key = `${act}:${id}`;
+  const open = state.pillHover === key ? " is-open" : "";
+  const tint = tone ? ` t-${tone}` : "";
+  return `<button class="act${tint}${open}${extra ? " " + extra : ""}" data-act="${act}" data-id="${id}"
+          data-key="${key}" aria-label="${label}" title="${label}">
+          <span class="act-ico">${icon}</span><span class="act-label">${label}</span>
         </button>`;
 }
 
-/* 删除挂载：静止是 32 的圆，悬停长成红胶囊并露出文案。图标用给定的那一个
-   （viewBox 0 0 448 512、同一条 path），文案是真实节点而不是 ::before——
-   读屏软件读得到，也能跟着二次确认变字。尺寸与动画见 window.css 的 .del。 */
+/* 删除挂载：形态与其余四枚相同，只是红。图标用给定的那一个（448×512 的垃圾桶），
+   文案跟着二次确认变字。 */
 function deleteBtn(t, label) {
-  const pending = t.id === state.pendingDelete ? " pending" : "";
-  // 指针还停在它上面时，重建出来的按钮直接是展开态。
-  const open = state.delHover === t.id ? " is-open" : "";
-  return `<span class="act-del-slot">
-          <button class="del${open}${pending}" data-act="delete-target" data-id="${t.id}" aria-label="${label}" title="${label}">
-            <span class="del-ico"><svg viewBox="0 0 448 512" aria-hidden="true"><path d="M135.2 17.7L128 32H32C14.3 32 0 46.3 0 64S14.3 96 32 96H416c17.7 0 32-14.3 32-32s-14.3-32-32-32H320l-7.2-14.3C307.4 6.8 296.3 0 284.2 0H163.8c-12.1 0-23.2 6.8-28.6 17.7zM416 128H32L53.2 467c1.6 25.3 22.6 45 47.9 45H346.9c25.3 0 46.3-19.7 47.9-45L416 128z"></path></svg></span>
-            <span class="del-label">${label}</span>
-          </button>
-        </span>`;
+  const pending = t.id === state.pendingDelete ? "pending" : "";
+  return actBtn("delete-target", TRASH_ICON, label, t.id, "danger", pending);
 }
+
+const TRASH_ICON =
+  '<svg viewBox="0 0 448 512" aria-hidden="true"><path d="M135.2 17.7L128 32H32C14.3 32 0 46.3 0 64S14.3 96 32 96H416c17.7 0 32-14.3 32-32s-14.3-32-32-32H320l-7.2-14.3C307.4 6.8 296.3 0 284.2 0H163.8c-12.1 0-23.2 6.8-28.6 17.7zM416 128H32L53.2 467c1.6 25.3 22.6 45 47.9 45H346.9c25.3 0 46.3-19.7 47.9-45L416 128z"></path></svg>';
 
 const ACT_ICONS = {
   /* 实心图标、24 网格、只吃 currentColor——和 fops 的 components/ui/toolbarPillIcons.tsx
@@ -504,7 +502,7 @@ function detailHTML(t, model) {
       ${ringHTML(t)}
 
       <div class="detail-actions">
-        ${m.act ? actBtn(m.act, ACT_ICONS[m.act] || ACT_ICONS.open, m.actText, t.id, "accent") : ""}
+        ${m.act ? actBtn(m.act, ACT_ICONS[m.act] || ACT_ICONS.open, m.actText, t.id, "primary") : ""}
         ${actBtn("edit-target", ACT_ICONS.edit, "编辑连接", t.id)}
         ${actBtn(
           t.intent === "mounted" ? "unmount" : "mount",
