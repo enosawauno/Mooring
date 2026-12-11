@@ -897,41 +897,33 @@
   background: var(--btn-solid-hover);
 }
 
-/* 「删除挂载」：.button / .svgIcon 两条规则是给定样式的原样照抄，数值与属性未改
-   （只是把声明并到同一行，省行数）。文案由 attr(data-label) 取，原版写死 "Delete"。
-   外面套一层固定 140×50 的 .act-del-slot：原版单独摆放，这里在一排按钮中间，
-   宽度一变会把邻居挤走、自己也在鼠标底下挪位置，悬停反复丢失就成了抖动。
-   .pending 是二次确认时把悬停那一套原样钉住，否则点完第一下界面毫无变化。 */
-.act-del-slot { flex: none; width: 140px; height: 50px; margin-left: auto; display: flex; align-items: center; justify-content: flex-start; }
+/* 「删除挂载」：圆 → 红胶囊。保留那个形变的想法，尺寸与动画按这套界面重定。
+   尺寸：原样是 50 高、图标 12、文字 13，放进 32 高的一排里就是「整体太大、文字太小」。
+   现在静止 32 圆（与同排按钮同高），展开 100 宽：图标区 32 + 四个字 56 + 右留 12。
+   不抖：外面套一个固定 100×32 的格子，按钮在格子里向右长，邻居不动、自己不挪位。
+   节奏：只过渡宽度、底色、文字的透明度与位移，四者同一条曲线与时长（--motion-fade）；
+   不过渡字号（逐帧重排会抖），图标钉在左侧 32 的格子里不动、不缩放，比例始终不变。 */
+.act-del-slot { flex: none; width: 100px; height: 32px; margin-left: auto; display: flex; align-items: center; }
 
-.button {
-  width: 50px; height: 50px; border-radius: 50%;
-  background-color: rgb(20, 20, 20); border: none; font-weight: 600;
-  display: flex; align-items: center; justify-content: center;
-  box-shadow: 0px 0px 20px rgba(0, 0, 0, 0.164); cursor: pointer;
-  transition-duration: .3s; overflow: hidden; position: relative;
+.del {
+  position: relative; display: flex; align-items: center; flex: none;
+  width: 32px; height: 32px; padding: 0; border: 0; border-radius: 999px;
+  background: rgb(20, 20, 20); color: white; font: inherit; font-size: 14px; font-weight: 600;
+  box-shadow: 0px 0px 20px rgba(0, 0, 0, 0.164); cursor: pointer; overflow: hidden;
+  transition: width var(--motion-fade) var(--ease), background-color var(--motion-fade) var(--ease);
 }
 
-.svgIcon { width: 12px; transition-duration: .3s; }
-.svgIcon path { fill: white; }
+.del-ico { flex: none; width: 32px; height: 32px; display: grid; place-items: center; }
+.del-ico svg { display: block; width: 14px; height: 16px; }
+.del-ico svg path { fill: white; }
 
-.button:hover {
-  width: 140px; border-radius: 50px; transition-duration: .3s;
-  background-color: rgb(255, 69, 69); align-items: center;
+.del-label {
+  padding-right: 12px; white-space: nowrap; opacity: 0; transform: translateX(-6px);
+  transition: opacity var(--motion-fade) var(--ease), transform var(--motion-fade) var(--ease);
 }
 
-.button:hover .svgIcon { width: 50px; transition-duration: .3s; transform: translateY(60%); }
-
-.button::before {
-  position: absolute; top: -20px; content: attr(data-label); color: white;
-  transition-duration: .3s; font-size: 2px;
-}
-
-.button:hover::before { font-size: 13px; opacity: 1; transform: translateY(30px); transition-duration: .3s; }
-
-.button.pending { width: 140px; border-radius: 50px; background-color: rgb(255, 69, 69); }
-.button.pending .svgIcon { width: 50px; transform: translateY(60%); }
-.button.pending::before { font-size: 13px; opacity: 1; transform: translateY(30px); }
+.del:hover, .del.pending { width: 100px; background: rgb(255, 69, 69); }
+.del:hover .del-label, .del.pending .del-label { opacity: 1; transform: none; }
 
 .detail-meta {
   display: flex;

@@ -323,15 +323,15 @@ function actBtn(act, icon, label, id, extra) {
         </button>`;
 }
 
-/* 删除挂载：结构照抄给定的那段——同一个 svg、同一个 viewBox、同一条 path、
-   同样的 class。只把文案从 CSS 里写死的 "Delete" 换成 attr(data-label)，
-   这样二次确认时能换成「确认删除」。外面套一层格子，见 window.css 的 .act-del-slot。 */
+/* 删除挂载：静止是 32 的圆，悬停长成红胶囊并露出文案。图标用给定的那一个
+   （viewBox 0 0 448 512、同一条 path），文案是真实节点而不是 ::before——
+   读屏软件读得到，也能跟着二次确认变字。尺寸与动画见 window.css 的 .del。 */
 function deleteBtn(t, label) {
   const pending = t.id === state.pendingDelete ? " pending" : "";
   return `<span class="act-del-slot">
-          <button class="button${pending}" data-act="delete-target" data-id="${t.id}"
-            data-label="${label}" aria-label="${label}" title="${label}">
-            <svg viewBox="0 0 448 512" class="svgIcon"><path d="M135.2 17.7L128 32H32C14.3 32 0 46.3 0 64S14.3 96 32 96H416c17.7 0 32-14.3 32-32s-14.3-32-32-32H320l-7.2-14.3C307.4 6.8 296.3 0 284.2 0H163.8c-12.1 0-23.2 6.8-28.6 17.7zM416 128H32L53.2 467c1.6 25.3 22.6 45 47.9 45H346.9c25.3 0 46.3-19.7 47.9-45L416 128z"></path></svg>
+          <button class="del${pending}" data-act="delete-target" data-id="${t.id}" aria-label="${label}" title="${label}">
+            <span class="del-ico"><svg viewBox="0 0 448 512" aria-hidden="true"><path d="M135.2 17.7L128 32H32C14.3 32 0 46.3 0 64S14.3 96 32 96H416c17.7 0 32-14.3 32-32s-14.3-32-32-32H320l-7.2-14.3C307.4 6.8 296.3 0 284.2 0H163.8c-12.1 0-23.2 6.8-28.6 17.7zM416 128H32L53.2 467c1.6 25.3 22.6 45 47.9 45H346.9c25.3 0 46.3-19.7 47.9-45L416 128z"></path></svg></span>
+            <span class="del-label">${label}</span>
           </button>
         </span>`;
 }
@@ -344,7 +344,6 @@ const ACT_ICONS = {
   mount: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 17h14v2H5zM12 5l6 8H6z"/></svg>',
   edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
-  trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 1h4v2H4V4h4l1-1zM6 8h12v11a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8z"/></svg>'
 };
 
 function ringHTML(t) {
