@@ -46,6 +46,45 @@ def live_instances(binaries: list[str]) -> list[tuple[int, str]] | None:
     ]
 
 
+def dev_supervisors(root: Path) -> list[tuple[int, str]]:
+    """守着这个应用的 `cargo tauri dev` 进程。
+
+    只杀应用不管它没用：应用一退出，它立刻重新起一个，而且往往比本脚本快，
+    抢到单实例锁之后真正的 dev 就再也起不来，表现为「等不到启动记录」。
+    只认工作目录在本仓的那些，避免把别的 tauri 项目连坐。
+    Windows 上没有 pgrep，返回空——那边起 dev 走自己的脚本。
+    """
+    if os.name == "nt":
+        return []
+    try:
+        out = subprocess.run(["pgrep", "-fl", "tauri dev"], capture_output=True, check=False)
+    except OSError:
+        return []
+    found: list[tuple[int, str]] = []
+    for line in out.stdout.decode("utf-8", "replace").splitlines():
+        head, _, cmd = line.strip().partition(" ")
+        if not head.isdigit():
+            continue
+        if _cwd_of(int(head)) != str(root):
+            continue
+        found.append((int(head), cmd.strip()))
+    return found
+
+
+def _cwd_of(pid: int) -> str:
+    """进程的工作目录。拿不到就返回空串，调用方按「不是本仓」处理。"""
+    try:
+        out = subprocess.run(
+            ["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, check=False
+        )
+    except OSError:
+        return ""
+    for line in out.stdout.decode("utf-8", "replace").splitlines():
+        if line.startswith("n"):
+            return line[1:].strip()
+    return ""
+
+
 def terminate(pid: int, command: str) -> bool:
     """先礼后兵：TERM，等一会儿，还在就 KILL。返回是否已经不在。"""
     if os.name == "nt":
@@ -112,6 +151,16 @@ def main(argv: list[str]) -> int:
     if not binaries:
         print("[dev] hooks/lib/dev-rules.tsv 缺失或没有进程名，无法判定", file=sys.stderr)
         return 2
+
+    # 先掐监督进程：它比本脚本更早看到「应用没了」，会抢先重启并占住锁。
+    supervisors = dev_supervisors(ROOT)
+    for pid, command in supervisors:
+        if args.dry_run:
+            print(f"[dev] 会退出监督进程 pid {pid}：{command}")
+        elif terminate(pid, command):
+            print(f"[dev] 已退出监督进程 pid {pid}")
+    if supervisors and not args.dry_run:
+        time.sleep(0.5)
 
     instances = live_instances(binaries)
     if instances is None:

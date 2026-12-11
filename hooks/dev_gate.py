@@ -82,7 +82,7 @@ def dev_processes(binaries: list[str]) -> list[tuple[int, str]] | None:
         # 受限 shell 里 ps 会被挡（沙箱只放行部分二进制）。pgrep 按进程名精确匹配，
         # 拿不到命令行，但足够回答「有没有第二个实例」。
         return _dev_processes_by_name(wanted)
-    found = []
+    found: list[tuple[int, str]] = []
     for line in out.stdout.decode("utf-8", "replace").splitlines():
         parts = line.strip().split(None, 1)
         if len(parts) != 2 or not parts[0].isdigit():
@@ -91,7 +91,11 @@ def dev_processes(binaries: list[str]) -> list[tuple[int, str]] | None:
         base = cmd.split()[0].rsplit("/", 1)[-1].lower()
         if base in wanted:
             found.append((int(parts[0]), cmd))
-    return found
+    if found:
+        return found
+    # ps 在受限 shell 里可能「成功但一行都不给」，这时空表不等于没有实例。
+    # 再问一次 pgrep：它答得了就用它的结果，答不了才是真的读不到。
+    return _dev_processes_by_name(wanted)
 
 
 def _dev_processes_by_name(wanted: set[str]) -> list[tuple[int, str]] | None:
