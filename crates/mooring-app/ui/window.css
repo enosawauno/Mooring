@@ -575,10 +575,15 @@
 }
 
 .detail {
+  /* 竖排：上面的身份、容量、动作按内容高排，事件列表吃掉剩下的高度。 */
+  display: flex;
+  flex-direction: column;
   background: var(--surface-card);
   /* 与窗口壳同一条弧线：详情卡是这一页最大的面板，圆角比它小会显得没对齐。 */
   border-radius: var(--radius-window);
-  padding: 24px;
+  /* 底部不留内边距：事件列表要一直排到卡片下沿，被整块的底边切，
+     而不是在离底边还有 24 的地方被切断、下面空一条。 */
+  padding: 24px 24px 0;
   overflow-y: auto;
   min-height: 0;
 }
@@ -990,10 +995,17 @@
   overflow-wrap: anywhere;
 }
 
+/* 事件列表吃掉卡片剩下的高度，自己滚。
+   之前它跟面板一起滚，内容被切在「可视区下缘」，而面板底部还有 24 的内边距，
+   于是看起来像「下面明明有位置，却在中间截断」。现在这条下缘就是卡片的底边。
+   末尾留 8：滚到底时最后一行离圆角有一点余量，不至于贴着弧线被咬掉。 */
 .events {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   margin-top: 16px;
   border-top: 0.5px solid var(--ui-line-soft);
-  padding-top: 10px;
+  padding: 10px 0 8px;
 }
 
 .events-head {

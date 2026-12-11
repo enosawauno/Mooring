@@ -584,6 +584,7 @@ body.is-row-dragging {
 .panel-body::-webkit-scrollbar,
 .content::-webkit-scrollbar,
 .list::-webkit-scrollbar,
+.events::-webkit-scrollbar,
 .detail::-webkit-scrollbar {
   width: 9px;
 }
@@ -591,6 +592,7 @@ body.is-row-dragging {
 .panel-body::-webkit-scrollbar-track,
 .content::-webkit-scrollbar-track,
 .list::-webkit-scrollbar-track,
+.events::-webkit-scrollbar-track,
 .detail::-webkit-scrollbar-track {
   background: transparent;
 }
@@ -598,6 +600,7 @@ body.is-row-dragging {
 .panel-body::-webkit-scrollbar-thumb,
 .content::-webkit-scrollbar-thumb,
 .list::-webkit-scrollbar-thumb,
+.events::-webkit-scrollbar-thumb,
 .detail::-webkit-scrollbar-thumb {
   background: var(--ui-track);
   background-clip: content-box;
@@ -608,6 +611,7 @@ body.is-row-dragging {
 .panel-body::-webkit-scrollbar-thumb:hover,
 .content::-webkit-scrollbar-thumb:hover,
 .list::-webkit-scrollbar-thumb:hover,
+.events::-webkit-scrollbar-thumb:hover,
 .detail::-webkit-scrollbar-thumb:hover {
   background: var(--border-strong);
   background-clip: content-box;
