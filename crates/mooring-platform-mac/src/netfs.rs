@@ -125,6 +125,7 @@ fn call_netfs(
     let cf_user = cfstring(user);
     let cf_pass = cfstring(password);
     let cf_path = url_of_path(mountpoint);
+    let open_options = no_ui_options();
     let mount_options = if at_dir {
         mount_at_mount_dir_options()
     } else {
@@ -138,7 +139,7 @@ fn call_netfs(
                 path,
                 name,
                 secret,
-                std::ptr::null(),
+                open_options,
                 mount_options,
                 std::ptr::null_mut(),
             )
@@ -146,6 +147,9 @@ fn call_netfs(
         _ => -1,
     };
 
+    if !open_options.is_null() {
+        unsafe { CFRelease(open_options) };
+    }
     if !mount_options.is_null() {
         unsafe { CFRelease(mount_options) };
     }
@@ -198,6 +202,30 @@ fn mount_at_mount_dir_options() -> CFTypeRef {
     };
     if !dict.is_null() {
         unsafe { CFDictionarySetValue(dict, key, value) };
+    }
+    unsafe { CFRelease(key) };
+    dict
+}
+
+/// 禁止交互。
+///
+/// 凭据不对、或者服务器要一句额外确认时，NetFS 会去等一个对话框；调用方是
+/// 没有界面的子进程，等不到任何人来点，于是永远挂着——实测带凭据的挂载全部
+/// 在时限内不返回，把密码故意写错也一样。加上这一档，同样的调用会直接回错误码。
+fn no_ui_options() -> CFTypeRef {
+    let Some(key) = cfstring("NoUI") else {
+        return std::ptr::null();
+    };
+    let dict = unsafe {
+        CFDictionaryCreateMutable(
+            std::ptr::null(),
+            1,
+            &kCFTypeDictionaryKeyCallBacks as *const u8 as *const c_void,
+            &kCFTypeDictionaryValueCallBacks as *const u8 as *const c_void,
+        )
+    };
+    if !dict.is_null() {
+        unsafe { CFDictionarySetValue(dict, key, unsafe { kCFBooleanTrue }) };
     }
     unsafe { CFRelease(key) };
     dict
