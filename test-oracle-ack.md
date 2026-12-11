@@ -75,3 +75,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-platform-win/tests/connect.rs` | 四个异常码各断言等于 MountOutcome::Other | 逐码断言 Other(reason) 且 reason 含错误码 | Other 现在带原因，断言必须同时锁住「分类没变」和「原因带码」
 `crates/mooring-platform-mac/tests/mount.rs` | 权限不足/未知失败断言等于 MountOutcome::Other | 断言 Other(reason) 且含 stderr 原文或非空 | 同上：分类不变，原因不能是空话
 `crates/mooring-platform-win/tests/connect.rs` | `translates_connection_failures_without_calling_everything_auth` 里没有 86 | 新增一条断言：`classify_connect(86) == MountOutcome::AuthRejected`，既有断言一处未改 | 实测对 macOS 共享用错密码，WNetAddConnection2 返回 86 而不是 1326；判成普通失败会让目标对着一个错密码无限重试，且界面只说「错误码 86」
+`crates/mooring-core/tests/scheduler.rs` | 没有「开机头几轮」的用例 | 新增 `the_first_three_probes_run_five_seconds_apart` 与 `an_auth_rejection_keeps_its_own_delay_during_warmup` 两例；既有 34 例断言未改 | 开机短间隔是新的排程规则：三轮之后必须回到配置的档位，认证失败不能跟着 5 秒连试；两条都用「下一探间隔」做判据

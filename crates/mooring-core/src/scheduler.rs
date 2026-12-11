@@ -121,6 +121,16 @@ const DEFAULT_CACHE_WINDOW: Duration = Duration::from_secs(10);
 /// 两次「现在查一遍」之间的最小间隔。显示、聚焦、解锁会连着触发同一个动作。
 const RECHECK_GAP: Duration = Duration::from_secs(10);
 
+/// 启动后的头几轮探针。配置里的间隔可能是一千二百秒，开机第一探要是没通
+/// （登录后网卡还没起来、NAS 还在启动），用户就得干等二十分钟才看到它连上。
+/// 那几轮按下面的短间隔连查三次，三轮之后再回到配置的间隔。
+///
+/// 只对「一分钟以上」的间隔生效：15 秒、30 秒本来就不会让人等，头三探按配置走
+/// 也慢不到哪去，再压成 5 秒只是把频率改成了用户没选的样子。
+const WARMUP_ROUNDS: u32 = 3;
+const WARMUP_INTERVAL: Duration = Duration::from_secs(5);
+const WARMUP_TRIGGER: Duration = Duration::from_secs(60);
+
 /// 一个目标的全部调度状态。
 #[derive(Debug, Clone)]
 struct Slot {
@@ -146,6 +156,8 @@ struct Slot {
     last_ms: Option<u64>,
     /// 最近一次挂载动作的结果。界面靠它区分「等用户点」与「点了但没挂上」。
     last_mount: Option<MountOutcome>,
+    /// 启动后还剩几轮短间隔。归零之后完全按配置的间隔走。
+    warmup: u32,
 }
 
 /// 调度器。一个进程一个。
@@ -220,6 +232,12 @@ impl Scheduler {
                     last: None,
                     last_ms: None,
                     last_mount: None,
+                    // 参与巡检、且配置的间隔长到会让人干等，才有「开机头几轮」。
+                    warmup: if state.is_polled() && policy.base() > WARMUP_TRIGGER {
+                        WARMUP_ROUNDS
+                    } else {
+                        0
+                    },
                 }
             })
             .collect();
@@ -338,7 +356,15 @@ impl Scheduler {
                 out.extend(self.observe(id, ProbeOutcome::Hung, mounted, now));
                 continue;
             }
-            match self.cached(id, now) {
+            /* 开机头几轮不许用缓存：那几轮要的就是「现在到底通不通」。
+               缓存窗十秒比短间隔还长，用缓存顶上等于把上一轮的失败再记一次，
+               三轮变成两轮真探，失败计数还多记一遍。 */
+            let cache = if self.slots[index].warmup > 0 {
+                None
+            } else {
+                self.cached(id, now)
+            };
+            match cache {
                 Some(outcome) => {
                     let mounted = self.slots[index].mounted;
                     out.extend(self.observe(id, outcome, mounted, now));
@@ -520,7 +546,16 @@ impl Scheduler {
         }
         self.slots[id.0].probing = true;
         // 在途期间也要有下一个时刻：探针线程万一回不来，到点才能靠「还没回来」告警。
-        let base = self.slots[id.0].machine.policy().base();
+        // 开机头几轮用短间隔，免得一次没回来就要等到下一个十分钟才发现。
+        let base = {
+            let slot = &self.slots[id.0];
+            let base = slot.machine.policy().base();
+            if slot.warmup > 0 {
+                base.min(WARMUP_INTERVAL)
+            } else {
+                base
+            }
+        };
         self.slots[id.0].next_probe = Some(now.plus(base));
         self.slots[id.0].probes = self.slots[id.0].probes.saturating_add(1);
         out.push(Command::Probe(id));
@@ -537,6 +572,9 @@ impl Scheduler {
         // 界面要回答「为什么不通」。状态只有一个词，原因得单独留一份，否则面板上只能写
         // 「脱缆」三个字，用户还得自己猜是名字解析、端口还是凭据。
         self.slots[id.0].last = Some(outcome);
+        // 一个真实结论算一轮开机短间隔。探针没回来（Hung）也照样算：
+        // 那已经是一次确凿的失败，再按短间隔补三轮只是让它更慢地安静下来。
+        self.slots[id.0].warmup = self.slots[id.0].warmup.saturating_sub(1);
         self.apply(
             id,
             Event::Probe(Observation {
@@ -556,6 +594,14 @@ impl Scheduler {
             match action {
                 Action::ProbeNow => self.dispatch_probe(id, now, &mut out),
                 Action::ProbeAfter(span) => {
+                    /* 开机头几轮压到 5 秒：配置是一千二百秒时，第一探失败就要等到二十分钟后。
+                       认证失败除外——那是密码错，5 秒连试三次既没用，也像在拿人家服务器试口令；
+                       状态机给的 60/120/180 秒本来就是为了让它慢下来。 */
+                    let quick = {
+                        let slot = &self.slots[id.0];
+                        slot.warmup > 0 && !matches!(slot.last, Some(ProbeOutcome::AuthRejected))
+                    };
+                    let span = if quick { span.min(WARMUP_INTERVAL) } else { span };
                     self.slots[id.0].next_probe = Some(now.plus(span));
                 }
                 Action::BeginHaul => {

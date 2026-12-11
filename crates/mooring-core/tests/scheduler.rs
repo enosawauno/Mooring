@@ -603,3 +603,47 @@ fn the_snapshot_remembers_how_the_last_mount_went() {
     );
     assert_eq!(sched.state(TargetId(0)), State::Adrift);
 }
+
+/// 开机头三轮按 5 秒走：探针落在 0s、5s、10s，第四次才回到配置的间隔。
+///
+/// 配置是一千二百秒时，开机第一探要是没通（登录后网卡还没起来、NAS 还在启动），
+/// 用户得干等二十分钟才看到它连上。三轮短间隔就是给这段「还没就绪」的时间用的。
+/// 三次之后必须回到配置那一档：继续 5 秒一次等于替用户改了他写的间隔。
+#[test]
+fn the_first_three_probes_run_five_seconds_apart() {
+    let mut sched = Scheduler::new(
+        vec![goal("nas", "/mnt/a")],
+        Policy::new(Interval::Custom(600)),
+    );
+    let id = TargetId(0);
+    let mut at = Tick::ZERO;
+    sched.tick(at);
+    for round in 1..=2 {
+        sched.on_probe(at, id, ProbeOutcome::HostDown);
+        let next = sched.next_probe(id).expect("还会再试");
+        let gap = at.until(next).as_millis() / 1000;
+        assert_eq!(gap, 5, "第 {round} 次之后再等 5 秒，实际 {gap}");
+        at = next;
+        sched.tick(at);
+    }
+    // 第三次探针在 10s。这一次之后不再压到 5 秒，照退避算：连续失败三次是两倍基础间隔。
+    sched.on_probe(at, id, ProbeOutcome::HostDown);
+    let gap = at.until(sched.next_probe(id).expect("还会再试")).as_millis() / 1000;
+    assert_eq!(gap, 1200, "三轮之后回到配置那一档（600 × 2），实际 {gap}");
+}
+/// 密码错不参与开机短间隔：5 秒连试三次既没用，也像在拿服务器试口令。
+#[test]
+fn an_auth_rejection_keeps_its_own_delay_during_warmup() {
+    let mut sched = Scheduler::new(
+        vec![goal("nas", "/mnt/a")],
+        Policy::new(Interval::Custom(600)),
+    );
+    let id = TargetId(0);
+    sched.tick(Tick::ZERO);
+    sched.on_probe(Tick::ZERO, id, ProbeOutcome::AuthRejected);
+    let gap = Tick::ZERO
+        .until(sched.next_probe(id).expect("认证失败还会再试"))
+        .as_millis()
+        / 1000;
+    assert_eq!(gap, 60, "认证失败的头一档是 60 秒，实际 {gap}");
+}
