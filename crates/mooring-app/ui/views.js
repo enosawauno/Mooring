@@ -374,11 +374,13 @@ function sparkHTML(t) {
   const filled = t.series.filter((v) => v > 0);
   const mean = filled.length ? filled.reduce((a, b) => a + b, 0) / filled.length : null;
   const meanText = mean === null ? "平均 —" : `平均 ${mean >= 1000 ? (mean / 1000).toFixed(1) + " s" : Math.round(mean) + " ms"}`;
+  /* 少于两个点画不出折线，所以标题不能报次数：只有一次样本时说「最近 1 次探测耗时」，
+     下面却写「还没攒够样本」，同一块里自相矛盾。没有轴就没有「最早的 / 最近一次」。 */
   const empty = t.series.length < 2;
   return `
     <div class="spark-card">
       <div class="spark-head">
-        <span>${t.series.length ? `最近 ${t.series.length} 次探测耗时` : "探测耗时"}</span>
+        <span>${empty ? "探测耗时" : `最近 ${t.series.length} 次探测耗时`}</span>
         <span class="spark-avg">${meanText}</span>
       </div>
       ${
@@ -387,9 +389,9 @@ function sparkHTML(t) {
           : `<svg class="spark ${m.cls}" viewBox="0 0 320 56" preserveAspectRatio="none" aria-hidden="true">
               <path class="spark-line" d="${sparkPath(t.series)}" />
               <path class="spark-area" d="${sparkPath(t.series)} L316 56 L4 56 Z" />
-            </svg>`
+            </svg>
+            <div class="spark-axis"><span>最早的</span><span>最近一次</span></div>`
       }
-      <div class="spark-axis"><span>最早的</span><span>最近一次</span></div>
     </div>`;
 }
 
