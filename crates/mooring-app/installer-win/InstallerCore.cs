@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
 
@@ -261,6 +262,15 @@ namespace Mooring.Setup
         /// <summary>通过 WScript.Shell 生成 .lnk，避免为一次创建引入 Interop 程序集。</summary>
         private static void CreateShortcut(string linkPath, string target, string workDir, string description)
         {
+            // 先删再建：覆盖同名 .lnk 时资源管理器会沿用旧的图标缓存，装完还显示上一版的图。
+            try
+            {
+                if (File.Exists(linkPath)) File.Delete(linkPath);
+            }
+            catch (Exception)
+            {
+                // 删不掉就让下面的 Save 覆盖，图标问题的兜底在 NotifyShell。
+            }
             Type shellType = Type.GetTypeFromProgID("WScript.Shell");
             if (shellType == null) throw new InvalidOperationException("WScript.Shell 不可用");
             object shell = Activator.CreateInstance(shellType);
@@ -272,6 +282,26 @@ namespace Mooring.Setup
             type.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut, new object[] { description });
             type.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut, new object[] { target + ",0" });
             type.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
+        }
+
+        // 资源管理器按路径缓存图标：换掉 exe 之后不广播，桌面与开始菜单会继续画上一版的图。
+        // SHCNE_ASSOCCHANGED 是唯一不需要重启 explorer 就能让它重读图标的通知。
+        private const int SHCNE_ASSOCCHANGED = 0x08000000;
+        private const uint SHCNF_IDLIST = 0x0000;
+
+        [DllImport("shell32.dll", CharSet = CharSet.Auto)]
+        private static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
+
+        private static void NotifyShell()
+        {
+            try
+            {
+                SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);
+            }
+            catch (Exception)
+            {
+                // 通知失败不影响安装结果：图标最迟在下次登录时刷新。
+            }
         }
 
         private static string StartMenuLink
@@ -373,6 +403,7 @@ namespace Mooring.Setup
             }
 
             Stage("完成");
+            NotifyShell();
             return InstallResult.Ok();
         }
 
@@ -502,6 +533,7 @@ namespace Mooring.Setup
             }
 
             Stage("完成");
+            NotifyShell();
             return InstallResult.Ok();
         }
 
