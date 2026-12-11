@@ -913,16 +913,27 @@
 .act:hover, .act.is-open, .act.pending { width: 100px; }
 .act:hover .act-label, .act.is-open .act-label, .act.pending .act-label { opacity: 1; }
 
-/* 颜色一律照旧：这次只统一形态，配色一点没动。
-   当前最该做的那件事：静止就是绿底（和原 .btn.primary 一样），不是只在悬停时才绿。 */
+/* 主操作静止时与其余四枚长得一样（同样的底、同样的描边、同样的图标亮度），
+   悬停展开时才变绿——绿底静止摆着，会让这一排看起来是两个体系。 */
 .act.t-primary {
+  background: var(--button-grey);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.act.t-primary:hover, .act.t-primary.is-open {
   background: var(--btn-solid-bg);
   color: var(--btn-solid-fg);
   border-color: var(--btn-solid-edge);
 }
 
-.act.t-primary:hover, .act.t-primary.is-open {
-  background: var(--btn-solid-hover);
+/* 一旦落在彩色底上，图标跟着文案一起换色：灰图标压在绿底上只有 1.04:1。 */
+.act.t-primary:hover .act-ico,
+.act.t-primary.is-open .act-ico,
+.act.t-danger:hover .act-ico,
+.act.t-danger.is-open .act-ico,
+.act.t-danger.pending .act-ico {
+  color: currentColor;
 }
 
 /* 中性四枚：悬停时底色提亮，和原来 .btn:hover 一样。 */
