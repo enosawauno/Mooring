@@ -79,3 +79,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-core/tests/state_machine.rs` | `from_hauling` 表里没有「挂在别处」这一格 | 新增一条期望 `Hauling + Mount(Elsewhere) → Snagged`，并新增 `elsewhere_names_the_foreign_mountpoint` | 挂在别处不是失败：退避重试没有第二种结果，必须停下等人；告警里要写出那个路径，界面才说得清「该去哪退出它」。既有 34 条期望未改。
 `crates/mooring-core/tests/platform_contract.rs` | 没有「挂载表条目指向哪个远程共享」的用例 | 新增 `a_mount_entry_names_its_remote_share` 与 `elsewhere_only_matches_the_same_share` | 两端的 `source` 写法不同（`//host:445/编码名` 与 `\\host\share`），认不出来就只能逐字比对，中文与空格名比不过；且「同服务器上的别的共享」不能算冲突。
 `crates/mooring-core/tests/engine.rs` | 没有「挂载是否错峰」与「代理僵死是否自愈」的用例 | 新增 `mounts_start_staggered`（相邻两次挂载间隔 ≥1 秒）与 `a_wedged_agent_is_revived_once`（连续两次超时只重启一次） | 开机同时挂多个共享会把系统挂载代理堵死，之后每次都超时；错峰是从源头避开，自愈是堵死之后的出路，两者都必须被锁住。既有 14 条用例未改。
+`crates/mooring-platform-mac/tests/mount.rs` | 没有「无密码时会不会退回钥匙串」的用例 | 新增 `without_a_stored_password_it_says_so`：无凭据必须返回 `NoCredential` | 凭据只许一处来源；退回系统钥匙串等于第二套密码，用哪套取决于用户以前在访达里连过没，且失败原因被掩盖。既有 13 条用例未改。

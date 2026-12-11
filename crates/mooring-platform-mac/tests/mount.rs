@@ -272,3 +272,25 @@ fn a_truncated_handoff_is_rejected() {
     assert!(parse_payload(b"smb://nas.lan/media\0user\0").is_none());
     assert!(parse_payload(b"").is_none());
 }
+
+/// 没有本应用存的密码时，不许悄悄改用系统钥匙串。
+///
+/// 那条退路（`mount_smbfs -N`）意味着第二套密码：用哪一套取决于「以前在访达里连过没」，
+/// 而且失败时看不出是「没存密码」还是「钥匙串里那份过期了」。现在只有一处来源。
+#[test]
+fn without_a_stored_password_it_says_so() {
+    let dir = std::env::temp_dir().join(format!("mooring-nocred-{}", std::process::id()));
+    let _ = fs::create_dir_all(&dir);
+    let target = Target {
+        host: "nas.lan",
+        share: "media",
+        username: "someone",
+        mountpoint: &dir,
+    };
+    assert_eq!(
+        mount(&target, Duration::from_secs(1), None),
+        MountOutcome::NoCredential,
+        "没有密码就明确报出来，不要退到钥匙串去试"
+    );
+    let _ = fs::remove_dir(&dir);
+}

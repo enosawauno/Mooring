@@ -288,6 +288,11 @@ function noteFor(target) {
     // 数据是好的，只是不在我们的挂载点。说清楚该动谁：先把它从那个程序里退出。
     return `同一共享已经挂在 ${target.elsewhere}。要让本程序接管，先在那里退出这个卷。`;
   }
+  if (target.state === "snagged" && target.lastMount === "no-credential") {
+    /* 凭据只有一处来源：本应用自己的存储。系统钥匙串不再当退路，
+       所以这一格要直接说清楚去哪儿填，而不是笼统地「检查凭据」。 */
+    return "这台服务器还没存密码。在「编辑连接」里填一次，之后自动重试。";
+  }
   if (target.state === "snagged") {
     return target.last === "auth"
       ? "服务器拒绝了认证。改完密码点「重试」。"

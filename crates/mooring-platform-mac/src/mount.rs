@@ -15,7 +15,6 @@ use mooring_core::{MountOutcome, Target, UnmountOutcome};
 use crate::proc::{run_with_deadline, run_with_input, RunResult};
 
 /// 绝对路径：PATH 里出现同名程序就会换掉判据。
-const MOUNT_SMBFS: &str = "/sbin/mount_smbfs";
 const UMOUNT: &str = "/sbin/umount";
 
 /// 辅助进程的位置，由应用启动时写进环境变量——平台层不去猜自己被装在哪。
@@ -101,38 +100,20 @@ pub fn mount(
         Err(err) => return MountOutcome::Other(format!("挂载点读不了：{err}")),
     }
 
-    if let Some((user, password)) = creds {
-        match std::env::var_os(HELPER_ENV) {
-            Some(helper) => {
-                return mount_with_helper(
-                    std::path::Path::new(&helper),
-                    target,
-                    &user,
-                    &password,
-                    timeout,
-                )
-            }
-            // 没有辅助进程就没法既不暴露 argv 又带密码。宁可退回系统凭据，也不拼 URL。
-            None => eprintln!("没有配置 MOORING_HELPER，退回系统凭据挂载"),
-        }
-    }
+    /* 凭据只有一处来源：本应用自己的存储。
+       以前没有密码时会退回 `mount_smbfs -N`，让系统钥匙串去补——那等于第二套密码：
+       用哪套取决于「用户以前在访达里连过没」，失败了也看不出是没存密码还是密码过期。
+       现在没有就是没有，明确报出去，由界面请用户填一次。 */
+    let Some((user, password)) = creds else {
+        return MountOutcome::NoCredential;
+    };
 
-    // `-N` 不弹密码框，走钥匙串里的条目；无人值守时不会挂在那里等输入。
-    let url = format!(
-        "//{}@{}/{}",
-        target.username,
-        target.host,
-        encode_share(target.share)
-    );
-    let mut cmd = Command::new(MOUNT_SMBFS);
-    cmd.arg("-N").arg(&url).arg(target.mountpoint);
-
-    match run_with_deadline(&mut cmd, timeout) {
-        // 到点未返回：命令已被回收，但挂载成没成不知道。当成失败让上层去查表，
-        // 比在这里猜一个结论安全。单独记成超时，日志里才分得清是服务器不回还是别的错。
-        RunResult::Hung => MountOutcome::Timeout,
-        RunResult::Done { code, stderr, .. } => classify_mount(code, &stderr),
-    }
+    /* 密码不能进 argv，所以必须借辅助进程把凭据从标准输入递过去。
+       没有辅助进程就没法既带凭据又不暴露：宁可报配置错，也不拼 URL 上命令行。 */
+    let Some(helper) = std::env::var_os(HELPER_ENV) else {
+        return MountOutcome::Other("没有配置挂载辅助进程，凭据没法安全地传出去".into());
+    };
+    mount_with_helper(std::path::Path::new(&helper), target, &user, &password, timeout)
 }
 
 /// 让辅助进程去挂：它调 NetFS，密码只经过管道。
