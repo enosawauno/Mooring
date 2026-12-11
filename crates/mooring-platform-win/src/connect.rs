@@ -30,6 +30,9 @@ pub const ALREADY_ASSIGNED: u32 = 85;
 pub const DEVICE_ALREADY_REMEMBERED: u32 = 1202;
 /// 用户名或密码不对。
 pub const LOGON_FAILURE: u32 = 1326;
+/// 服务器不接受这套密码。`WNetAddConnection2` 对非域共享常给这个码，
+/// 而不是 1326——实测对 macOS 的 SMB 共享用错密码返回的就是 86。
+pub const INVALID_PASSWORD: u32 = 86;
 /// 账户受限（时段、登录类型、空密码策略）。
 pub const ACCOUNT_RESTRICTION: u32 = 1327;
 /// 同一个服务器上已用另一套身份连过，Windows 不允许并存。
@@ -142,13 +145,17 @@ pub fn plan_mount(occ: &Occupancy, expected: &str) -> Option<MountOutcome> {
 ///
 /// 「拒绝访问」不算认证失败：共享权限、NTFS 权限、账户被策略拦住都会给同一个码，
 /// 判成密码错会让目标停下等用户改一个本来正确的密码，而问题在别处。
+///
+/// 但 86 必须算认证失败：它专指「这套密码服务器不接受」，和 1326 是同一件事的两种
+/// 说法。漏了它，一个填错的密码会被当成普通失败一路重试，界面上只说「错误码 86」，
+/// 既不停手也不告诉人去改密码。
 pub fn classify_connect(rc: u32) -> MountOutcome {
     match rc {
         0 => MountOutcome::Ok,
         ALREADY_ASSIGNED | DEVICE_ALREADY_REMEMBERED => MountOutcome::MountpointDirty,
         // 服务器上已有一套别的凭据，客户端拒绝再开一套。这不是密码错。
         SESSION_CREDENTIAL_CONFLICT => MountOutcome::CredentialConflict,
-        LOGON_FAILURE | ACCOUNT_RESTRICTION => MountOutcome::AuthRejected,
+        LOGON_FAILURE | ACCOUNT_RESTRICTION | INVALID_PASSWORD => MountOutcome::AuthRejected,
         // 其余一律带上系统原文：界面能给的唯一排查线索就是这个码与这句话。
         _ => MountOutcome::Other(describe_connect_error(rc)),
     }

@@ -74,3 +74,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-core/tests/state_machine.rs` | a_plain_mount_failure_stays_quiet：断言普通挂载失败不发 warn | a_plain_mount_failure_records_the_reason：断言 Warn 原文等于平台给的原因 | 旧断言记录的是「失败不解释」这个行为，而问题正是界面看不到原因；新断言锁住原因必须原样进时间线
 `crates/mooring-platform-win/tests/connect.rs` | 四个异常码各断言等于 MountOutcome::Other | 逐码断言 Other(reason) 且 reason 含错误码 | Other 现在带原因，断言必须同时锁住「分类没变」和「原因带码」
 `crates/mooring-platform-mac/tests/mount.rs` | 权限不足/未知失败断言等于 MountOutcome::Other | 断言 Other(reason) 且含 stderr 原文或非空 | 同上：分类不变，原因不能是空话
+`crates/mooring-platform-win/tests/connect.rs` | `translates_connection_failures_without_calling_everything_auth` 里没有 86 | 新增一条断言：`classify_connect(86) == MountOutcome::AuthRejected`，既有断言一处未改 | 实测对 macOS 共享用错密码，WNetAddConnection2 返回 86 而不是 1326；判成普通失败会让目标对着一个错密码无限重试，且界面只说「错误码 86」

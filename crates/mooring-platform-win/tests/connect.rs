@@ -171,6 +171,8 @@ fn translates_connection_failures_without_calling_everything_auth() {
     assert_eq!(classify_connect(1202), MountOutcome::MountpointDirty);
     assert_eq!(classify_connect(1326), MountOutcome::AuthRejected);
     assert_eq!(classify_connect(1327), MountOutcome::AuthRejected);
+    // 86 与 1326 是同一件事：服务器不接受这套密码。对 macOS 共享实测返回 86。
+    assert_eq!(classify_connect(86), MountOutcome::AuthRejected);
     // 这台服务器上已经有一条用别的凭据建立的连接：客户端在本地就拒了，密码根本没验过。
     assert_eq!(classify_connect(1219), MountOutcome::CredentialConflict);
     // 拒绝访问可能是共享权限、NTFS 权限或账户策略：判成密码错会让人去改一个对的密码。
