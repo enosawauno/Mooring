@@ -210,7 +210,25 @@ function patchContent(el) {
   const win = el.querySelector(".win");
   const section = win && win.querySelector(".content");
   if (!section) return false;
+  /* 重绘前记住两块滚动区的位置。
+     每轮巡检都会把内容区整块换掉，事件日志因此被重建：滚到下面看旧记录，
+     下一次刷新就弹回顶部，一整段历史永远读不完。滚动条本身是隐藏的，
+     用户只能靠内容判断位置，跳回去之后连"我滚到哪儿了"都没法重找。
+     贴底的情况单独记一个标记：新行追加在末尾，人本来就该停在最下面。 */
+  const keeps = [".list", ".event-log"]
+    .map((sel) => {
+      const node = section.querySelector(sel);
+      if (!node) return null;
+      const atBottom = node.scrollTop + node.clientHeight >= node.scrollHeight - 2;
+      return { sel, top: node.scrollTop, atBottom };
+    })
+    .filter(Boolean);
   section.innerHTML = viewHTML(state.view, state.model);
+  for (const keep of keeps) {
+    const node = section.querySelector(keep.sel);
+    if (!node) continue;
+    node.scrollTop = keep.atBottom ? node.scrollHeight : keep.top;
+  }
   patchSideNav(win, state.model);
   return true;
 }
