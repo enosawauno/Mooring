@@ -995,14 +995,15 @@
   overflow-wrap: anywhere;
 }
 
-/* 事件列表吃掉卡片剩下的高度，自己滚。
-   上下都不留内边距：底部那 8 像素会把可视区提前收在卡片底边之上，
-   于是最后一行又被切在离底边还有一段的地方——那正是要避免的。
-   现在可滚区的下缘就是卡片的下缘，切口只有卡片底边这一条。 */
+/* 事件区：标题固定在顶，日志吃掉剩下的高度。
+   之前只把 flex 加在 .events 上，里面 .event-log 还压着 max-height: 240 ——
+   于是外框被拉到卡片底边，日志却在 240 处停住，下面留一条 40 的空档。
+   现在日志自己撑满，切口才落在卡片的下沿。 */
 .events {
+  display: flex;
+  flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
   margin-top: 16px;
   border-top: 0.5px solid var(--ui-line-soft);
   padding: 10px 0 0;
@@ -1069,7 +1070,10 @@
 }
 
 .event-log {
-  max-height: 240px;
+  /* 不再写死上限：高度由 .events 剩下的空间决定，
+     底部因此正好压在卡片下沿上，多出来的行被那条边切掉。 */
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   /* 日志用滚轮翻，不画滚动条：系统默认的浅色槽在这块深底卡片上是一条白杠。 */
   scrollbar-width: none;
