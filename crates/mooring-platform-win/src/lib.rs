@@ -15,6 +15,7 @@ pub mod identity;
 pub mod mappings;
 pub mod negotiate;
 pub mod process;
+pub mod sessions;
 pub mod shares;
 pub mod watch;
 
@@ -90,7 +91,31 @@ impl Platform for WindowsPlatform {
                 None => return MountOutcome::NoCredential,
             },
         };
-        connect::mount_at(letter, target.host, target.share, creds, timeout)
+
+        let outcome = connect::mount_at(letter, target.host, target.share, creds.clone(), timeout);
+        if !matches!(outcome, MountOutcome::CredentialConflict) {
+            return outcome;
+        }
+
+        // 1219 有两种：占用会话是另一个账号（断哪条不能替人做主），
+        // 和占用会话就是配置里这个账号——后者只是客户端拿两套凭据对象比出了差异，
+        // 再去点「断开旧连接」纯属替客户端擦屁股。确认账号相同后，
+        // 不带凭据再挂一次：那次调用会复用现有会话，不会再建第二套身份。
+        let Some((user, _)) = creds.as_ref() else {
+            return outcome;
+        };
+        let host = target.host.to_string();
+        let occupying = connect::within(Duration::from_secs(3), move || {
+            sessions::users(&host)
+        })
+        .unwrap_or_default();
+        if occupying
+            .iter()
+            .any(|name| sessions::same_account(name, user))
+        {
+            return connect::mount_at(letter, target.host, target.share, None, timeout);
+        }
+        outcome
     }
 
     /// 断掉该盘符上的连接。只剩记住项的不动——那不是挂载。

@@ -2211,7 +2211,12 @@ async function loadConflict(id) {
       render();
     }
   } catch (err) {
-    if (state.selected === id) state.conflict = { id, sessions: [] };
+    if (state.selected === id) {
+      // 读不到也要给个结果：留空数组比留 null 好——null 会被界面当成「还在读」。
+      state.conflict = { id, sessions: [] };
+      if (state.model) state.model.conflict = [];
+      render();
+    }
   } finally {
     if (state.conflictLoading === id) state.conflictLoading = null;
   }

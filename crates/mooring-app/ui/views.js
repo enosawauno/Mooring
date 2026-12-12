@@ -496,14 +496,40 @@ function logClock(at) {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+/* 账号写法不统一：`NAS\enosawa`、`enosawa@nas`、`enosawa` 是同一个。 */
+function sameAccountName(a, b) {
+  const plain = (name) =>
+    String(name || "")
+      .split("\\")
+      .pop()
+      .split("@")[0]
+      .trim()
+      .toLowerCase();
+  const left = plain(a);
+  return !!left && left === plain(b);
+}
+
 function conflictHTML(t, model) {
+  // `null` 是「还没读到」，空数组是「读到了但一条没有」——两者不能都说成正在读取。
+  const loading = model.conflict == null;
   const users = [];
   for (const session of model.conflict || []) {
     if (session.user && !users.includes(session.user)) users.push(session.user);
   }
-  const who = users.length ? `当前占用：${users.join("、")}` : "正在读取当前连接…";
+  const sameUser = users.length > 0 && users.every((user) => sameAccountName(user, t.user));
+  const who = users.length ? `（${users.join("、")}）` : "";
+  const lead = loading
+    ? "这台服务器上已有一条别的凭据的连接，正在读取它的身份。"
+    : sameUser
+      ? `这台服务器上已有同账号${who}的连接，但复用它挂载没有成功。`
+      : users.length
+        ? `这台服务器上已有一条别的账号${who}的连接。`
+        : "这台服务器上已有一条另一套凭据的连接，但读不到它的身份。";
+  const rule = sameUser
+    ? "先断开再重试。"
+    : "Windows 一个登录会话只允许一套凭据，必须先断开它，才能用服务器账号挂载。";
   return `<div class="conflict">
-    <div class="conflict-text">这台服务器上已有一条别的账号的连接。${esc(who)}。Windows 一个登录会话只允许一套凭据，必须先断开它，才能用服务器账号挂载。</div>
+    <div class="conflict-text">${esc(lead)}${esc(rule)}</div>
     <button class="btn" data-act="disconnect-conflict" data-id="${t.id}">断开旧连接并重试</button>
   </div>`;
 }

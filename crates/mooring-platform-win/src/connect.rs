@@ -220,7 +220,7 @@ pub fn retain_connected(
 ///
 /// 等不到就先返回：调用不可取消，线程会继续跑完。这不是泄漏——平台 API 没有取消接口，
 /// 掐断线程只会让连接表停在一个谁都不知道的状态。迟到的结果由上层重新读表来纠正。
-fn within<T: Send + 'static>(
+pub(crate) fn within<T: Send + 'static>(
     timeout: Duration,
     task: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
