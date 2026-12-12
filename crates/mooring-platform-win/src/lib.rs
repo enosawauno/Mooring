@@ -115,6 +115,25 @@ impl Platform for WindowsPlatform {
         {
             return connect::mount_at(letter, target.host, target.share, None, timeout);
         }
+
+        // 占用身份是本机账号（`<机器名>\<用户>`）时没有选择余地：本机身份只来自
+        // 「没给凭据时系统拿当前登录身份去连」，它不是服务器上的账号，占着就永远挂不上。
+        // 断开它不会带走任何人故意建立的服务器会话——那种身份这里一律不动，仍由人工处理。
+        let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
+        if occupying
+            .iter()
+            .any(|name| sessions::is_local_identity(name, &computer))
+        {
+            let host = target.host.to_string();
+            let cleared = connect::within(Duration::from_secs(5), move || {
+                sessions::disconnect(&host)
+            })
+            .map(|result| result.is_ok())
+            .unwrap_or(false);
+            if cleared {
+                return connect::mount_at(letter, target.host, target.share, creds, timeout);
+            }
+        }
         outcome
     }
 

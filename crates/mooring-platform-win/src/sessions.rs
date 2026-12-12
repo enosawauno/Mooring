@@ -83,6 +83,21 @@ pub fn same_account(a: &str, b: &str) -> bool {
     !left.is_empty() && left.eq_ignore_ascii_case(right)
 }
 
+/// 这条会话的身份是不是本机账号（`<机器名>\<用户>`）。
+///
+/// 本机身份只可能来自「没给凭据时系统拿当前登录身份去连」——那不是服务器上配的账号。
+/// 占用它时配置里的服务器账号永远挂不上，而且断开它不会带走任何人故意建立的服务器会话。
+pub fn is_local_identity(account: &str, computer: &str) -> bool {
+    let computer = computer.trim();
+    if computer.is_empty() {
+        return false;
+    }
+    match account.split_once('\\') {
+        Some((domain, _)) => domain.eq_ignore_ascii_case(computer),
+        None => false,
+    }
+}
+
 fn plain_account(name: &str) -> &str {
     let tail = name.rsplit('\\').next().unwrap_or(name);
     let tail = tail.split('@').next().unwrap_or(tail);
