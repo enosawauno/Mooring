@@ -1,7 +1,7 @@
 //! 把同一共享的旧挂载挪到托管路径。
 //!
 //! macOS 对同一个 SMB 共享（同主机、同账号、同共享名）只保留一条挂载。共享已经挂在
-//! `~/mountmate/WindowsShare` 时，要求挂到 `~/mountmate/SN 640` 的 NetFS 调用会复用旧
+//! `~/MooringMount/WindowsShare` 时，要求挂到 `~/MooringMount/SN 640` 的 NetFS 调用会复用旧
 //! 挂载并返回成功，配置路径永远空着。只有用户显式点「重试 / 挂载」才走到这里，自动探测
 //! 与退避重试永远不会卸载任何东西。
 

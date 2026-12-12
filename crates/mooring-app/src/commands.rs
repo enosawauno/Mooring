@@ -241,8 +241,6 @@ pub struct ConnectResult {
 /// 就要建出这个目录，空壳和新建的没有区别。
 #[cfg(target_os = "macos")]
 fn automatic_mountpoint(share: &str, id: &str) -> Result<String, String> {
-    use std::path::PathBuf;
-
     let raw = if share.trim().is_empty() {
         id.trim()
     } else {
@@ -260,13 +258,25 @@ fn automatic_mountpoint(share: &str, id: &str) -> Result<String, String> {
     };
 
     // 不往 /Volumes 放：那里归 root，普通进程建不了目录，挂载会卡在第一步。
-    // ~/mountmate 是与现有挂载点同一处，用户能写、也找得到。
-    let base = std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join("mountmate").join(name))
-        .unwrap_or_else(|| PathBuf::from("/Users/Shared/mountmate").join(name));
+    // 放在家目录下一个固定的根：用户能写、找得到，也不用记 /Volumes 的规矩。
+    let base = default_root().join(name);
 
     // 「是不是已经被挂上了」只能问挂载表：那张表是 getfsstat 带 NOWAIT 取的，不会阻塞。
     pick_mountpoint(&base, mooring_platform_mac::mounts::read().as_deref())
+}
+
+/// 留空时挂载点的根目录。
+///
+/// 取不到 HOME 才退到 `/Users/Shared`：那里所有用户可写，代价是路径不像自己的。
+/// 这个名字同时写进界面提示，改一处就要改另一处。
+const DEFAULT_ROOT: &str = "MooringMount";
+
+#[cfg(target_os = "macos")]
+fn default_root() -> std::path::PathBuf {
+    match std::env::var_os("HOME") {
+        Some(home) => std::path::PathBuf::from(home).join(DEFAULT_ROOT),
+        None => std::path::Path::new("/Users/Shared").join(DEFAULT_ROOT),
+    }
 }
 
 /// 按挂载表与目录内容判定 `base` 能不能当挂载点。
@@ -312,7 +322,7 @@ fn ensure_mountpoint(path: &str) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|err| {
         format!(
             "挂载点建不出来：{path}（{err}）。/Volumes 归系统所有，普通进程写不进去；\
-             留空会用 ~/mountmate/ 下的目录。"
+             留空会用 ~/MooringMount/ 下的目录。"
         )
     })
 }

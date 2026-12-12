@@ -1052,7 +1052,7 @@ function addOverlayHTML() {
             ${row(
               "mount",
               win ? "挂载盘符" : "挂载位置",
-              win ? "留空自动，如 Z、Y" : "留空自动，如 ~/mountmate/TestFiles"
+              win ? "留空自动，如 Z、Y" : "留空自动，放在 ~/MooringMount/ 下；也可填绝对路径"
             )}
             <div class="add-row">
               <span>探测间隔</span>

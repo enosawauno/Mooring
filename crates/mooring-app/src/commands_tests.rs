@@ -81,3 +81,20 @@ fn a_directory_with_content_off_the_mount_table_is_taken() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// 默认根的名字同时出现在界面提示里：只改一边，用户照着提示填就会填到旧位置。
+#[test]
+fn the_automatic_root_sits_under_the_home_directory() {
+    let root = super::default_root();
+    assert!(root.is_absolute(), "默认根必须是绝对路径，相对路径会被当成当前目录");
+    assert_eq!(
+        root.file_name().and_then(|name| name.to_str()),
+        Some(super::DEFAULT_ROOT),
+        "默认根的最后一段就是写在名字里的那个"
+    );
+    assert_eq!(
+        root.parent(),
+        std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+        "有 HOME 时默认根就在家目录下"
+    );
+}
