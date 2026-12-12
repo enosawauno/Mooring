@@ -6,6 +6,13 @@
 .win {
   width: 1280px;
   height: 853px;
+  /* 画框的三条边一次定义，页面各处只引用：
+     - 左右 43.5 = 标题栏反馈图标墨迹右缘距窗口右缘的距离（36 内边距 + (30-15)/2）；
+     - 底 24.5 = 挂载按钮下缘到详情页顶边的距离（详情顶 48+20，按钮底 43.5）；
+     - 栏间距 24 = 侧栏卡、列表卡、详情页三者之间那条缝。 */
+  --frame-x: 43.5px;
+  --frame-bottom: 24.5px;
+  --gutter: 24px;
   display: grid;
   grid-template-columns: 1fr;
   grid-template-rows: 48px 1fr;
@@ -16,12 +23,12 @@
   overflow: hidden;
 }
 
-/* 侧栏是一张卡：列宽里含它左边那 16 的留白，卡本身 208 宽。
+/* 侧栏是一张卡：列宽 = 左外框 43.5 + 卡本身 208。
    宽一点是为了让左栏在两张卡之间站得住：只按内容算，三个两字入口 168 就够，
    但那样它会比右侧的列表窄出一大截，看着像一条边角料。 */
 .win-body {
   display: grid;
-  grid-template-columns: 224px 1fr;
+  grid-template-columns: 251.5px 1fr;
   min-height: 0;
 }
 
@@ -95,10 +102,6 @@
   opacity: 0.6;
 }
 
-/* 浅色下这颗置灰灯要跟着浅底走，仍比真实绿灯暗一档。 */
-:root[data-theme="light"] .win-dot.zoom.is-off {
-  background: #d8d8dc;
-}
 
 /* 悬停时露出的记号跟着灯缩：10 放在 14 的圆里四周只剩 2，笔画会贴边。 */
 .win-dot svg {
@@ -153,17 +156,30 @@
   color: var(--border-glow);
 }
 
-/* 齿轮与反馈在亮色下退一档：它们是标题栏的辅助入口，压到和标题同重会抢视线。
-   悬停与打开态仍加深，交互反馈不能一起变浅。 */
-:root[data-theme="light"] .tb-tool[data-act="tb-settings"]:not(:hover):not(.on),
-:root[data-theme="light"] .tb-tool[data-act="tb-feedback"]:not(:hover):not(.on) {
-  color: var(--tb-icon-soft);
+
+
+/* 右侧的最小化/关闭：Windows 习惯的落点，但仍是自绘按钮，不复用系统标题栏。
+   两枚与左侧交通灯是同一组动作，所以点击处理共用 `win-min` / `win-close`。 */
+.tb-caption {
+  display: flex;
+  align-items: center;
 }
 
-/* 开关保持 24×14：它靠宽度而不是高度与旁边两枚 16 的字形拉平，
-   放大反而会比齿轮和气泡重一档。 */
-.tb-tool .theme-switch {
-  margin-right: 0;
+.tb-cap {
+  width: 30px;
+  height: 33px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 0;
+  cursor: pointer;
+}
+
+.tb-cap:hover {
+  color: var(--text-primary);
 }
 
 /* ── 标题栏的添加挂载 ──────────────────────────────────────────────
@@ -264,32 +280,7 @@
   }
 }
 
-/* 日/夜开关：一枚 16px 单色图标，与旁边两枚同一套线宽。
-   之前那个带太阳、云、星星的 iOS 药丸在桌面标题栏里像个玩具，而且自带
-   #2196f3 / #ffe14d 两个不跟主题走的硬编码色。 */
-.theme-switch {
-  position: relative;
-  width: 16px;
-  height: 16px;
-  display: grid;
-  place-items: center;
-  margin-right: 4px;
-}
 
-.ts-icon {
-  grid-area: 1 / 1;
-  width: 16px;
-  height: 16px;
-  display: block;
-}
-
-:root[data-theme="dark"] .ts-sun {
-  display: none;
-}
-
-:root[data-theme="light"] .ts-moon {
-  display: none;
-}
 
 /* 无边框窗口的缩放热区：两端都没有系统边框，缩放由这 8 个热区交给 Rust 循环。 */.rz {
   position: absolute;
@@ -365,11 +356,11 @@
 /* 侧栏与详情面板同材质：同一块实色、同一条 25 弧线，不描边、不投影。
    靠 16 的左留白与 24 的列间距分区——侧栏自己铺底或画竖线，就会变成
    网页侧边栏那种第二条语言，和右边的卡不是一个体系。
-   顶边与 h1 同高（标题栏 48 + 16），底边与 .page.split 的 48 一致。 */
+   四边外框统一 20：侧栏与内容区离窗口边一样远，整页才是一条正的画框。 */
 .side {
   display: flex;
   flex-direction: column;
-  margin: 16px 0 48px 16px;
+  margin: 20px 0 var(--frame-bottom) var(--frame-x);
   padding: 16px 12px 12px;
   background: var(--card-face);
   border-radius: var(--radius-window);
@@ -477,7 +468,8 @@
 }
 
 .page {
-  padding: 16px 32px 24px 24px;
+  /* 左右取同一个外框，左侧 24 是栏间距，不是外框。 */
+  padding: 20px var(--frame-x) var(--frame-bottom) var(--gutter);
 }
 
 /* 设置这类表单页限宽：一行横跨 850px 时，标签在左、控件在右，
@@ -505,10 +497,9 @@
   grid-template-columns: minmax(0, 392px) minmax(0, 1fr);
   /* 行高锁在页面高度里：默认 auto 会被详情内容顶高，整页跟着滚，底部内边距被推出窗口。 */
   grid-template-rows: minmax(0, 1fr);
-  gap: 24px;
-  /* 右、下各留 48：卡片贴到窗口右下角时离圆角与边线太近，上、左保持 16/24。
-     左侧 24 与侧栏那张卡的右边距同值，两卡之间的留白和列表卡到详情卡一样。 */
-  padding: 16px 48px 48px 24px;
+  gap: var(--gutter);
+  /* 与侧栏同一套外框；左 24 是侧栏到列表的那条缝，与列表到详情同值。 */
+  padding: 20px var(--frame-x) var(--frame-bottom) var(--gutter);
   height: 100%;
   box-sizing: border-box;
   min-height: 0;

@@ -135,6 +135,7 @@ mod tests {
     fn target(id: &str, state: &str, last: Option<&str>) -> TargetView {
         TargetView {
             id: id.into(),
+            name: String::new(),
             label: format!("Share-{id}"),
             host: "nas.lan".into(),
             share: format!("Share-{id}"),

@@ -189,3 +189,21 @@
 .switch input:checked + .slider:before {
   transform: translateX(1.5em);
 }
+/* 设置里的下拉框：与添加表单的输入框同一档高度与圆角，只是多一枚系统箭头。 */
+.set-select {
+  height: 32px;
+  min-width: 132px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text-primary);
+  background: var(--surface-hover);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+}
+
+.set-select:focus {
+  outline: none;
+  border-color: var(--border-glow);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--border-glow) 15%, transparent);
+}

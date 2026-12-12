@@ -50,6 +50,16 @@ fn state_dir() -> PathBuf {
 /// 单实例锁只保证「不会有两个引擎同时写意图表」，但如果第二个实例什么都不做就退出，
 /// 用户点了快捷方式或安装器的「打开」会**毫无反应**——看起来就是程序坏了。留一张纸条，
 /// 让已经在跑的那个把窗口抬起来，是这条路上最省事也最不容易出错的通信方式。
+/// 启动时要不要亮窗。
+///
+/// 发布版：带 `--hidden` 才隐藏，其余按「用户点了图标」处理，直接亮主窗。
+/// 调试版：一律隐藏。`cargo tauri dev` 每次文件变动都会重编并重启进程，
+/// 这里跟着亮窗的话，改一行代码就弹一次窗口。要看界面用 `MOORING_DEV_SHOW`
+/// 显式点名，那条路不走这个判断。
+fn starts_hidden(args: impl Iterator<Item = String>, debug: bool) -> bool {
+    debug || args.into_iter().any(|arg| arg == "--hidden")
+}
+
 fn show_request_path(dir: &Path) -> PathBuf {
     dir.join("show.request")
 }
@@ -191,7 +201,11 @@ fn main() {
 
     // 登录项带 --hidden：开机只驻留托盘。手动启动（快捷方式、安装器的「打开」）不带参数，
     // 直接把主窗口亮出来——启动一个什么都没有的进程是说不通的。
-    let hidden = std::env::args().any(|arg| arg == "--hidden");
+    //
+    // 调试构建反过来：默认不亮窗。`cargo tauri dev` 在每次文件变动后都会重编并重启进程，
+    // 若照发布版的口径「无参数就亮主窗」，改一行代码就弹一次窗口，连改几次就是连弹几次。
+    // 要看界面必须显式给 MOORING_DEV_SHOW（main / settings / feedback / add / panel）。
+    let hidden = starts_hidden(std::env::args(), cfg!(debug_assertions));
     let dir = state_dir();
 
     // 平台层要 spawn「自己」去带凭据挂载，但它不知道自己装在哪儿。由这里告诉它。
@@ -240,6 +254,8 @@ fn main() {
         .manage(Arc::new(Host::boot()))
         .invoke_handler(tauri::generate_handler![
             commands::snapshot,
+            commands::window_controls,
+            commands::set_window_controls,
             commands::act,
             commands::remove_target,
             commands::recheck,
@@ -526,6 +542,15 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
                 ..
             } = event
             {
+                /* Windows 的托盘没有「点一下弹一块自定义面板」这个习惯：那块面板在 PC 上
+                   既不是菜单也不是窗口，和系统托盘的行为对不上。左键直接开主窗口，
+                   右键仍有托盘菜单（打开主界面 / 退出）。macOS 菜单栏那头保留面板。 */
+                #[cfg(windows)]
+                {
+                    let _ = rect;
+                    show_main_window(tray.app_handle());
+                }
+                #[cfg(not(windows))]
                 toggle_panel(tray.app_handle(), Some(rect));
             }
         });
@@ -595,6 +620,8 @@ impl Presence {
     }
 }
 
+/// 托盘旁那块小面板只在 macOS 用：Windows 左键直接开主窗口。
+#[cfg(not(windows))]
 fn toggle_panel(app: &AppHandle, rect: Option<tauri::Rect>) {
     let Some(panel) = app.get_webview_window("panel") else {
         return;
@@ -756,7 +783,26 @@ mod tests {
 
 #[cfg(test)]
 mod show_request_tests {
-    use super::{show_request_path, take_show_request, write_show_request};
+    use super::{show_request_path, starts_hidden, take_show_request, write_show_request};
+
+    /// 调试构建不许自己亮窗：tauri dev 每次重编都会重启进程，亮一次就弹一次。
+    #[test]
+    fn a_debug_build_stays_hidden_until_explicitly_asked() {
+        assert!(starts_hidden(std::iter::empty(), true));
+        assert!(starts_hidden(
+            ["mooring-app".to_string(), "--hidden".to_string()].into_iter(),
+            true
+        ));
+    }
+
+    #[test]
+    fn a_release_build_still_opens_unless_marked_hidden() {
+        assert!(!starts_hidden(std::iter::empty(), false));
+        assert!(starts_hidden(
+            ["mooring-app".to_string(), "--hidden".to_string()].into_iter(),
+            false
+        ));
+    }
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("mooring-show-{}-{name}", std::process::id()));

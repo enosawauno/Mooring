@@ -734,13 +734,56 @@ body.is-row-dragging {
   background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
-  padding: 0 10px;
+  /* 左右不对称：左边 22 是给必填红星留的固定槽位，所有输入框都从这条线起排，
+     有没有星不影响文字左缘。 */
+  padding: 0 10px 0 22px;
 }
 
 .add-input:focus {
   outline: none;
   border-color: var(--border-glow);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--border-glow) 15%, transparent);
+}
+
+/* 必填标记：红星叠在输入框内的右端，不占布局、不吃点击。 */
+.add-field {
+  position: relative;
+  min-width: 0;
+  display: flex;
+}
+
+.add-field .add-input {
+  width: 100%;
+}
+
+.add-field .req,
+.add-scan-wrap .req {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--accent-red);
+  pointer-events: none;
+}
+
+.add-field .req,
+.add-scan-wrap .req {
+  left: 9px;
+}
+
+/* 非必填项也放一枚同样的星，只是不画出来：这样每行的前缀占位宽度完全一致，
+   不必靠各写各的内边距去凑。 */
+.req.is-blank {
+  visibility: hidden;
+}
+
+/* 字段一旦有内容就把红星收起来：它只是「这里还空着」的提示，
+   填上之后再挂一颗，会和框里的文字抢注意力。`placeholder-shown`
+   由浏览器按当前值算，打字当下就切换，不必等重绘。 */
+.add-input:not(:placeholder-shown) ~ .req {
+  display: none;
 }
 
 .add-input::placeholder {
@@ -1392,10 +1435,11 @@ body.is-row-dragging {
 /* 说明段落限宽：不限的话这一行会被长句撑到卡片很宽，读起来要横着扫。 */
 .lock-note {
   margin: -6px 0 0;
-  max-width: 340px;
   font-size: 12px;
   line-height: 1.55;
   color: var(--text-tertiary);
+  /* 一句话说完：卡片宽度够放，换行只会让这行提示变成两段。 */
+  white-space: nowrap;
 }
 
 /* 解锁页右下角的「忘记密码」：文字按钮，不能抢「解锁」的位置与分量。 */

@@ -87,6 +87,14 @@ const bridge = {
     return TAURI.core.invoke("connect_share", { draft, password });
   },
 
+  async windowControls() {
+    return TAURI.core.invoke("window_controls");
+  },
+
+  async setWindowControls(value) {
+    return TAURI.core.invoke("set_window_controls", { value });
+  },
+
   async updateShare(draft, password) {
     return TAURI.core.invoke("update_share", { draft, password });
   },
@@ -346,6 +354,7 @@ function liveModel(snap, selected) {
     const latency = latencyOf(t.last_ms);
     const item = {
       id: t.id,
+      name: t.name || "",
       label: t.label,
       host: t.host,
       share: t.share,
@@ -403,6 +412,7 @@ function demoModel(selected) {
   const targets = SNAPSHOT.targets.map((raw) => {
     const t = {
       id: raw.id,
+      name: raw.name || "",
       label: raw.label,
       host: raw.host,
       share: raw.share,

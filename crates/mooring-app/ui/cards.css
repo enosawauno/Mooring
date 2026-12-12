@@ -29,9 +29,29 @@
     box-shadow var(--motion-fade) var(--ease);
 }
 
+/* 托盘面板里是同一套卡：状态胶囊、地址/延迟副行、13px 卡间距全都照搬。
+   只去掉两处主窗专属——给拖拽手柄留的 26 左内边距，以及 .list 为窗口列补的负边距。
+   面板没有拖拽，留 26 会凭空多出一截左缩进，卡片与分组标题也对不齐。 */
+.panel-list {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+.panel-list .row {
+  padding-left: 12px;
+}
+
+/* 分组标题与卡片左缘对齐：面板里没有窗口列那层内边距，标题的 10 会多缩一格。 */
+.panel .group-label {
+  padding-left: 0;
+  padding-right: 0;
+}
+
 /* 行外不留槽：卡片左缘就是列左缘，与侧栏、详情卡同一条竖线。
    这一条必须显式写 0——ui.css 的基础规则给的是 16，删掉覆盖等于让它生效，
-   卡片被推右 16，而手柄按 left: 10 定位，就落到卡片外面去了。 */
+   卡片被推右 16，列表与侧栏之间就比列表与详情之间多出一截。 */
 .list .row-wrap {
   padding-left: 0;
 }
@@ -47,9 +67,10 @@
 }
 
 .list .row-grip {
-  /* 5 是逐像素调出来的：手柄占 16 宽、六个点居中后只剩 10，
-     再靠边点就贴住卡缘，再往右又会离标题太近。正文从 26 起排，中间留 8。 */
-  left: 5px;
+  /* 手柄现在在卡片里面，left 相对卡片自己的左缘算：8 起排、占 16 宽，
+     与正文的 26 之间留 2。以前它挂在卡片外面，靠外层 padding 定位，
+     窗口一改内边距就跑到卡片外——位置别再依赖父容器。 */
+  left: 8px;
   /* 卡片为了钉胶囊变成了定位元素，且在 DOM 里排在手柄之后；
      不给手柄抬层，它的圆点会被卡片底色盖住。 */
   z-index: 2;
@@ -200,18 +221,6 @@
   background: color-mix(in srgb, var(--text-primary) 24%, transparent);
 }
 
-/* 延迟分级只给「偏慢」和「拖」上色：橙 30–100 ms、红 >100 ms。
-   20 几毫秒是常态，标成绿色等于每张卡都带颜色，颜色就不再是信号。
-   复用既有的状态色，不另开配色；只改字色不加底色——
-   同一行里状态胶囊已经是一块色，两层色块会互相解释不清。 */
-.list .row-sub .lat-mid {
-  color: var(--state-snagged);
-}
-
-.list .row-sub .lat-slow {
-  color: var(--state-adrift);
-}
-
 /* ── 选中态：卡片中间一团光，四周压暗 ─────────────────────────────
    参考是安装器窗口的底：颜色不平涂，只在中间有一层很淡的径向渐变，
    向外衰减到完全透明，边缘回到暗色。渐变是唯一的光源，卡片本身不再着色。
@@ -262,15 +271,16 @@
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
-  /* 光只在卡片正中，四周回到卡片原本的灰：椭圆收得比卡片小，
-     到边缘时早已衰减到透明。透明度从中心到边缘分五档缓慢下降，
-     中间亮、往外一点点暗下去，看不到明显的边界。 */
+  /* 光团偏左：圆心从 50% 挪到 33%，横向半径从 45% 拉到 62%，
+     右缘仍是 33+62=95%（和原来一样），左边则一路铺到卡片外被圆角裁掉——
+     左半张更亮、更满，右边一个像素没动。纵向范围保持 55%，上下不变。
+     浓度整体提一档：14/9/5/2 → 20/12/7/3，远看也认得出选中。 */
   background-image: radial-gradient(
-    ellipse 45% 55% at 50% 50%,
-    color-mix(in srgb, var(--sel) 14%, transparent) 0%,
-    color-mix(in srgb, var(--sel) 9%, transparent) 30%,
-    color-mix(in srgb, var(--sel) 5%, transparent) 55%,
-    color-mix(in srgb, var(--sel) 2%, transparent) 75%,
+    ellipse 62% 55% at 33% 50%,
+    color-mix(in srgb, var(--sel) 20%, transparent) 0%,
+    color-mix(in srgb, var(--sel) 12%, transparent) 30%,
+    color-mix(in srgb, var(--sel) 7%, transparent) 55%,
+    color-mix(in srgb, var(--sel) 3%, transparent) 75%,
     transparent 100%
   );
   opacity: var(--haze);

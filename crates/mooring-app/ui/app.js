@@ -27,8 +27,8 @@ const state = {
      真实的 plist 状态由启动时的 login_state 校正。 */
   login: true,
   notify: true,
-  /* dark / light。默认深色，开关只做二态切换。 */
-  theme: "dark",
+  /* 标题栏按钮样式。配置里那一项决定；macOS 始终按交通灯画，忽略它。 */
+  windowControls: "traffic",
   signature: "",
   /* 外壳签名：与它相同就只换内容区，见 render() 与 shellSignature()。 */
   shellSig: "",
@@ -93,49 +93,6 @@ let rowDrag = null;
 let rowDragBusy = false;
 let rowDragEndedAt = 0;
 
-/* 主题选择存在本机：它只是外观偏好，不进配置，也不跨机器同步。 */
-const THEME_KEY = "mooring.theme";
-
-function storedTheme() {
-  try {
-    return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
-  } catch (err) {
-    return "dark";
-  }
-}
-
-/* 把选择落到根元素上；具体颜色全在 theme.css 里，这里不碰任何色值。 */
-function applyTheme() {
-  document.documentElement.dataset.theme = state.theme === "light" ? "light" : "dark";
-}
-
-/* 开关是纯视觉状态：只换类名，不重建 DOM，否则 0.4 秒的滑动会被打断。
-   role=switch 挂在按钮上，aria-checked 与提示语也要落到按钮，只改内层图形会让读屏慢一拍。 */
-function syncThemeSwitches() {
-  const dark = document.documentElement.dataset.theme === "dark";
-  document.querySelectorAll(".theme-switch").forEach((node) => {
-    node.classList.toggle("is-dark", dark);
-    node.setAttribute("aria-checked", String(dark));
-    node.title = dark ? "切换到亮色" : "切换到深色";
-    const button = node.closest("button");
-    if (button) {
-      button.setAttribute("aria-checked", String(dark));
-      button.title = node.title;
-    }
-  });
-}
-
-function setTheme(choice) {
-  state.theme = choice === "light" ? "light" : "dark";
-  try {
-    localStorage.setItem(THEME_KEY, state.theme);
-  } catch (err) {
-    /* 存不进去就只影响这一次运行，不要因为外观把界面卡住。 */
-  }
-  applyTheme();
-  syncThemeSwitches();
-}
-
 /* 扫描是异步的；主机/用户/密码一改，旧请求的结果必须丢掉。 */
 let addScanSeq = 0;
 /* 「确认删除」这个临时态的自复位计时器。 */
@@ -178,7 +135,7 @@ function shellSignature(model) {
     platform: model.platform,
     version: model.version,
     needs: needsAttention(model.targets),
-    theme: document.documentElement.dataset.theme,
+    windowControls: state.windowControls,
     lock: state.lock.phase,
     settings: state.settings.open,
     feedback: state.feedback.open,
@@ -325,8 +282,8 @@ function patchLive() {
     const target = model.targets.find((t) => t.id === row.dataset.id);
     const sub = row.querySelector(".row-sub");
     if (!target || !sub) return;
-    // 卡片副行是「地址｜共享名｜延迟」三段结构，整段重写会把分隔线和前两段抹掉，
-    // 只剩一句延迟文字——下次整页重绘又长回来，看上去就是小字在跳。
+    // 卡片副行是「地址｜共享名」两段结构，整段一起重写才留得住分隔线；
+    // 只改最后一段会在下次整页重绘时又长回来，看上去就是小字在跳。
     if (sub.classList.contains("row-sub-meta")) sub.innerHTML = rowMetaHTML(target);
     else sub.textContent = target.sub;
     const fill = row.querySelector(".meter > i");
@@ -735,12 +692,47 @@ async function handleFeedbackAction(action) {
 
 /* ── 添加共享：主窗口内弹窗 ───────────────────────────────────── */
 
+/* 上一次添加时填的连接参数。放在本机：换台机器不该继承，重装也不该带走。
+   密码不进来——它只认凭据文件；这里记的是主机、账号、探测间隔。
+   读不到就退回配置里最后一条目标，至少不是一张全空的表。 */
+const ADD_MEMORY_KEY = "mooring.add.last";
+
+function lastAddMemory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ADD_MEMORY_KEY) || "null");
+    if (raw && typeof raw.host === "string" && raw.host.trim()) return raw;
+  } catch (err) {
+    /* 存坏了就当没存过，不要因为一条偏好把添加页卡住。 */
+  }
+  const targets = (state.model && state.model.targets) || [];
+  const last = targets[targets.length - 1];
+  return last
+    ? { host: last.host, user: last.user || "", interval: last.interval || 60 }
+    : {};
+}
+
+function rememberAdd(draft) {
+  try {
+    localStorage.setItem(
+      ADD_MEMORY_KEY,
+      JSON.stringify({
+        host: draft.host,
+        user: draft.username,
+        interval: draft.interval
+      })
+    );
+  } catch (err) {
+    /* 记不住只影响下次预填，不影响这次已经写好的配置。 */
+  }
+}
+
 function resetAdd() {
   addScanSeq += 1;
   /* 再次加挂载时保留上次填过的连接参数：同一台 NAS 加第二个共享，
-     主机、账号、间隔都要重打一遍才叫折磨。只清三样，它们每次都不一样：
-     标识、共享名称、盘符——留着任意一个都会挂到错的地方。 */
-  const prev = state.add.values || {};
+     主机、账号、间隔都要重打一遍才叫折磨。只清四样，它们每次都不一样：
+     标识、显示名称、共享名称、盘符——留着任意一个都会挂到错的地方。 */
+  const live = state.add.values || {};
+  const prev = live.host ? live : lastAddMemory();
   state.add.busy = false;
   state.add.error = "";
   state.add.mode = "add";
@@ -750,11 +742,14 @@ function resetAdd() {
   state.add.animate = false;
   state.add.values = {
     id: "",
+    name: "",
     host: prev.host || "",
     share: "",
     mount: "",
     user: prev.user || "",
-    pass: prev.pass || "",
+    // 掩码是「已保存」的占位，不是密码本身：带到新表单里会显示成八个点，
+    // 但既不能用来连接，也不该让用户以为已经填过。
+    pass: live.pass === PASSWORD_MASK ? "" : live.pass || "",
     interval: prev.interval || 60
   };
 }
@@ -764,9 +759,32 @@ function openAdd() {
   state.add.open = true;
   state.add.animate = true;
   render();
+  // 这台主机存过密码就回填掩码：再填一次是重复劳动，掩码本身就是「已保存」。
+  syncSavedPassword();
 }
 
 /* 编辑连接：同一个弹窗，带出原有信息；密码留空表示不改。 */
+/* 主机存过密码时，把掩码填回密码框并记下 hasPassword。
+   加第二个共享、或从编辑页退出来再加，都不该再让人重打一遍。 */
+let savedPasswordSeq = 0;
+async function syncSavedPassword() {
+  const seq = ++savedPasswordSeq;
+  const host = (state.add.values.host || "").trim();
+  if (!host || !state.live) return;
+  let hosts = [];
+  try {
+    hosts = await bridge.passwordHosts();
+  } catch (err) {
+    return;
+  }
+  if (seq !== savedPasswordSeq || !state.add.open || state.add.values.host.trim() !== host) return;
+  const saved = hosts.some((item) => item.toLowerCase() === host.toLowerCase());
+  state.add.hasPassword = saved;
+  if (saved && !state.add.values.pass) state.add.values.pass = PASSWORD_MASK;
+  if (!saved && state.add.values.pass === PASSWORD_MASK) state.add.values.pass = "";
+  render();
+}
+
 function openEdit(id) {
   const target = (state.model.targets || []).find((t) => t.id === id);
   if (!target) return;
@@ -779,6 +797,7 @@ function openEdit(id) {
   state.add.scan = { busy: false, items: [], error: "", open: false };
   state.add.values = {
     id: target.id,
+    name: target.name || "",
     host: target.host,
     share: target.share,
     mount: target.mount,
@@ -829,7 +848,11 @@ async function scanShares() {
   const user = v.user.trim();
   // 扫描要真密码；掩码只是占位。存过密码时发空串，后端从凭据文件里取，
   // 明文不必再回到界面。
-  const pass = v.pass === PASSWORD_MASK ? "" : v.pass;
+  let pass = v.pass === PASSWORD_MASK ? "" : v.pass;
+  if (!pass && !state.add.hasPassword) {
+    await syncSavedPassword();
+    pass = state.add.values.pass === PASSWORD_MASK ? "" : state.add.values.pass;
+  }
   if (!host || !user || (!pass && !state.add.hasPassword)) {
     state.add.scan = { busy: false, items: [], error: "先填主机、用户名和密码", open: true };
     render();
@@ -856,6 +879,8 @@ function addDraft() {
   return {
     // 条目名不再让人填：它就是共享名。编辑时沿用原来的键，改名不影响已有意图与选中态。
     id: v.id || uniqueId(v.share.trim()),
+    // 显示名空着就不写：卡片标题回落到共享名，配置文件里也不留空字段。
+    name: v.name.trim(),
     host: v.host.trim(),
     share: v.share.trim(),
     mountpoint: v.mount.trim(),
@@ -895,8 +920,9 @@ async function submitAdd() {
   render();
 
   const editing = state.add.mode === "edit";
-  // 掩码只是占位：原样保存等于「不改密码」，不能把它当成新密码写进凭据。
-  const pass = editing && state.add.values.pass === PASSWORD_MASK ? "" : state.add.values.pass;
+  // 掩码两种模式都按「没填」处理：编辑时沿用已存密码，新增时没得沿用，
+  // 更不能把这八个点当成新密码写进凭据。
+  const pass = state.add.values.pass === PASSWORD_MASK ? "" : state.add.values.pass;
   const started = Date.now();
   try {
     let result = null;
@@ -912,6 +938,7 @@ async function submitAdd() {
     const left = 900 - (Date.now() - started);
     if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
 
+    if (!editing) rememberAdd(draft);
     await pull();
     state.add.open = false;
     state.add.busy = false;
@@ -1480,10 +1507,6 @@ async function dispatch(action, id) {
     render();
     return;
   }
-  if (action === "theme-toggle") {
-    setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
-    return;
-  }
   if (action === "tb-add") {
     /* 已经在加共享时再点不加一遍：openAdd 会 resetAdd，把这个还没提交的表单清空。 */
     if (!state.add.open) openAdd();
@@ -1934,6 +1957,8 @@ document.addEventListener(
 );
 
 document.addEventListener("click", (event) => {
+  // 拖拽手柄不是导航入口：按一下或拖一下都不该把这张卡选中/打开详情。
+  if (event.target.closest(".row-grip")) return;
   const tab = event.target.closest("#tabs button");
   if (tab) {
     state.stage = tab.dataset.stage;
@@ -2166,6 +2191,22 @@ document.addEventListener("click", (event) => {
   if (field && field.value === PASSWORD_MASK) field.select();
 });
 
+document.addEventListener("change", async (event) => {
+  const field = event.target.closest && event.target.closest("[data-add-field='host']");
+  if (field && state.add.open) syncSavedPassword();
+
+  const controls = event.target.closest && event.target.closest("[data-setting='window-controls']");
+  if (!controls) return;
+  const value = controls.value === "caption" ? "caption" : "traffic";
+  try {
+    await bridge.setWindowControls(value);
+    state.windowControls = value;
+  } catch (err) {
+    toast(String(err));
+  }
+  render();
+});
+
 document.addEventListener("focusout", (event) => {
   const field = event.target.closest && event.target.closest("[data-add-field='pass']");
   if (field && !field.value && state.add.hasPassword && state.add.mode === "edit") {
@@ -2293,8 +2334,6 @@ window.addEventListener("hashchange", () => {
 });
 
 async function boot() {
-  state.theme = storedTheme();
-  applyTheme();
   const route = stageFromHash();
   state.stage = route.stage;
   state.view = route.view;
@@ -2317,6 +2356,7 @@ async function boot() {
     const bar = document.querySelector(".review-bar");
     if (bar) bar.remove();
     state.login = await bridge.loginState().catch(() => false);
+    state.windowControls = await bridge.windowControls().catch(() => "traffic");
     // 启动只分两种：设过就停在输入框，没设过直接进——密码在设置页里设，
     // 启动时不拿一个「选几位」的界面拦人。查询本身失败就不锁。
     try {
@@ -2356,13 +2396,5 @@ async function boot() {
 
 // 托盘面板的「添加共享」跳到主窗口后要能直接把浮层叫出来，见 show_main。
 window.__mooringOpenAdd = openAdd;
-
-/* 两个窗口共用一份 localStorage：在任意一边拨开关，另一边要一起换。 */
-window.addEventListener("storage", (event) => {
-  if (event.key !== THEME_KEY) return;
-  state.theme = storedTheme();
-  applyTheme();
-  syncThemeSwitches();
-});
 
 boot();

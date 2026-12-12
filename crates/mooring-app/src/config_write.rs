@@ -15,6 +15,8 @@ use mooring_core::{Intent, Interval};
 /// 表单里填的那几项。
 pub struct Draft {
     pub id: String,
+    /// 卡片标题；空串表示没填，显示时回落到共享名。
+    pub name: String,
     pub host: String,
     pub share: String,
     pub mountpoint: String,
@@ -70,6 +72,9 @@ fn mount_key(value: &str) -> String {
 
 /// 把整份配置里能归一化的挂载点都补齐。Host 读配置时也走这一遍。
 pub(crate) fn normalize_config(config: &mut mooring_cli::Config) {
+    for target in &mut config.targets {
+        target.name = target.name.trim().to_string();
+    }
     #[cfg(windows)]
     for target in &mut config.targets {
         let mount = normalize_mountpoint(&target.mountpoint.display().to_string());
@@ -77,6 +82,46 @@ pub(crate) fn normalize_config(config: &mut mooring_cli::Config) {
     }
     #[cfg(not(windows))]
     let _ = config;
+}
+
+/// 配置里已有的挂载点：`(id, 路径)`。自动分配时据此避开，不改已写下的路径。
+pub(crate) fn used_mountpoints(path: &Path) -> Vec<(String, String)> {
+    load(path)
+        .map(|config| {
+            config
+                .targets
+                .iter()
+                .map(|target| {
+                    (
+                        target.id.clone(),
+                        display_mountpoint(&target.mountpoint.display().to_string()),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 当前窗口按钮样式。配置读不出来时按交通灯算——那是默认值。
+pub fn window_controls(path: &Path) -> mooring_cli::WindowControls {
+    load(path)
+        .map(|config| config.window_controls)
+        .unwrap_or_default()
+}
+
+/// 改窗口按钮样式。只认 traffic / caption，别的一律拒绝，避免写出半截配置。
+pub fn set_window_controls(path: &Path, value: &str) -> Result<(), String> {
+    let wanted = match value.trim() {
+        "traffic" => mooring_cli::WindowControls::Traffic,
+        "caption" => mooring_cli::WindowControls::Caption,
+        other => return Err(format!("窗口按钮样式只能是 traffic 或 caption，实际是 `{other}`")),
+    };
+    let mut config = load(path)?;
+    if config.window_controls == wanted {
+        return Ok(());
+    }
+    config.window_controls = wanted;
+    save(path, &config)
 }
 
 /// 加一个共享。id 重复、字段为空、间隔不是两档都直接拒绝。
@@ -113,6 +158,7 @@ pub fn add(path: &Path, draft: &Draft) -> Result<(), String> {
 
     config.targets.push(TargetConfig {
         id: id.to_string(),
+        name: draft.name.trim().to_string(),
         host: draft.host.trim().to_string(),
         share: draft.share.trim().to_string(),
         mountpoint: mountpoint.into(),
@@ -161,6 +207,7 @@ pub fn update(path: &Path, draft: &Draft) -> Result<(), String> {
         .find(|target| target.id == id)
         .ok_or_else(|| format!("配置里没有 {id}"))?;
 
+    target.name = draft.name.trim().to_string();
     target.host = draft.host.trim().to_string();
     target.share = draft.share.trim().to_string();
     target.mountpoint = mountpoint.into();
@@ -246,7 +293,11 @@ fn load(path: &Path) -> Result<mooring_cli::Config, String> {
     // 首次安装时没有配置文件。这时不该拒绝「加第一个共享」——那正是空状态上的按钮。
     // 文件存在但读不懂则相反：绝不覆盖，让人先修好自己写的东西。
     if !path.exists() {
-        return Ok(mooring_cli::Config { targets: Vec::new(), notify: true });
+        return Ok(mooring_cli::Config {
+            targets: Vec::new(),
+            notify: true,
+            window_controls: mooring_cli::WindowControls::Traffic,
+        });
     }
     let text =
         std::fs::read_to_string(path).map_err(|err| format!("读不到 {}：{err}", path.display()))?;
@@ -266,10 +317,16 @@ fn save(path: &Path, config: &mooring_cli::Config) -> Result<(), String> {
 fn render(config: &mooring_cli::Config) -> String {
     let mut out = String::from("{\n  \"notify\": ");
     out.push_str(if config.notify { "true" } else { "false" });
-    out.push_str(",\n  \"targets\": [\n");
+    out.push_str(&format!(
+        ",\n  \"window_controls\": {},\n  \"targets\": [\n",
+        quote(config.window_controls.as_str())
+    ));
     for (index, target) in config.targets.iter().enumerate() {
         out.push_str("    {\n");
         out.push_str(&format!("      \"id\": {},\n", quote(&target.id)));
+        if !target.name.trim().is_empty() {
+            out.push_str(&format!("      \"name\": {},\n", quote(target.name.trim())));
+        }
         out.push_str(&format!("      \"host\": {},\n", quote(&target.host)));
         out.push_str(&format!("      \"share\": {},\n", quote(&target.share)));
         out.push_str(&format!(
@@ -343,6 +400,7 @@ mod tests {
     fn draft(id: &str) -> Draft {
         Draft {
             id: id.into(),
+            name: String::new(),
             host: "192.0.2.9".into(),
             share: "TestRange".into(),
             mountpoint: "/private/tmp/range".into(),
@@ -382,6 +440,52 @@ mod tests {
         assert_eq!(config.targets[0].id, "a");
         assert_eq!(config.targets[1].id, "b");
         assert_eq!(config.targets[1].interval, Interval::Secs30);
+    }
+
+    #[test]
+    fn a_display_name_is_saved_and_can_be_cleared() {
+        let dir = workspace("name");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SAMPLE).unwrap();
+
+        let mut named = draft("b");
+        named.name = "书房 NAS".into();
+        add(&path, &named).expect("应当写成功");
+        assert_eq!(load(&path).unwrap().targets[1].name, "书房 NAS");
+        assert!(
+            std::fs::read_to_string(&path).unwrap().contains("\"name\": \"书房 NAS\""),
+            "填了名字就要落进配置"
+        );
+
+        let mut cleared = draft("b");
+        cleared.name = String::new();
+        update(&path, &cleared).expect("应当改成功");
+        assert_eq!(load(&path).unwrap().targets[1].name, "");
+        assert!(
+            !std::fs::read_to_string(&path).unwrap().contains("\"name\""),
+            "留空不该在文件里留一个空字段"
+        );
+    }
+
+    #[test]
+    fn window_controls_round_trip_and_refuse_unknown_values() {
+        let dir = workspace("controls");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SAMPLE).unwrap();
+
+        assert_eq!(window_controls(&path), mooring_cli::WindowControls::Traffic);
+
+        set_window_controls(&path, "caption").expect("应当写成功");
+        assert_eq!(window_controls(&path), mooring_cli::WindowControls::Caption);
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("\"window_controls\": \"caption\""),
+            "选择要落进配置，不能只活在内存里"
+        );
+
+        assert!(set_window_controls(&path, "native").is_err());
+        assert_eq!(window_controls(&path), mooring_cli::WindowControls::Caption);
     }
 
     #[test]

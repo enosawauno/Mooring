@@ -20,7 +20,9 @@ const ICONS = {
   mark: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 8.6V4.2c0-.6.7-.9 1.1-.5L6 6.7l2.9-3c.4-.4 1.1-.1 1.1.5v4.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   scan: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M13.6 2.4v2.8H10.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   radar: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.2" stroke="currentColor" stroke-width="1.2" opacity=".5"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><path d="M8 8l4.2-3.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M12.4 8a4.4 4.4 0 0 0-4.4-4.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
-  gear: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.7v1.4M8 12.9v1.4M1.7 8h1.4M12.9 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+  /* 打开主界面：一扇带标题栏的窗。原来这枚是「圆 + 八道光芒」，读起来像设置或亮度，
+     点下去却是开窗口——图标和动作对不上。描边 1.3 与旁边的重试图标同一档。 */
+  window: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="2" stroke="currentColor" stroke-width="1.3"/><path d="M2.2 6.2h11.6" stroke="currentColor" stroke-width="1.3"/></svg>',
   doctor: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.4 8h2.2l1.3-3 2.2 6 1.4-3h4.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   /* 标题栏气泡：viewBox 收到图形自身的包围盒（128,128–938.67,866.22），墨水宽 15。
      按 1024 的整幅缩放会再小一圈，和旁边三个图标不在同一条视觉带上。 */
@@ -90,45 +92,22 @@ function stateMeta(t) {
   return meta;
 }
 
-/* 卡片副行把地址、共享名与「延迟」并排：三段之间一条竖线。
-   放回标题行会和名字抢宽度，名字一长就把地址挤成省略号。 */
-/* 延迟按网络质量上色：<30 不上色（就是副行原本的灰）、30–100 橙、>100 红。
-   顺畅是常态，常态不该带颜色；只有「偏慢」和「拖」值得被一眼看见。
-   只动字色，不加底色——同一行里状态胶囊已经是一块色，再叠一层会互相解释不清。
-   边界写死成两个显式比较：100 属于「一般」，差一个等号就成了红色。 */
-function latencyClass(ms) {
-  if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
-  if (ms < 30) return "";
-  if (ms <= 100) return " lat-mid";
-  return " lat-slow";
-}
-
-/* 副行里的毫秒数，取的是那行文案本身而不是 `last_ms` 字段：
-   断线时字段可能还留着上一次的成功读数，而屏幕上写的是「密码被拒」——
-   照字段上色会把一句失败说明染成绿色。
-   名字不能叫 `latencyOf`：bridge.js 里那个同名函数返回 { text, unit }，
-   脚本按顺序加载、后声明的同名函数会覆盖前面一个，分级就永远拿不到数字。 */
-function subLatencyMs(sub) {
-  const hit = /^延迟 (\d+) ms$/.exec(sub);
-  return hit ? Number(hit[1]) : null;
-}
-
+/* 卡片副行只放地址与共享名：两段之间一条竖线。
+   放回标题行会和名字抢宽度，名字一长就把地址挤成省略号。
+   延迟不进卡片——它每次探测都变，留着只会让整行字一直在跳。 */
 function rowMetaHTML(t) {
-  // 副行三段同一套字：地址与延迟不再走等宽，只由延迟分级给颜色。
-  const sub = String(t.sub == null ? "" : t.sub);
-  const ms = subLatencyMs(sub);
-  const telemetry = ms === null ? "" : ` class="${latencyClass(ms).trim()}"`;
-  return `<span>${esc(t.host)}</span><i class="sep" aria-hidden="true"></i><span>${esc(t.share)}</span><i class="sep" aria-hidden="true"></i><span${telemetry}>${esc(sub)}</span>`;
+  return `<span>${esc(t.host)}</span><i class="sep" aria-hidden="true"></i><span>${esc(t.share)}</span>`;
 }
 
-function rowHTML(t, card = false) {
+function rowHTML(t, card = false, grip = false) {
   const m = stateMeta(t);
   // 卡片是导航面：状态做成胶囊钉在右上角，动作全部留在详情页。
-  // 行内再放按钮会占住副行右侧，明明还有空位却把地址和延迟挤成省略号。
+  // 行内再放按钮会占住副行右侧，明明还有空位却把地址挤成省略号。
   const stateChip = `<span class="row-state">${m.text}</span>`;
   const act = m.act ? `<button class="row-act" data-act="${m.act}" data-id="${t.id}">${m.actText}</button>` : "";
   return `
     <div class="row ${m.cls}" data-id="${t.id}" tabindex="0" role="button" aria-label="${esc(t.label)}，${m.text}">
+      ${grip ? ROW_GRIP : ""}
       <span class="bar" aria-hidden="true"></span>
       <div class="row-main">
         <div class="row-line">
@@ -202,8 +181,7 @@ function lockHTML(lock) {
           <div class="lock-title">${title}</div>
           <p class="lock-sub">${note}</p>
           <div class="lock-code" aria-label="恢复码">${esc(lock.recovery)}</div>
-          <p class="lock-note">用它可以在忘记密码时重设。相当于另一把钥匙：放进密码管理器，
-            或抄在纸上，别留在会同步的目录里。</p>
+          <p class="lock-note">另存到密码管理器或纸上，别放同步目录。</p>
           <div class="lock-foot">
             ${saved}
             <button class="btn" data-act="lock-save">保存到文件</button>
@@ -310,8 +288,6 @@ function panelHTML(model) {
         <span class="mark">${ICONS.mark}</span>
         <span class="brand">Mooring</span>
         <span class="head-summary">${summary}</span>
-        <button class="icon-btn" data-act="scan" title="全部重试一次">${ICONS.scan}</button>
-        <button class="icon-btn" data-act="main" title="打开窗口">${ICONS.gear}</button>
       </header>
 
       ${targets.length ? `<div class="state-meter" aria-hidden="true">${meterSegments(targets)}</div>` : ""}
@@ -322,7 +298,9 @@ function panelHTML(model) {
           targets.length
             ? `<div class="group">
                 <div class="group-label">网络共享 <span class="count">${targets.length}</span><span class="group-note">SMB</span></div>
-                ${targets.map(rowHTML).join("")}
+                <div class="list panel-list">
+                  ${targets.map((t) => rowHTML(t, true)).join("")}
+                </div>
               </div>`
             : emptyBlock(model)
         }
@@ -636,17 +614,17 @@ function sharesView(model) {
           ${model.targets
             .map(
               (x) =>
-                `<div class="row-wrap ${t && x.id === t.id ? "on" : ""}">${ROW_GRIP}${rowHTML(x, true)}</div>`
+                `<div class="row-wrap ${t && x.id === t.id ? "on" : ""}">${rowHTML(x, true, true)}</div>`
             )
             .join("")}
           ${(model.disabled || [])
             .map(
               (x) => `
-            <div class="row off${x.id === model.selected ? " on" : ""}" data-id="${esc(x.id)}" tabindex="0" role="button" aria-label="${esc(x.share)}，已停用">
+            <div class="row off${x.id === model.selected ? " on" : ""}" data-id="${esc(x.id)}" tabindex="0" role="button" aria-label="${esc(x.name || x.share)}，已停用">
               <span class="bar" aria-hidden="true"></span>
               <div class="row-main">
                 <div class="row-line">
-                  <span class="row-title">${esc(x.share)}</span>
+                  <span class="row-title">${esc(x.name || x.share)}</span>
                 </div>
                 <div class="row-sub">
                   <span>${esc(x.host)}</span><i class="sep" aria-hidden="true"></i><span>${esc(x.share)}</span><i class="sep" aria-hidden="true"></i><span>已停用，不参与探测</span>
@@ -855,6 +833,22 @@ function settingsOverlayHTML() {
             )}
           </div>
 
+          ${
+            state.model.platform === "windows"
+              ? `<div class="set-group">
+            <div class="set-label">窗口<i aria-hidden="true"></i></div>
+            ${setFieldHTML(
+              "标题栏按钮",
+              "交通灯放在左上角，或把最小化、关闭画到右上角",
+              `<select class="set-select" data-setting="window-controls" aria-label="标题栏按钮样式">
+                <option value="traffic" ${state.windowControls !== "caption" ? "selected" : ""}>交通灯（左侧）</option>
+                <option value="caption" ${state.windowControls === "caption" ? "selected" : ""}>按钮放右侧</option>
+              </select>`
+            )}
+          </div>`
+              : ""
+          }
+
           <div class="set-group">
             <div class="set-label">安全设置<i aria-hidden="true"></i></div>
             ${setFieldHTML(
@@ -994,18 +988,26 @@ function addOverlayHTML() {
     state.model &&
     (state.model.platform === "macos" || state.model.platform === "windows");
   const opening = add.animate ? " is-opening" : "";
-  const row = (key, label, placeholder, type) => `
+  /* 必填项在输入框里放一枚红星：标签旁加星会被人当成装饰，放进框内才说明
+     「这个框本身不能空」。星是纯标记，不吃指针，也不参与读屏（aria-required 说明一切）。 */
+  const row = (key, label, placeholder, type, required) => `
     <div class="add-row">
       <span>${label}</span>
-      <input class="add-input" data-add-field="${key}" type="${type || "text"}"
-        value="${esc(v[key])}" placeholder="${placeholder}" spellcheck="false">
+      <div class="add-field">
+        <input class="add-input${required ? " is-required" : ""}" data-add-field="${key}" type="${type || "text"}"
+          value="${esc(v[key])}" placeholder="${placeholder}" spellcheck="false"
+          ${required ? 'aria-required="true"' : ""}>
+        ${required ? '<span class="req" aria-hidden="true">*</span>' : '<span class="req is-blank" aria-hidden="true">*</span>'}
+      </div>
     </div>`;
 
   const shareRow = `
     <div class="add-row">
       <span>共享名称</span>
       <div class="add-scan-wrap">
-        <input class="add-input" data-add-field="share" value="${esc(v.share)}" placeholder="SMB 共享名，如 TestFiles" spellcheck="false">
+        <input class="add-input is-required" data-add-field="share" value="${esc(v.share)}"
+          placeholder="SMB 共享名，如 TestFiles" spellcheck="false" aria-required="true">
+        <span class="req" aria-hidden="true">*</span>
         <button class="add-scan ${add.scan.busy ? "is-busy" : ""}" data-act="scan-shares"
           title="${canScan ? "扫描该账号可见的共享" : "当前平台暂不支持扫描共享"}"
           aria-label="扫描共享" ${canScan && !add.busy ? "" : "disabled"}>
@@ -1035,14 +1037,18 @@ function addOverlayHTML() {
         </div>
         <div class="add-stage">
           <div class="add-form">
-            ${row("host", "主机地址", "IP 地址或主机名（192.0.2.10 或 nas.lan）")}
-            ${row("user", "登录用户", "SMB 账户名，如 Admin")}
+            ${row("name", "显示名称", "留空就用共享名，如 TestFiles")}
+            ${row("host", "主机地址", "IP 地址或主机名（192.0.2.10 或 nas.lan）", "text", true)}
+            ${row("user", "登录用户", "SMB 账户名，如 Admin", "text", true)}
             <div class="add-row">
               <span>登录密码</span>
-              <input class="add-input" data-add-field="pass" type="password"
-                value="${esc(v.pass)}"
-                placeholder="${editing ? "留空表示不改密码" : "该账户的服务器密码"}"
-                autocomplete="new-password" spellcheck="false">
+              <div class="add-field">
+                <input class="add-input is-required" data-add-field="pass" type="password"
+                  value="${esc(v.pass)}"
+                  placeholder="${editing ? "留空表示不改密码" : "该账户的服务器密码"}"
+                  autocomplete="new-password" spellcheck="false" aria-required="true">
+                <span class="req" aria-hidden="true">*</span>
+              </div>
             </div>
             ${shareRow}
             ${row(
@@ -1153,15 +1159,6 @@ function feedbackOverlayHTML() {
     </div>`;
 }
 
-/* 日/夜开关的滑块本体：图形自己带颜色，不跟主题走；状态只由 is-dark 一个类表达。
-   云与星放在滑块内部，跟着滑块一起位移。装饰不跑循环动画——这一块会随巡检重绘，
-   循环动画每次重建都会从头开始，看起来像在抖。 */
-function themeTrackHTML(dark) {
-  const moon = `<svg class="ts-icon ts-moon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.4 9.9A5.9 5.9 0 0 1 6.1 2.6 5.9 5.9 0 1 0 13.4 9.9Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
-  const sun = `<svg class="ts-icon ts-sun" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.4v1.5M8 13.1v1.5M1.4 8h1.5M13.1 8h1.5M3.3 3.3l1.1 1.1M11.6 11.6l1.1 1.1M12.7 3.3l-1.1 1.1M4.4 11.6l-1.1 1.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`;
-  return `<span class="theme-switch ${dark ? "is-dark" : ""}">${moon}${sun}</span>`;
-}
-
 /* 内容区单独出一份：导航切换只替换这一块，外壳（标题栏、侧栏、缩放手柄）保持原节点。
    整窗替换会让透明窗口每点一次做一次全量重排，点击要等它排完才看得见反应。 */
 function viewHTML(view, model) {
@@ -1176,7 +1173,6 @@ function viewHTML(view, model) {
 function windowHTML(model, view) {
   const needs = needsAttention(model.targets);
   const current = view;
-  const dark = document.documentElement.dataset.theme === "dark";
   /* 导航不带图标：三个入口的字自己说明去处，前面再挂一枚线描图标，
      只是把文字往右推一截。字数放得开，名字也就敢写全——四个字比两个字少猜。 */
   const nav = [
@@ -1184,9 +1180,13 @@ function windowHTML(model, view) {
     ["doctor", "连接诊断", ""],
     ["about", "关于", ""]
   ];
-  /* 两端同一套交通灯，都在左上角。窗口没有系统边框，右侧也不再画「— ×」：
-     同一条标题栏上摆两套关闭键，用户得先分辨哪个是真的。 */
-  const lights = `
+  /* 两种画法二选一：交通灯在左上（macOS 永远这样），或把最小化/关闭画到右上。
+     后者不是系统标题栏，只是同一套自绘按钮换了位置与形状。 */
+  const captionStyle =
+    state.windowControls === "caption" && model.platform === "windows";
+  const lights = captionStyle
+    ? ""
+    : `
       <div class="win-lights">
         <button class="win-dot close" data-act="win-close" title="关闭" aria-label="关闭">
           <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden="true"><path d="M1.5 1.5l5 5M6.5 1.5l-5 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
@@ -1196,6 +1196,18 @@ function windowHTML(model, view) {
         </button>
         <button class="win-dot zoom is-off" disabled aria-label="窗口不可最大化"></button>
       </div>`;
+
+  const caption = captionStyle
+    ? `
+      <div class="tb-caption">
+        <button class="tb-cap" data-act="win-min" title="最小化" aria-label="最小化">
+          <svg width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true"><path d="M2.5 8.5h12" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+        </button>
+        <button class="tb-cap close" data-act="win-close" title="关闭" aria-label="关闭">
+          <svg width="17" height="17" viewBox="0 0 17 17" fill="none" aria-hidden="true"><path d="M3 3l11 11M14 3L3 14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+        </button>
+      </div>`
+    : "";
 
   const resizeZones = state.live
     ? ["n", "s", "e", "w", "ne", "nw", "se", "sw"]
@@ -1217,16 +1229,13 @@ function windowHTML(model, view) {
             <span class="add-pill-icon">${ICONS["tb-plus"]}</span>
             <span class="add-pill-text">添加挂载</span>
           </button>
-          <button class="tb-tool" data-act="theme-toggle" role="switch" aria-checked="${dark}"
-            aria-label="深色模式" title="${dark ? "切换到亮色" : "切换到深色"}">
-            ${themeTrackHTML(dark)}
-          </button>
           <button class="tb-tool ${state.settings.open ? "on" : ""}" data-act="tb-settings" title="设置" aria-label="设置">
             ${ICONS["tb-gear"]}
           </button>
           <button class="tb-tool ${state.feedback.open ? "on" : ""}" data-act="tb-feedback" title="发送反馈" aria-label="发送反馈">
             ${ICONS.feedback}
           </button>
+          ${caption}
         </div>
       </header>
 

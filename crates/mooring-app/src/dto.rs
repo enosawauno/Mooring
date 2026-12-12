@@ -11,7 +11,9 @@ use mooring_core::{Entry, Intent, MountOutcome, ProbeOutcome, State, Tick};
 #[derive(Debug, Clone, Serialize)]
 pub struct TargetView {
     pub id: String,
-    /// 面板上显示的名字。用共享名，而不是主机名：同一台 NAS 上通常挂好几个。
+    /// 用户填的显示名；空串表示没填。界面编辑时要回填原值，不能用 label 代替。
+    pub name: String,
+    /// 面板上显示的名字：填了显示名就用它，否则回落到共享名。
     pub label: String,
     pub host: String,
     pub share: String,
@@ -132,6 +134,8 @@ pub struct DoctorView {
 #[serde(rename_all = "camelCase")]
 pub struct TargetMeta {
     pub id: String,
+    /// 用户填的显示名；空串表示没填。
+    pub name: String,
     pub host: String,
     pub share: String,
     pub mount: String,
@@ -205,7 +209,12 @@ pub fn target_view(
 
     TargetView {
         id: meta.id.clone(),
-        label: meta.share.clone(),
+        name: meta.name.clone(),
+        label: if meta.name.trim().is_empty() {
+            meta.share.clone()
+        } else {
+            meta.name.clone()
+        },
         host: meta.host.clone(),
         share: meta.share.clone(),
         mount: crate::config_write::display_mountpoint(&meta.mount),

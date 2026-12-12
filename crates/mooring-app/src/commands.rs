@@ -121,6 +121,19 @@ pub async fn scan_shares(
 }
 
 #[tauri::command]
+pub fn window_controls(host: State<'_, Arc<Host>>) -> String {
+    crate::config_write::window_controls(&host.config_path)
+        .as_str()
+        .to_string()
+}
+
+/// 改标题栏按钮样式；配置写不进去就报错，界面据此保留旧选项。
+#[tauri::command]
+pub fn set_window_controls(host: State<'_, Arc<Host>>, value: String) -> Result<(), String> {
+    crate::config_write::set_window_controls(&host.config_path, &value)
+}
+
+#[tauri::command]
 pub fn open_target(host: State<'_, Arc<Host>>, id: String) -> Result<(), String> {
     host.open_target(&id)
 }
@@ -189,6 +202,7 @@ pub fn set_login(on: bool) -> Result<(), String> {
 #[derive(serde::Deserialize)]
 pub struct DraftInput {
     pub id: String,
+    pub name: String,
     pub host: String,
     pub share: String,
     pub mountpoint: String,
@@ -201,6 +215,7 @@ pub struct DraftInput {
 pub fn add_target(host: State<'_, Arc<Host>>, draft: DraftInput) -> Result<(), String> {
     host.add_target(crate::config_write::Draft {
         id: draft.id,
+        name: draft.name,
         host: draft.host,
         share: draft.share,
         mountpoint: draft.mountpoint,
@@ -324,6 +339,37 @@ fn automatic_mountpoint(share: &str, _id: &str) -> Result<String, String> {
     Ok(format!("/mnt/{share}"))
 }
 
+/// 自动分配的路径撞上已有目标时往后加序号。
+///
+/// 只改**这一次要新建的**路径：配置里已经写下的路径不动；手动填的路径也不动，
+/// 撞了仍然报错——那是用户明确写下来的承诺，不能替他改名。
+fn free_mountpoint(base: &str, used: &[(String, String)], except_id: Option<&str>) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        let norm = |p: &str| {
+            p.trim()
+                .trim_end_matches(['/', '\\'])
+                .to_ascii_lowercase()
+        };
+        let taken: Vec<String> = used
+            .iter()
+            .filter(|(id, _)| Some(id.as_str()) != except_id)
+            .map(|(_, path)| norm(path))
+            .collect();
+        if !taken.iter().any(|path| path == &norm(base)) {
+            return base.to_string();
+        }
+        for n in 2..100 {
+            let candidate = format!("{}-{n}", base.trim_end_matches('/'));
+            if !taken.iter().any(|path| path == &norm(&candidate)) {
+                return candidate;
+            }
+        }
+    }
+    let _ = (used, except_id);
+    base.to_string()
+}
+
 /// 添加共享的完整动作：先存密码，再写配置，最后热重载。
 ///
 /// 放在阻塞线程里跑：热重载要等旧引擎的在途探针收尾，最长几秒；同步命令会把这
@@ -338,7 +384,8 @@ pub async fn connect_share(
     let host = Arc::clone(host.inner());
     tauri::async_runtime::spawn_blocking(move || {
         let mountpoint = if draft.mountpoint.trim().is_empty() {
-            automatic_mountpoint(&draft.share, &draft.id)?
+            let base = automatic_mountpoint(&draft.share, &draft.id)?;
+            free_mountpoint(&base, &crate::config_write::used_mountpoints(&host.config_path), Some(&draft.id))
         } else {
             crate::config_write::normalize_mountpoint(&draft.mountpoint)
         };
@@ -351,6 +398,7 @@ pub async fn connect_share(
         }
         host.add_target(crate::config_write::Draft {
             id: draft.id,
+            name: draft.name,
             host: draft.host,
             share: draft.share,
             mountpoint: mountpoint.clone(),
@@ -382,7 +430,8 @@ pub async fn update_share(
     let host = Arc::clone(host.inner());
     tauri::async_runtime::spawn_blocking(move || {
         let mountpoint = if draft.mountpoint.trim().is_empty() {
-            automatic_mountpoint(&draft.share, &draft.id)?
+            let base = automatic_mountpoint(&draft.share, &draft.id)?;
+            free_mountpoint(&base, &crate::config_write::used_mountpoints(&host.config_path), Some(&draft.id))
         } else {
             crate::config_write::normalize_mountpoint(&draft.mountpoint)
         };
@@ -395,6 +444,7 @@ pub async fn update_share(
         }
         host.update_target(crate::config_write::Draft {
             id: draft.id,
+            name: draft.name,
             host: draft.host,
             share: draft.share,
             mountpoint: mountpoint.clone(),
@@ -669,3 +719,50 @@ pub fn clear_screen_lock(host: State<'_, Arc<Host>>) -> Result<(), String> {
     crate::lock::clear(&host.state_dir)
 }
 
+
+#[cfg(all(test, target_os = "macos"))]
+mod mountpoint_tests {
+    use super::free_mountpoint;
+
+    fn used(id: &str, path: &str) -> (String, String) {
+        (id.to_string(), path.to_string())
+    }
+
+    #[test]
+    fn a_free_auto_path_is_used_as_is() {
+        assert_eq!(
+            free_mountpoint("/Users/x/mountmate/media", &[], None),
+            "/Users/x/mountmate/media"
+        );
+    }
+
+    #[test]
+    fn a_taken_auto_path_gets_the_next_number() {
+        let taken = vec![used("a", "/Users/x/mountmate/同步目录")];
+        assert_eq!(
+            free_mountpoint("/Users/x/mountmate/同步目录", &taken, Some("b")),
+            "/Users/x/mountmate/同步目录-2"
+        );
+    }
+
+    #[test]
+    fn numbering_skips_paths_already_taken() {
+        let taken = vec![
+            used("a", "/Users/x/mountmate/同步目录"),
+            used("b", "/Users/x/mountmate/同步目录-2"),
+        ];
+        assert_eq!(
+            free_mountpoint("/Users/x/mountmate/同步目录", &taken, Some("c")),
+            "/Users/x/mountmate/同步目录-3"
+        );
+    }
+
+    #[test]
+    fn editing_a_target_does_not_avoid_its_own_path() {
+        let taken = vec![used("a", "/Users/x/mountmate/同步目录")];
+        assert_eq!(
+            free_mountpoint("/Users/x/mountmate/同步目录", &taken, Some("a")),
+            "/Users/x/mountmate/同步目录"
+        );
+    }
+}

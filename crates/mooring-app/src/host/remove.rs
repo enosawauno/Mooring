@@ -152,6 +152,7 @@ mod tests {
         // 删光之后还要能加回一条：空表是界面要接着编辑的状态，不是坏文件。
         host.add_target(crate::config_write::Draft {
             id: "again".into(),
+            name: String::new(),
             host: "nas.lan".into(),
             share: "media".into(),
             mountpoint: dir.join("again").display().to_string(),
@@ -241,6 +242,7 @@ mod tests {
 
         host.add_target(crate::config_write::Draft {
             id: "nas".into(),
+            name: String::new(),
             host: "nas.lan".into(),
             share: "media".into(),
             mountpoint: dir.join("mount").display().to_string(),

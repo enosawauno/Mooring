@@ -198,7 +198,8 @@ def main(argv: list[str]) -> int:
     log_dir.mkdir(parents=True, exist_ok=True)
     log = log_dir / "dev.log"
     env = dict(os.environ)
-    env.setdefault("MOORING_DEV_SHOW", "main")
+    # 空值 = 不亮窗：每次重编都弹一次窗口是 dev 的默认病。
+    env.setdefault("MOORING_DEV_SHOW", "")
     with log.open("ab") as sink:
         sink.write(f"\n=== dev_restart {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n".encode())
         sink.flush()

@@ -5,7 +5,7 @@
 //! 程序会拿空挂载点去跑，而人以为自己写对了。
 
 use mooring_cli::json::{self, Value};
-use mooring_cli::{parse, TargetConfig};
+use mooring_cli::{WindowControls, parse, TargetConfig};
 use mooring_core::{Intent, Interval};
 
 fn parse_json(text: &str) -> Value {
@@ -236,6 +236,34 @@ fn an_empty_target_list_is_allowed_for_editing() {
     let config = parse(r#"{"targets":[],"notify":false}"#).expect("空表应当读得出来");
     assert!(config.targets.is_empty());
     assert!(!config.notify, "空表不影响其它字段");
+}
+
+#[test]
+fn window_controls_default_to_traffic_and_accept_caption() {
+    let plain = parse(r#"{"targets":[]}"#).expect("空表也有效");
+    assert_eq!(plain.window_controls, WindowControls::Traffic);
+
+    let caption = parse(r#"{"window_controls":"caption","targets":[]}"#).expect("应当有效");
+    assert_eq!(caption.window_controls, WindowControls::Caption);
+}
+
+#[test]
+fn an_unknown_window_controls_value_is_refused() {
+    let err = parse(r#"{"window_controls":"native","targets":[]}"#).unwrap_err();
+    assert!(err.contains("traffic"), "{err}");
+}
+
+#[test]
+fn a_display_name_is_optional_and_kept_verbatim() {
+    let named = parse(
+        r#"{"targets":[{"id":"a","name":"书房 NAS","host":"h","share":"s","mountpoint":"/mnt/a"}]}"#,
+    )
+    .expect("配置应当有效");
+    assert_eq!(named.targets[0].name, "书房 NAS");
+
+    let plain = parse(r#"{"targets":[{"id":"a","host":"h","share":"s","mountpoint":"/mnt/a"}]}"#)
+        .expect("配置应当有效");
+    assert_eq!(plain.targets[0].name, "", "没填就是空串，显示时回落到共享名");
 }
 
 #[test]

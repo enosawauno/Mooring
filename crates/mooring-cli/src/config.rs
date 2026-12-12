@@ -19,6 +19,31 @@ pub struct Config {
     /// 缺省为真：老配置文件里没有这一项，不该因为少写一个键就把提醒关掉——
     /// 掉线没人知道，比多弹一次更糟。
     pub notify: bool,
+    /// 标题栏按钮的样式：`traffic` 是左上角交通灯，`caption` 是把
+    /// 最小化/关闭画到右上角（Windows 习惯）。macOS 始终用交通灯。
+    pub window_controls: WindowControls,
+}
+
+/// 标题栏按钮样式。配置里存字符串，读进来后只留这两个值。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowControls {
+    Traffic,
+    Caption,
+}
+
+impl WindowControls {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WindowControls::Traffic => "traffic",
+            WindowControls::Caption => "caption",
+        }
+    }
+}
+
+impl Default for WindowControls {
+    fn default() -> Self {
+        WindowControls::Traffic
+    }
 }
 
 /// 一个目标。
@@ -26,6 +51,8 @@ pub struct Config {
 pub struct TargetConfig {
     /// 稳定标识，用于时间线与命令行。改地址不变。
     pub id: String,
+    /// 卡片上显示的名字。空串表示没填，界面回落到共享名。
+    pub name: String,
     pub host: String,
     pub share: String,
     pub mountpoint: PathBuf,
@@ -47,10 +74,12 @@ pub fn parse(text: &str) -> Result<Config, String> {
 
     let mut targets = Vec::new();
     let mut notify = true;
+    let mut window_controls = WindowControls::default();
     let mut seen_ids: Vec<String> = Vec::new();
     for (name, value) in fields {
         match name.as_str() {
             "notify" => notify = flag(value, "notify")?,
+            "window_controls" => window_controls = window_controls_of(value)?,
             "targets" => {
                 let items = value
                     .as_arr()
@@ -72,11 +101,22 @@ pub fn parse(text: &str) -> Result<Config, String> {
     if let Some(message) = host_user_conflict(&targets) {
         return Err(message);
     }
-    Ok(Config { targets, notify })
+    Ok(Config { targets, notify, window_controls })
 }
 
 /// 同一台服务器只允许一个用户名。Windows 的 SMB 客户端每个登录会话对一台服务器
 /// 只保留一套凭据；配置里出现两套，第二条一定 1219，而且报错会指向密码。
+fn window_controls_of(value: &Value) -> Result<WindowControls, String> {
+    let text = text(value, "window_controls")?;
+    match text.trim() {
+        "traffic" => Ok(WindowControls::Traffic),
+        "caption" => Ok(WindowControls::Caption),
+        other => Err(format!(
+            "`window_controls` 只能是 traffic 或 caption，实际是 `{other}`"
+        )),
+    }
+}
+
 fn host_user_conflict(targets: &[TargetConfig]) -> Option<String> {
     let mut seen: Vec<(String, String, String)> = Vec::new();
     for target in targets.iter().filter(|target| target.enabled) {
@@ -115,6 +155,7 @@ fn target(value: &Value) -> Result<TargetConfig, String> {
         .ok_or_else(|| format!("应该是对象，实际是{}", value.kind()))?;
 
     let mut id = None;
+    let mut name = Some(String::new());
     let mut host = None;
     let mut share = None;
     let mut mountpoint = None;
@@ -124,9 +165,10 @@ fn target(value: &Value) -> Result<TargetConfig, String> {
     let mut intent = Some(Intent::Mounted);
     let mut auto_mount = Some(true);
 
-    for (name, value) in fields {
-        match name.as_str() {
+    for (field, value) in fields {
+        match field.as_str() {
             "id" => id = Some(text(value, "id")?),
+            "name" => name = Some(text(value, "name")?),
             "host" => host = Some(text(value, "host")?),
             "share" => share = Some(text(value, "share")?),
             "mountpoint" => mountpoint = Some(PathBuf::from(text(value, "mountpoint")?)),
@@ -158,6 +200,7 @@ fn target(value: &Value) -> Result<TargetConfig, String> {
 
     Ok(TargetConfig {
         id,
+        name: name.unwrap_or_default(),
         host,
         share,
         mountpoint,

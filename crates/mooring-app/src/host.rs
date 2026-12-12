@@ -81,11 +81,8 @@ struct Live {
     intents: Vec<Intent>,
     history: Vec<Vec<u64>>,
     seen: Vec<u32>,
-    /// 最近一次真正读到的一行行快照。
-    ///
-    /// 换引擎时旧引擎要被摘下来 join，新的还没接上；这段窗口里 `engine` 是 `None`。
-    /// 没有这份缓存，界面会在这几毫秒里画成「还没添加任何挂载」的空态——删一条共享
-    /// 却整页闪一下，看上去像配置被清空了。
+    /// 最近一次真正读到的一行行快照。换引擎的几毫秒里旧引擎已摘下、新引擎未接上，
+    /// 没有它界面会闪成「还没添加任何挂载」——删一条却整页空一下。
     shown: Vec<Entry>,
     degraded: Option<String>,
     /// 配置里那一项：状态变化时要不要弹系统通知。跟着热重载一起换。
@@ -136,6 +133,7 @@ fn prepare(config_path: &Path, state_dir: &Path) -> Result<Prepared, String> {
 
     let meta_of = |target: &mooring_cli::TargetConfig| TargetMeta {
         id: target.id.clone(),
+        name: target.name.clone(),
         host: target.host.clone(),
         share: target.share.clone(),
         mount: target.mountpoint.display().to_string(),
@@ -389,10 +387,7 @@ impl Host {
         };
 
         // 摘掉旧引擎之前先记下每个目标停在哪：换引擎的原因是配置变了，不是它们掉线了。
-        let previous = match lock(&self.live).engine.as_ref() {
-            Some(engine) => engine.states(),
-            None => Vec::new(),
-        };
+        let previous = lock(&self.live).engine.as_ref().map(|e| e.states()).unwrap_or_default();
 
         // 旧引擎先摘下来，在锁外 join：它的探测可能正卡在几秒超时里，抱着锁等会把
         // 每秒一次的界面快照一起冻住。只摘引擎，目标表与上一次快照留着——
@@ -709,6 +704,7 @@ mod tests {
     fn meta() -> TargetMeta {
         TargetMeta {
             id: "nas-media".into(),
+            name: String::new(),
             host: "nas.lan".into(),
             share: "media".into(),
             mount: "/Volumes/media".into(),
@@ -869,6 +865,7 @@ mod tests {
 
         host.add_target(crate::config_write::Draft {
             id: "range".into(),
+            name: String::new(),
             host: "192.0.2.9".into(),
             share: "TestRange".into(),
             mountpoint: "/private/tmp/range".into(),
