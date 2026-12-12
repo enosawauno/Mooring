@@ -312,6 +312,30 @@ mod sys_alias {
     }
 }
 
+/// 这个盘符上连接的远端。没有连接或只剩记住项时给 `None`。
+pub fn remote_at(letter: char) -> Option<String> {
+    let (rc, remote) = sys::get_connection(letter);
+    if rc != 0 || remote.trim().is_empty() {
+        None
+    } else {
+        Some(remote)
+    }
+}
+
+/// 盘符上的远端是不是**同一台服务器的另一个共享**。
+///
+/// 只认这一种：改了共享名（`Test` → `personal_folder`）之后，盘符上还留着旧共享的连接。
+/// 别的服务器的共享可能是人自己挂的，不能替人拆，所以那种情况一律不接管。
+pub fn same_host_other_share(remote: &str, host: &str, share: &str) -> bool {
+    let Some((server, mounted)) = crate::sessions::split_remote(remote) else {
+        return false;
+    };
+    if !server.eq_ignore_ascii_case(host.trim()) {
+        return false;
+    }
+    !mounted.eq_ignore_ascii_case(share.trim())
+}
+
 pub(crate) fn within<T: Send + 'static>(
     timeout: Duration,
     task: impl FnOnce() -> T + Send + 'static,

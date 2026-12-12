@@ -93,6 +93,19 @@ impl Platform for WindowsPlatform {
         };
 
         let outcome = connect::mount_at(letter, target.host, target.share, creds.clone(), timeout);
+
+        // 改了共享名之后盘符上还留着旧共享：同一台服务器的另一个共享，直接换成配置里那个。
+        // 只接管这一种情形——别的服务器的共享可能是人自己挂的，不能替人拆。
+        if matches!(outcome, MountOutcome::MountpointDirty) {
+            if let Some(remote) = connect::remote_at(letter) {
+                if connect::same_host_other_share(&remote, target.host, target.share) {
+                    let _ = connect::within(Duration::from_secs(5), move || {
+                        connect::unmount_at(letter, Duration::from_secs(5))
+                    });
+                    return connect::mount_at(letter, target.host, target.share, creds, timeout);
+                }
+            }
+        }
         if !matches!(outcome, MountOutcome::CredentialConflict) {
             return outcome;
         }
