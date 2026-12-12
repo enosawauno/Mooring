@@ -181,7 +181,7 @@ function lockHTML(lock) {
           <div class="lock-title">${title}</div>
           <p class="lock-sub">${note}</p>
           <div class="lock-code" aria-label="恢复码">${esc(lock.recovery)}</div>
-          <p class="lock-note">另存到密码管理器或纸上，别放同步目录。</p>
+          <p class="lock-note">另存到密码管理器或其他目录，用于重置密码。</p>
           <div class="lock-foot">
             ${saved}
             <button class="btn" data-act="lock-save">保存到文件</button>
