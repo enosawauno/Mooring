@@ -244,6 +244,37 @@ pub fn default_state_dir() -> Option<PathBuf> {
     None
 }
 
+/// 真正生效的状态目录。
+///
+/// `MOORING_STATE_DIR` 指到一个**没有配置**的已存在目录时不认它：那条路只会读到一份空配置，
+/// 界面上就是「还没有共享」，而这多半是照着隔离规则填的临时路径，不是想看的那个。
+/// 显式给了 `MOORING_CONFIG` 时不动——那是明确的指定；目录不存在时也照用，便于新建隔离环境。
+pub fn state_dir() -> Option<PathBuf> {
+    let given = std::env::var_os("MOORING_STATE_DIR").map(PathBuf::from);
+    let has_config = given
+        .as_ref()
+        .is_some_and(|dir| dir.join("mooring.json").is_file());
+    let exists = given.as_ref().is_some_and(|dir| dir.exists());
+    let explicit_config = std::env::var_os("MOORING_CONFIG").is_some();
+    choose_state_dir(given, has_config, exists, explicit_config, default_state_dir())
+}
+
+/// `state_dir` 的取舍规则，单独拿出来是为了能测。
+pub fn choose_state_dir(
+    given: Option<PathBuf>,
+    has_config: bool,
+    exists: bool,
+    explicit_config: bool,
+    default: Option<PathBuf>,
+) -> Option<PathBuf> {
+    match given {
+        Some(dir) if has_config || explicit_config => Some(dir),
+        Some(dir) if !exists => Some(dir),
+        Some(_) => default,
+        None => default,
+    }
+}
+
 /// 目标序号与名字的对照，供上层做诊断输出。
 pub fn describe(ids: &[String], id: TargetId) -> String {
     ids.get(id.0).cloned().unwrap_or_else(|| format!("#{}", id.0))

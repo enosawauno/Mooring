@@ -231,12 +231,10 @@ impl Host {
     /// 配置读不出来也算起来了：界面要能告诉人「为什么没有共享」，而不是一片空白或
     /// 一个崩溃对话框。
     pub fn boot() -> Host {
-        // 状态目录可覆盖：真机上用一个临时目录跑一遍，才不会往用户正在用的意图表里
-        // 塞测试目标。
-        let state_dir = std::env::var_os("MOORING_STATE_DIR")
-            .map(PathBuf::from)
-            .or_else(mooring_cli::default_state_dir)
-            .unwrap_or_else(|| PathBuf::from("."));
+        // 状态目录可覆盖，但指到没有配置的目录时不会被认（见 `mooring_cli::state_dir`）：
+        // 照着隔离规则填个临时路径，看到的会是一份空配置，而不是自己的共享。
+        let state_dir =
+            mooring_cli::state_dir().unwrap_or_else(|| PathBuf::from("."));
         let config_path = std::env::var_os("MOORING_CONFIG")
             .map(PathBuf::from)
             .unwrap_or_else(|| state_dir.join("mooring.json"));

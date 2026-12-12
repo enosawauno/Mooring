@@ -9,7 +9,7 @@ pub mod json;
 pub mod run;
 
 pub use config::{parse, Config, TargetConfig};
-pub use run::{default_state_dir, plan, serve, Plan, DEFAULT_LOG_EVERY};
+pub use run::{default_state_dir, plan, serve, state_dir, Plan, DEFAULT_LOG_EVERY};
 
 /// 版本号，供 `--version` 与日志引用。
 pub fn version() -> &'static str {

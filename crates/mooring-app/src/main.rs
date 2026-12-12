@@ -42,10 +42,7 @@ const PANEL_HEIGHT: f64 = 560.0;
 
 /// 状态目录。与意图表、单实例锁同一处，用户找得到也清得掉。
 fn state_dir() -> PathBuf {
-    std::env::var_os("MOORING_STATE_DIR")
-        .map(PathBuf::from)
-        .or_else(mooring_cli::default_state_dir)
-        .unwrap_or_else(|| PathBuf::from("."))
+    mooring_cli::state_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// 第二个实例留给正在跑的那个实例的请求：把主窗口抬出来。
