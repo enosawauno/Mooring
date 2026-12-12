@@ -41,9 +41,7 @@ pub fn disconnect(host: &str) -> Result<Vec<Session>, String> {
     if rows.is_empty() {
         return Ok(rows);
     }
-    if !shares::cancel_connections_to(host) {
-        return Err("连接没有断开：可能不在本登录会话里".to_string());
-    }
+    shares::cancel_connections_to(host).map_err(|reason| format!("连接没有断开：{reason}"))?;
     Ok(rows)
 }
 
