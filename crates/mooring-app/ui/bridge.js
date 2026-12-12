@@ -91,9 +91,9 @@ const bridge = {
     return TAURI.core.invoke("update_share", { draft, password });
   },
 
-  /// 删掉一条挂载：配置与（无兄弟共享时的）密码。挂载本身不动，确认框里已写明。
+  /// 删掉一条挂载：配置、密码（无兄弟共享时）与系统里那条卷。卷卸不掉只报不拦。
   async removeTarget(id) {
-    return TAURI.core.invoke("act", { id, action: "remove" });
+    return TAURI.core.invoke("remove_target", { id });
   },
 
   async setEnabled(id, on) {

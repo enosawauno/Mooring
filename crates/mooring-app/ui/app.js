@@ -417,6 +417,15 @@ function toast(text) {
   }, 2400);
 }
 
+/* 删除的回执。删配置一定会成功，卷卸没卸掉是另一件事：
+   卸载失败只说清「卷还在、去访达推一下」，不能把删除本身报成失败。 */
+function removalToast(warning) {
+  if (!warning) return "已删除这条挂载";
+  return warning === "timeout"
+    ? "已删除挂载，但卸载 15 秒没完成，卷可能还在；过一会儿在访达里推一下"
+    : "已删除挂载，但卷没卸掉（还有程序在用它）；在访达里推出即可";
+}
+
 /* ── 反馈 ─────────────────────────────────────────────────── */
 
 let feedbackDraftTimer = null;
@@ -1530,14 +1539,10 @@ async function dispatch(action, id) {
         }
         clearTimeout(deleteTimer);
         state.pendingDelete = null;
-        // 单独走一遍：reloadAfterWrite 说的是「已保存」，删掉一条说这个不对。
-        await bridge.removeTarget(id);
-        try {
-          await bridge.reload();
-          toast("已删除这条挂载");
-        } catch (err) {
-          toast(`已删除，但没能重新加载：${err}`);
-        }
+        // 后端删完已经重载过一遍：这里不再补一次。删掉最后一条时配置里是空列表，
+        // 再重载会被当成坏配置，界面就会报「已删除，但没能重新加载」。
+        const left = await bridge.removeTarget(id);
+        toast(removalToast(left));
         state.selected = null;
         await pull();
         return;

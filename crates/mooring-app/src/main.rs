@@ -241,6 +241,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::snapshot,
             commands::act,
+            commands::remove_target,
             commands::recheck,
             commands::timeline,
             commands::share_log,

@@ -28,6 +28,19 @@ pub fn act(host: State<'_, Arc<Host>>, id: String, action: String) -> Result<(),
     host.act(&id, &action)
 }
 
+/// 删除一条挂载。会真的去卸卷，所以放后台线程：服务器不在时那一步最长 15 秒，
+/// 卡在命令线程上会把整个窗口一起冻住。返回值是「卷没卸掉」的原因，干净时为 `null`。
+#[tauri::command]
+pub async fn remove_target(
+    host: State<'_, Arc<Host>>,
+    id: String,
+) -> Result<Option<String>, String> {
+    let host = Arc::clone(&host);
+    tauri::async_runtime::spawn_blocking(move || host.remove(&id))
+        .await
+        .map_err(|err| format!("删除时出错：{err}"))?
+}
+
 /// 打开窗口/解锁后的全面重检。在线且已挂的跳过，没挂的按配置决定是否补挂。
 #[tauri::command]
 pub fn recheck(host: State<'_, Arc<Host>>) {

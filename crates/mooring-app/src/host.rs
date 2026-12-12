@@ -15,6 +15,7 @@ use crate::host_util::{interval_secs, lock, open_path};
 mod doctor;
 mod log;
 mod platform;
+mod remove;
 mod retarget;
 mod scan;
 mod sessions;
@@ -80,6 +81,12 @@ struct Live {
     intents: Vec<Intent>,
     history: Vec<Vec<u64>>,
     seen: Vec<u32>,
+    /// 最近一次真正读到的一行行快照。
+    ///
+    /// 换引擎时旧引擎要被摘下来 join，新的还没接上；这段窗口里 `engine` 是 `None`。
+    /// 没有这份缓存，界面会在这几毫秒里画成「还没添加任何挂载」的空态——删一条共享
+    /// 却整页闪一下，看上去像配置被清空了。
+    shown: Vec<Entry>,
     degraded: Option<String>,
     /// 配置里那一项：状态变化时要不要弹系统通知。跟着热重载一起换。
     notify: bool,
@@ -94,6 +101,7 @@ impl Live {
             intents: Vec::new(),
             history: Vec::new(),
             seen: Vec::new(),
+            shown: Vec::new(),
             degraded: reason,
             // 配置读不出来时按"开"算：掉线没人知道，比多弹一次更糟。
             notify: true,
@@ -188,6 +196,7 @@ fn start(
         // 换了引擎就是新的一轮：折线与探测计数从头开始，别把上一个引擎的点接在后头。
         history: vec![Vec::new(); count],
         seen: vec![0; count],
+        shown: Vec::new(),
         degraded: None,
         notify: prepared.notify,
     }
@@ -196,7 +205,10 @@ fn start(
 /// 记一条探测耗时。只在「探测次数涨了」的时候记：一秒一次的快照读的是同一份结论，
 /// 每次都记会把折线压成一条直线，看上去像延迟稳定，其实只是我们在重复采样。
 fn remember(live: &mut Live, entries: &[Entry]) {
-    for (index, entry) in entries.iter().enumerate() {
+    for entry in entries.iter() {
+        // 按下标对回配置，不按遍历位置：删掉一条之后，快照里中间的槽位是空的，
+        // 用位置会把后面每个目标的采样记到前一个身上。
+        let index = entry.id.0;
         let Some(last_seen) = live.seen.get(index).copied() else {
             continue;
         };
@@ -383,11 +395,9 @@ impl Host {
         };
 
         // 旧引擎先摘下来，在锁外 join：它的探测可能正卡在几秒超时里，抱着锁等会把
-        // 每秒一次的界面快照一起冻住。
-        let old_engine = {
-            let mut live = lock(&self.live);
-            std::mem::replace(&mut *live, Live::empty(None)).engine
-        };
+        // 每秒一次的界面快照一起冻住。只摘引擎，目标表与上一次快照留着——
+        // 新引擎接上之前，界面继续画旧的那一屏，不闪空态。
+        let old_engine = lock(&self.live).engine.take();
         drop(old_engine);
 
         let fresh = start(prepared, Arc::clone(&self.recorder), self.vault.clone(), &previous);
@@ -401,16 +411,22 @@ impl Host {
 
     pub fn snapshot(&self) -> SnapshotView {
         let mut live = lock(&self.live);
-        let entries = live
-            .engine
-            .as_ref()
-            .map(|engine| engine.snapshot())
-            .unwrap_or_default();
+        let entries = match live.engine.as_ref().map(|engine| engine.snapshot()) {
+            Some(rows) => {
+                // 引擎在：这是唯一真相，缓存跟着更新（目标删光时它就是空的）。
+                live.shown = rows.clone();
+                rows
+            }
+            // 引擎正被换下：手上这份是上一次读到的，继续画它，别闪空列表。
+            None if !live.shown.is_empty() => live.shown.clone(),
+            None => Vec::new(),
+        };
         let now = self.now();
         remember(&mut live, &entries);
 
         let mut targets = Vec::with_capacity(entries.len());
-        for (index, entry) in entries.iter().enumerate() {
+        for entry in entries.iter() {
+            let index = entry.id.0;
             let Some(meta) = live.metas.get(index) else {
                 continue;
             };
@@ -434,10 +450,6 @@ impl Host {
 
     /// 用户动作。找不到 id 就明确报错：界面点了没反应比报错更难查。
     pub fn act(&self, id: &str, action: &str) -> Result<(), String> {
-        // 删除不是状态机动作：它改的是配置文件，处理完这条目标就不存在了。
-        if action == "remove" {
-            return self.remove(id);
-        }
         let action = match action {
             "mount" => UserAction::Mount,
             "unmount" => UserAction::Unmount,
@@ -470,6 +482,10 @@ impl Host {
             .position(|meta| meta.id == id)
             .ok_or_else(|| format!("没有这个共享：{id}"))?;
         let engine = live.engine.as_ref().ok_or("引擎没有起来")?;
+        // 列表里已经没有这条了。配置表在下一次重载之前还留着它的残影，不能让它接动作。
+        if engine.retired(TargetId(index)) {
+            return Err(format!("没有这个共享：{id}"));
+        }
         engine.user(TargetId(index), action);
         Ok(())
     }
@@ -544,29 +560,6 @@ impl Host {
 
     pub fn set_target_enabled(&self, id: &str, on: bool) -> Result<(), String> {
         crate::config_write::set_enabled(&self.config_path, id, on)
-    }
-
-    /// 彻底删掉一条目标：配置里那一条，以及这台主机上再没有别的共享时存下的密码。
-    ///
-    /// 不卸挂载：卸载要过网络，删配置是本地动作。确认框里已经写明「不会顺带卸载」，
-    /// 免得用户以为删完卷就没了。
-    pub fn remove(&self, id: &str) -> Result<(), String> {
-        let (host, siblings) = {
-            let live = lock(&self.live);
-            let Some(meta) = live.metas.iter().find(|meta| meta.id == id) else {
-                return Err(format!("列表里没有 {id}"));
-            };
-            let host = meta.host.clone();
-            let siblings = live.metas.iter().filter(|m| m.host == host).count();
-            (host, siblings)
-        };
-        crate::config_write::remove(&self.config_path, id)?;
-        // 这是这台主机上的最后一个共享，密码留着既没用又是个口子。
-        // 清不掉也不该让删除失败：配置已经改了，报错会让用户以为没删成。
-        if siblings <= 1 {
-            let _ = self.forget_password(&host);
-        }
-        self.reload()
     }
 
     /// 反馈要带的诊断信息。目标状态取自快照，时间线由上下文自己读。
@@ -738,6 +731,7 @@ mod tests {
                 intents: Vec::new(),
                 history: vec![Vec::new(); count],
                 seen: vec![0; count],
+                shown: Vec::new(),
                 degraded: None,
                 notify: true,
             }),
@@ -862,6 +856,7 @@ mod tests {
                 intents: Vec::new(),
                 history: Vec::new(),
                 seen: Vec::new(),
+                shown: Vec::new(),
                 degraded: None,
                 notify: true,
             }),
@@ -1012,6 +1007,27 @@ mod reload_tests {
         assert_eq!(before.targets.len(), 1);
         host.reload().expect("重载应当成功");
         assert!(host.snapshot().targets[0].series.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 换引擎的几毫秒里不能闪成「还没添加任何挂载」。
+    ///
+    /// 真相在引擎里，但旧引擎要先摘下来 join、新的才接上；这段窗口里快照必须
+    /// 继续画上一次那一屏，否则删一条共享整页会空一下，看上去像配置被清空了。
+    #[test]
+    fn a_snapshot_taken_while_the_engine_is_swapped_out_keeps_the_last_rows() {
+        let dir = scratch("gap");
+        let path = write_config(&dir, &format!(r#"{{"targets":[{}]}}"#, target("nas", "media")));
+        let host = host_at(path, &dir);
+        assert_eq!(host.snapshot().targets.len(), 1, "先让缓存里有一行");
+
+        // 模拟重载的中间态：引擎已摘下，新引擎还没装进来。
+        let engine = host.live.lock().expect("锁坏了").engine.take();
+        assert!(engine.is_some());
+        let during = host.snapshot();
+        assert_eq!(during.targets.len(), 1, "换引擎期间不能闪成空列表");
+        drop(engine);
+        // SAFETY(测试自建的临时目录：路径由 temp_dir 与进程号拼出，删的只可能是它)
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
