@@ -176,16 +176,48 @@ fn within<T: Send + 'static>(
     rx.recv_timeout(timeout).ok()
 }
 
-/// 本会话里到这台主机的连接（远端路径）。读不到返回 `None`。
+/// 本会话里的一条网络连接：远端路径与客户端实际使用的身份。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Connection {
+    pub remote: String,
+    /// `域\账号` 或裸账号；取不到时为空串。
+    pub user: String,
+}
+
+/// 本会话里的全部连接。
 ///
-/// 只看得见当前登录会话的连接：换一个会话指同一台主机，这里查不到，也不该去动它。
-pub fn connection_remotes(host: &str) -> Option<Vec<String>> {
-    sys::connections().map(|remotes| {
-        remotes
-            .into_iter()
-            .filter(|remote| belongs_to(remote, host))
+/// 只看得见当前登录会话：换一个会话指同一台主机，这里查不到，也不该去动它。
+pub fn connections() -> Option<Vec<Connection>> {
+    sys::connections().map(|rows| {
+        rows.into_iter()
+            .map(|(remote, user)| Connection { remote, user })
             .collect()
     })
+}
+
+/// 本会话里到这台主机的连接（远端路径）。读不到返回 `None`。
+pub fn connection_remotes(host: &str) -> Option<Vec<String>> {
+    connections().map(|rows| {
+        rows.into_iter()
+            .filter(|row| belongs_to(&row.remote, host))
+            .map(|row| row.remote)
+            .collect()
+    })
+}
+
+/// 本会话里到这台主机的连接用的账号（去重）。读不到或没有账号时给空表。
+pub fn connection_users(host: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for row in connections().unwrap_or_default() {
+        if !belongs_to(&row.remote, host) || row.user.trim().is_empty() {
+            continue;
+        }
+        let user = row.user.trim().to_string();
+        if !names.iter().any(|seen| seen.eq_ignore_ascii_case(&user)) {
+            names.push(user);
+        }
+    }
+    names
 }
 
 /// 取消本会话里到这台主机的全部连接，并复核确实没了。
@@ -267,9 +299,12 @@ mod sys {
         remark: *const u16,
     }
 
-    /// `USE_INFO_1`：本地名、远端名、密码、状态、分配类型、引用计数、使用计数。
+    /// `USE_INFO_2`：在 1 级的基础上多出用户名与域名。
+    ///
+    /// 用 2 级而不是 1 级，是因为身份必须能读出来——1 级只有远端路径，
+    /// 判「这条会话是谁的」还得再叫一个 PowerShell，而它在 GUI 进程里不一定答得出来。
     #[repr(C)]
-    struct UseInfo1 {
+    struct UseInfo2 {
         local: *const u16,
         remote: *const u16,
         password: *const u16,
@@ -277,6 +312,8 @@ mod sys {
         asg_type: u32,
         refcount: u32,
         usecount: u32,
+        username: *const u16,
+        domainname: *const u16,
     }
 
     // 结构体与系统头文件对不上时，越界的字段会被当成指针解引用。
@@ -285,9 +322,9 @@ mod sys {
     #[cfg(target_pointer_width = "32")]
     const _: () = assert!(std::mem::size_of::<ShareInfo1>() == 12);
     #[cfg(target_pointer_width = "64")]
-    const _: () = assert!(std::mem::size_of::<UseInfo1>() == 40);
+    const _: () = assert!(std::mem::size_of::<UseInfo2>() == 56);
     #[cfg(target_pointer_width = "32")]
-    const _: () = assert!(std::mem::size_of::<UseInfo1>() == 28);
+    const _: () = assert!(std::mem::size_of::<UseInfo2>() == 36);
 
     const RESOURCETYPE_DISK: u32 = 1;
     /// 建连接时不用本地名，也不写注册表：这条会话只活到 `cancel` 为止。
@@ -298,6 +335,8 @@ mod sys {
     const FORCE: i32 = 1;
     const MAX_PREFERRED_LENGTH: u32 = 0xFFFF_FFFF;
     const LEVEL_1: u32 = 1;
+    /// `USE_INFO_2` 的级别：多带用户名与域名。
+    const LEVEL_2: u32 = 2;
 
     #[link(name = "mpr")]
     extern "system" {
@@ -349,10 +388,10 @@ mod sys {
         String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr, len) })
     }
 
-    /// 当前登录会话里的连接（远端路径）。
+    /// 当前登录会话里的连接：远端路径与登录身份。
     ///
     /// 返回 `None` 表示查不出来。把「不知道」当成「没有」，会去拆一条可能是别人的会话。
-    pub fn connections() -> Option<Vec<String>> {
+    pub fn connections() -> Option<Vec<(String, String)>> {
         let mut buffer: *mut u8 = std::ptr::null_mut();
         let mut read = 0u32;
         let mut total = 0u32;
@@ -360,7 +399,7 @@ mod sys {
         let rc = unsafe {
             NetUseEnum(
                 std::ptr::null(),
-                LEVEL_1,
+                LEVEL_2,
                 &mut buffer,
                 MAX_PREFERRED_LENGTH,
                 &mut read,
@@ -380,24 +419,33 @@ mod sys {
             return Some(Vec::new());
         }
 
-        let mut remotes = Vec::with_capacity(read as usize);
+        let mut rows_out = Vec::with_capacity(read as usize);
         if read > 0 {
             let rows =
-                unsafe { std::slice::from_raw_parts(buffer as *const UseInfo1, read as usize) };
+                unsafe { std::slice::from_raw_parts(buffer as *const UseInfo2, read as usize) };
             for row in rows {
-                remotes.push(from_wide_ptr(row.remote));
+                let user = from_wide_ptr(row.username);
+                let domain = from_wide_ptr(row.domainname);
+                let user = match (domain.trim().is_empty(), user.trim().is_empty()) {
+                    (true, _) => user,
+                    (false, true) => domain,
+                    (false, false) => format!("{domain}\\{user}"),
+                };
+                rows_out.push((from_wide_ptr(row.remote), user));
             }
         }
         unsafe {
             NetApiBufferFree(buffer as *mut c_void);
         }
-        Some(remotes)
+        Some(rows_out)
     }
 
     /// 这台主机上有没有已建立的连接（含 deviceless 的 IPC$）。
     pub fn has_connection_to(host: &str) -> Option<bool> {
-        connections()
-            .map(|remotes| remotes.iter().any(|remote| super::belongs_to(remote, host)))
+        connections().map(|rows| {
+            rows.iter()
+                .any(|(remote, _)| super::belongs_to(remote, host))
+        })
     }
 
     /// 按远端路径取消一条连接。不动注册表里的记住项。
@@ -499,7 +547,7 @@ mod sys {
 
     const NOT_SUPPORTED: u32 = 50;
 
-    pub fn connections() -> Option<Vec<String>> {
+    pub fn connections() -> Option<Vec<(String, String)>> {
         None
     }
 

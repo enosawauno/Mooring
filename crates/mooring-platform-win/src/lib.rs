@@ -105,10 +105,18 @@ impl Platform for WindowsPlatform {
             return outcome;
         };
         let host = target.host.to_string();
-        let occupying = connect::within(Duration::from_secs(3), move || {
+        let occupying = connect::within(Duration::from_secs(5), move || {
             sessions::users(&host)
         })
         .unwrap_or_default();
+        #[cfg(debug_assertions)]
+        trace_1219(
+            target.host,
+            user,
+            &occupying,
+            &shares::connection_remotes(target.host),
+            None,
+        );
         if occupying
             .iter()
             .any(|name| sessions::same_account(name, user))
@@ -129,6 +137,14 @@ impl Platform for WindowsPlatform {
                 shares::cancel_connections_to(&host)
             })
             .unwrap_or(false);
+            #[cfg(debug_assertions)]
+            trace_1219(
+                target.host,
+                user,
+                &occupying,
+                &shares::connection_remotes(target.host),
+                Some(cleared),
+            );
             if cleared {
                 return connect::mount_at(letter, target.host, target.share, creds, timeout);
             }
@@ -156,5 +172,33 @@ impl Platform for WindowsPlatform {
     /// 网络接口变化的事件源。注册不上就如实报 `Closed`，由上层退化为纯轮询。
     fn watch(&self) -> Box<dyn EventSource> {
         Box::new(watch::InterfaceWatcher::new())
+    }
+}
+
+/// 1219 现场的诊断记录：占用身份、本会话能看到哪些连接、是否拆成功。
+///
+/// 只在调试构建里写临时文件。这几种失败在界面上长得一模一样（都是一句 1219），
+/// 不落到文件里就没法回答「到底卡在读身份、拆连接，还是拆完还是冲突」。
+#[cfg(debug_assertions)]
+fn trace_1219(
+    host: &str,
+    user: &str,
+    occupying: &[String],
+    remotes: &Option<Vec<String>>,
+    cleared: Option<bool>,
+) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("mooring-1219.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
+        let _ = writeln!(
+            file,
+            "host={host} user={user} computer={computer} occupying={occupying:?} \
+             remotes={remotes:?} cleared={cleared:?}"
+        );
     }
 }

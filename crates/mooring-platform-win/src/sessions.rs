@@ -1,10 +1,12 @@
 //! 查/断某台服务器上现有的 SMB 连接。
 //!
 //! 1219 是客户端的限制：同一个登录会话对一台服务器只保留一套凭据。所以两件事都要能回答——
-//! 「现在是谁占着」用于判断能不能复用，「断开」是用户换了账号时的出路。
+//! 「现在是谁占着」用于判断能不能复用与是不是本机身份，「断开」是换了账号时的出路。
 //!
-//! 走 PowerShell 而不是再引一套 WMI 绑定：两条命令都只在用户点按钮或挂载撞上 1219 时执行，
-//! 不在巡检路径上。
+//! 全部走进程内的 `NetUseEnum` / `WNetCancelConnection2W`：身份随连接表一起返回，
+//! 不依赖 PowerShell。查身份那一步一旦落在外壳进程上，GUI 里答不出来时整条路就静默失效。
+
+use crate::shares;
 
 /// 某台服务器上现有的一条 SMB 连接。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,62 +17,52 @@ pub struct Session {
 }
 
 /// 列出这台服务器上现有的连接。
-#[cfg(windows)]
 pub fn list(host: &str) -> Result<Vec<Session>, String> {
-    let host = quote(host);
-    run(&format!(
-        "$ErrorActionPreference='SilentlyContinue'\n\
-         [Console]::OutputEncoding=[Text.Encoding]::UTF8\n\
-         Get-SmbConnection -ServerName '{host}' | ForEach-Object {{ \
-         '{{0}}|{{1}}|{{2}}' -f $_.ServerName,$_.ShareName,$_.UserName }}"
-    ))
+    let rows = shares::connections().ok_or("读不到本会话的连接表")?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| shares::belongs_to(&row.remote, host))
+        .filter_map(|row| {
+            let (server, share) = split_remote(&row.remote)?;
+            Some(Session {
+                server,
+                share,
+                user: row.user,
+            })
+        })
+        .collect())
 }
 
-/// 断开这台服务器上的现有连接。每一条按服务端共享名精确删除，不做通配。
-#[cfg(windows)]
+/// 断开这台服务器上的现有连接。
+///
+/// 取消后要复核，真的空了才算成功；返回的是断开前的那份清单，供界面说明断了什么。
 pub fn disconnect(host: &str) -> Result<Vec<Session>, String> {
-    let host = quote(host);
-    run(&format!(
-        "$ErrorActionPreference='SilentlyContinue'\n\
-         [Console]::OutputEncoding=[Text.Encoding]::UTF8\n\
-         $rows = Get-SmbConnection -ServerName '{host}'\n\
-         foreach ($row in $rows) {{\n\
-           $remote = '\\\\' + $row.ServerName + '\\' + $row.ShareName\n\
-           & net use $remote /delete /y | Out-Null\n\
-           '{{0}}|{{1}}|{{2}}' -f $row.ServerName,$row.ShareName,$row.UserName\n\
-         }}"
-    ))
-}
-
-/// 这台服务器上现有连接用的账号（去重）。读不到就给空表——调用方据此放弃复用，
-/// 而不是把「不知道」当成「没有」。
-#[cfg(windows)]
-pub fn users(host: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    if let Ok(rows) = list(host) {
-        for row in rows {
-            let name = row.user.trim().to_string();
-            if !name.is_empty() && !names.iter().any(|seen: &String| seen.eq_ignore_ascii_case(&name)) {
-                names.push(name);
-            }
-        }
+    let rows = list(host)?;
+    if rows.is_empty() {
+        return Ok(rows);
     }
-    names
+    if !shares::cancel_connections_to(host) {
+        return Err("连接没有断开：可能不在本登录会话里".to_string());
+    }
+    Ok(rows)
 }
 
-#[cfg(not(windows))]
-pub fn list(_host: &str) -> Result<Vec<Session>, String> {
-    Err("1219 只会出现在 Windows 上；这里没有可断开的连接".to_string())
+/// 这台服务器上现有连接用的账号（去重）。读不到就给空表。
+pub fn users(host: &str) -> Vec<String> {
+    shares::connection_users(host)
 }
 
-#[cfg(not(windows))]
-pub fn disconnect(_host: &str) -> Result<Vec<Session>, String> {
-    Err("1219 只会出现在 Windows 上；这里没有可断开的连接".to_string())
-}
-
-#[cfg(not(windows))]
-pub fn users(_host: &str) -> Vec<String> {
-    Vec::new()
+/// 把 `\\server\share` 拆成两段。不是 UNC 或缺少共享名的返回 `None`。
+pub fn split_remote(remote: &str) -> Option<(String, String)> {
+    let rest = remote.trim().trim_start_matches(['\\', '/']);
+    let (server, share) = rest.split_once(['\\', '/'])?;
+    let share = share.trim_matches(['\\', '/']);
+    if server.is_empty() || share.is_empty() {
+        return None;
+    }
+    // 连接指向的是共享，不是共享里的子目录；再往下的路径不参与身份。
+    let share = share.split(['\\', '/']).next().unwrap_or(share);
+    Some((server.to_string(), share.to_string()))
 }
 
 /// 两个用户名是不是同一个账号。
@@ -102,52 +94,4 @@ fn plain_account(name: &str) -> &str {
     let tail = name.rsplit('\\').next().unwrap_or(name);
     let tail = tail.split('@').next().unwrap_or(tail);
     tail.trim()
-}
-
-#[cfg(windows)]
-fn run(script: &str) -> Result<Vec<Session>, String> {
-    // 绝对路径：GUI 进程的 PATH 不保证含 PowerShell；靠 PATH 解析失败时，
-    // 身份读不到，复用分支就永远不会触发。
-    const POWERSHELL: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
-    let mut powershell = std::process::Command::new(POWERSHELL);
-    // 会话列表是后台查询，不能让用户看到控制台窗口。
-    crate::process::quiet(&mut powershell);
-    let out = powershell
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .output()
-        .map_err(|err| format!("叫不出 PowerShell：{err}"))?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-    Ok(parse(&String::from_utf8_lossy(&out.stdout)))
-}
-
-/// PowerShell 单引号字符串里，单引号要写成两个。
-///
-/// 公开是为了能离线测：主机名来自用户输入，漏了转义就能改写整条脚本。
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn quote(text: &str) -> String {
-    text.replace('\'', "''")
-}
-
-/// PowerShell 输出 `server|share|user` 一行一条。坏行跳过：一条读不出来
-/// 不该让整次查询没有结果。
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn parse(text: &str) -> Vec<Session> {
-    text.lines()
-        .filter_map(|line| {
-            let mut parts = line.trim().split('|');
-            let server = parts.next()?.trim();
-            let share = parts.next()?.trim();
-            let user = parts.next()?.trim();
-            if server.is_empty() || share.is_empty() {
-                return None;
-            }
-            Some(Session {
-                server: server.to_string(),
-                share: share.to_string(),
-                user: user.to_string(),
-            })
-        })
-        .collect()
 }

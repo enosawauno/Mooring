@@ -1,6 +1,8 @@
-//! 会话查询的解析与账号比较。真正调 `Get-SmbConnection` 的部分只在 Windows 上跑。
+//! 会话清单的解析与账号比较。真正调 Win32 的部分只在 Windows 上跑。
 
-use mooring_platform_win::sessions::{is_local_identity, parse, quote, same_account, users};
+use mooring_platform_win::sessions::{
+    is_local_identity, same_account, split_remote, users,
+};
 
 /// 实机用例：先 `net use \\127.0.0.1\TestRange` 造一条连接，再跑这条。
 /// 复用分支全靠这一步读出占用账号；读不出来，1219 就永远只能停在冲突卡片。
@@ -14,9 +16,7 @@ fn the_occupying_account_is_readable() {
 
 /// 实机用例：先 `net use \\127.0.0.1\TestRange` 造连接，再跑这条。
 ///
-/// 只断言「报告了被断开的连接」：`Get-SmbConnection` 是机器级视图，而 `net use /delete`
-/// 只作用于当前登录会话——换一个会话跑（例如经 SSH 调起）时，断开别人的连接会报 2250。
-/// 真正的落地要同一会话里用 `net use` 复核。
+/// 断开走进程内取消并复核：报告成功但连接还在，是最坏的结果。
 #[test]
 #[ignore = "要连本机 SMB 服务，手动执行"]
 fn disconnecting_reports_the_cleared_connections() {
@@ -28,21 +28,17 @@ fn disconnecting_reports_the_cleared_connections() {
 }
 
 #[test]
-fn only_complete_session_lines_survive() {
-    let rows = parse(
-        "192.0.2.10|share-a|EXAMPLE\\local\n\
-         坏行\n\
-         192.0.2.10|share-b|user\n",
+fn a_unc_remote_splits_into_server_and_share() {
+    assert_eq!(
+        split_remote("\\\\192.0.2.10\\Test"),
+        Some(("192.0.2.10".to_string(), "Test".to_string()))
     );
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].share, "share-a");
-    assert_eq!(rows[0].user, "EXAMPLE\\local");
-    assert_eq!(rows[1].user, "user");
-}
-
-#[test]
-fn a_quote_in_the_host_cannot_break_the_script() {
-    assert_eq!(quote("nas'x"), "nas''x");
+    assert_eq!(
+        split_remote("\\\\nas.lan\\固态存储池\\"),
+        Some(("nas.lan".to_string(), "固态存储池".to_string()))
+    );
+    assert_eq!(split_remote("\\\\nas.lan"), None);
+    assert_eq!(split_remote(""), None);
 }
 
 #[test]
