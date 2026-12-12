@@ -125,6 +125,24 @@ impl Platform for WindowsPlatform {
             return connect::mount_at(letter, target.host, target.share, None, timeout);
         }
 
+        // 客户端的凭据表按名字建条目：IP 与机器名是两条独立会话。占用者只占了 IP 那条时，
+        // 换成反查到的机器名再挂一次即可，凭据仍按原主机取——不改配置、不重输密码、不重启。
+        if let Some(alias) = connect::reverse_name(target.host) {
+            let outcome = connect::mount_at(letter, &alias, target.share, creds.clone(), timeout);
+            #[cfg(debug_assertions)]
+            trace_1219(
+                target.host,
+                user,
+                &occupying,
+                &shares::connection_remotes(target.host),
+                None,
+                &format!("alias={alias} retry={outcome:?}"),
+            );
+            if !matches!(outcome, MountOutcome::CredentialConflict) {
+                return outcome;
+            }
+        }
+
         // 占用身份是本机账号（`<机器名>\<用户>`）时没有选择余地：本机身份只来自
         // 「没给凭据时系统拿当前登录身份去连」，它不是服务器上的账号，占着就永远挂不上。
         // 断开它不会带走任何人故意建立的服务器会话——那种身份这里一律不动，仍由人工处理。

@@ -220,6 +220,98 @@ pub fn retain_connected(
 ///
 /// 等不到就先返回：调用不可取消，线程会继续跑完。这不是泄漏——平台 API 没有取消接口，
 /// 掐断线程只会让连接表停在一个谁都不知道的状态。迟到的结果由上层重新读表来纠正。
+/// 这台服务器的另一个名字（反查机器名）。
+///
+/// 客户端的凭据表按**名字**建条目：用 IP 连和用机器名连是两条独立会话。占用者往往只占了
+/// 其中一条（多半是自己或别的程序随手输的 IP），换另一条名字就能用配置里的账号挂上，
+/// 不必让用户改配置——凭据仍按原主机取，密码不用重输。
+pub fn reverse_name(host: &str) -> Option<String> {
+    #[cfg(windows)]
+    {
+        sys_alias::reverse(host)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = host;
+        None
+    }
+}
+
+#[cfg(windows)]
+mod sys_alias {
+    use std::net::Ipv4Addr;
+
+    /// `sockaddr_in`：族、端口、地址、未用。
+    #[repr(C)]
+    struct SockAddrIn {
+        family: u16,
+        port: u16,
+        addr: [u8; 4],
+        zero: [u8; 8],
+    }
+
+    const AF_INET: u16 = 2;
+    /// `NI_NAMEREQD`：反查不到名字就报错，不要退回点分地址。
+    const NI_NAMEREQD: i32 = 0x4;
+
+    #[link(name = "ws2_32")]
+    extern "system" {
+        fn WSAStartup(version: u16, data: *mut u8) -> i32;
+        fn WSACleanup() -> i32;
+        fn GetNameInfoW(
+            sa: *const SockAddrIn,
+            len: i32,
+            host: *mut u16,
+            host_len: u32,
+            service: *mut u16,
+            service_len: u32,
+            flags: i32,
+        ) -> i32;
+    }
+
+    pub fn reverse(host: &str) -> Option<String> {
+        let ip: Ipv4Addr = host.trim().parse().ok()?;
+        // WSADATA 实际约 400 字节；给足空间，避免按版本差异写出界。
+        let mut data = [0u8; 512];
+        unsafe {
+            if WSAStartup(0x0202, data.as_mut_ptr()) != 0 {
+                return None;
+            }
+        }
+        let sa = SockAddrIn {
+            family: AF_INET,
+            port: 0,
+            addr: ip.octets(),
+            zero: [0; 8],
+        };
+        let mut buf = [0u16; 256];
+        let rc = unsafe {
+            GetNameInfoW(
+                &sa,
+                std::mem::size_of::<SockAddrIn>() as i32,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                std::ptr::null_mut(),
+                0,
+                NI_NAMEREQD,
+            )
+        };
+        unsafe {
+            WSACleanup();
+        }
+        if rc != 0 {
+            return None;
+        }
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let name = String::from_utf16_lossy(&buf[..end]).trim().to_string();
+        if name.is_empty() || name.eq_ignore_ascii_case(host.trim()) {
+            None
+        } else {
+            Some(name)
+        }
+    }
+}
+
 pub(crate) fn within<T: Send + 'static>(
     timeout: Duration,
     task: impl FnOnce() -> T + Send + 'static,
