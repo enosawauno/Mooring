@@ -79,11 +79,6 @@ const state = {
     busy: false,
     status: ""
   },
-  /* 设置是浮层，不是侧栏里的一页：打开时盖在当前页上，关掉回到原处。
-     它不参与 hash 路由——路由换页会把下面那层也换掉。 */
-  settings: {
-    open: false
-  }
 };
 
 const slot = () => document.getElementById("slot");
@@ -137,7 +132,6 @@ function shellSignature(model) {
     needs: needsAttention(model.targets),
     windowControls: state.windowControls,
     lock: state.lock.phase,
-    settings: state.settings.open,
     feedback: state.feedback.open,
     add: state.add.open
   });
@@ -166,7 +160,7 @@ function patchSideNav(win, model) {
 /* 只换内容区，外壳不动。输入类页面与浮层各有自己的焦点和动画，一律走整窗重建。 */
 function patchContent(el) {
   if (state.stage !== "main" || state.lock.phase !== "open") return false;
-  if (state.settings.open || state.add.open || state.feedback.open) return false;
+  if (state.add.open || state.feedback.open) return false;
   if (state.view === "add" || state.view === "password") return false;
   const win = el.querySelector(".win");
   const section = win && win.querySelector(".content");
@@ -241,7 +235,7 @@ function signatureOf(model) {
     });
   }
   // 表单类页面、添加/编辑弹窗与反馈浮层里有正在输入的内容，每秒重绘会把光标和文字一起冲掉。
-  if (state.feedback.open || state.add.open || state.settings.open || ["add", "password"].includes(state.view)) {
+  if (state.feedback.open || state.add.open || ["add", "password"].includes(state.view)) {
     return JSON.stringify({
       view: state.view,
       stage: state.stage,
@@ -983,20 +977,6 @@ function closeFeedback() {
   render();
 }
 
-/* 同一块遮罩上只留一个卡片：设置与反馈、添加共享三者互斥，
-   两个都开着会看见两层标题栏叠在一起。 */
-function openSettings() {
-  if (state.add.open) closeAdd();
-  if (state.feedback.open) closeFeedback();
-  state.settings.open = true;
-  render();
-}
-
-function closeSettings() {
-  state.settings.open = false;
-  render();
-}
-
 /* 服务端编号是唯一能对上收件端那条记录的东西，放按钮里免得用户手动抄。 */
 function copyText(text) {
   if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1131,7 +1111,8 @@ function demoAct(action, id) {
       openEdit(id);
       break;
     case "settings-back":
-      openSettings();
+      state.view = "settings";
+      render();
       break;
     case "delete-target":
       toast("演示模式：不会删配置");
@@ -1513,12 +1494,8 @@ async function dispatch(action, id) {
     return;
   }
   if (action === "tb-settings") {
-    if (state.settings.open) closeSettings();
-    else openSettings();
-    return;
-  }
-  if (action === "set-close") {
-    closeSettings();
+    state.view = "settings";
+    render();
     return;
   }
   if (action === "tb-feedback") {
@@ -1547,7 +1524,8 @@ async function dispatch(action, id) {
         openAdd();
         return;
       case "settings-back":
-        openSettings();
+        state.view = "settings";
+        render();
         return;
       case "delete-target": {
         if (state.pendingDelete !== id) {
@@ -2122,11 +2100,6 @@ document.addEventListener("keydown", (event) => {
     closeAdd();
     return;
   }
-  if (event.key === "Escape" && state.settings.open && !state.lock.editing && state.lock.phase === "open") {
-    event.preventDefault();
-    closeSettings();
-    return;
-  }
   if (event.key === "Escape" && state.feedback.open) {
     event.preventDefault();
     closeFeedback();
@@ -2318,10 +2291,6 @@ window.addEventListener("hashchange", () => {
     state.add.animate = true;
   }
   if (state.view === "password") state.view = "shares";
-  if (state.view === "settings") {
-    state.view = "shares";
-    state.settings.open = true;
-  }
   if (state.view === "feedback") {
     state.view = "shares";
     state.feedback.open = true;
@@ -2343,10 +2312,6 @@ async function boot() {
     state.add.animate = true;
   }
   if (state.view === "password") state.view = "shares";
-  if (state.view === "settings") {
-    state.view = "shares";
-    state.settings.open = true;
-  }
   if (state.view === "feedback") {
     state.view = "shares";
     state.feedback.open = true;

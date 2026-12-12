@@ -815,56 +815,57 @@ function lockControlHTML(lock) {
 /* 设置浮层：照 QV 的通用设置面板——613×455、内边距 24、圆角 25（与窗口同档）。
    结构是一列：标题 → 分组（11px 组名 + 一根发丝线）→ 34px 行（左控件 + 标签 + 说明）
    → 右下角主按钮。颜色只有中性灰加一个绿（勾选与主按钮），不再混蓝。 */
-function settingsOverlayHTML() {
-  if (!state.settings.open) return "";
+function settingsGroupsHTML() {
   return `
-    <div class="overlay">
-      <div class="set-sheet" role="dialog" aria-modal="true" aria-label="设置">
-        <div class="set-title">设置</div>
+    <div class="set-group">
+      <div class="set-label">启动设置<i aria-hidden="true"></i></div>
+      ${setRowHTML(
+        "开机自启",
+        "登录后自动启动，只驻留菜单栏",
+        switchHTML(state.model.login, "开机自启"),
+        "login"
+      )}
+    </div>
 
-        <div class="set-body">
-          <div class="set-group">
-            <div class="set-label">启动设置<i aria-hidden="true"></i></div>
-            ${setRowHTML(
-              "开机自启",
-              "登录后自动启动，只驻留菜单栏",
-              switchHTML(state.model.login, "开机自启"),
-              "login"
-            )}
-          </div>
+    ${
+      state.model.platform === "windows"
+        ? `<div class="set-group">
+      <div class="set-label">窗口<i aria-hidden="true"></i></div>
+      ${setFieldHTML(
+        "标题栏按钮",
+        "交通灯放在左上角，或把最小化、关闭画到右上角",
+        `<select class="set-select" data-setting="window-controls" aria-label="标题栏按钮样式">
+          <option value="traffic" ${state.windowControls !== "caption" ? "selected" : ""}>交通灯（左侧）</option>
+          <option value="caption" ${state.windowControls === "caption" ? "selected" : ""}>按钮放右侧</option>
+        </select>`
+      )}
+    </div>`
+        : ""
+    }
 
-          ${
-            state.model.platform === "windows"
-              ? `<div class="set-group">
-            <div class="set-label">窗口<i aria-hidden="true"></i></div>
-            ${setFieldHTML(
-              "标题栏按钮",
-              "交通灯放在左上角，或把最小化、关闭画到右上角",
-              `<select class="set-select" data-setting="window-controls" aria-label="标题栏按钮样式">
-                <option value="traffic" ${state.windowControls !== "caption" ? "selected" : ""}>交通灯（左侧）</option>
-                <option value="caption" ${state.windowControls === "caption" ? "selected" : ""}>按钮放右侧</option>
-              </select>`
-            )}
-          </div>`
-              : ""
-          }
+    <div class="set-group">
+      <div class="set-label">安全设置<i aria-hidden="true"></i></div>
+      ${setFieldHTML(
+        "启动密码",
+        state.lock.saved
+          ? `每次启动先输 ${state.lock.saved} 位数字，忘了可用恢复码重设`
+          : "打开后先输 4 或 6 位数字才能进界面",
+        lockControlHTML(state.lock)
+      )}
+    </div>`;
+}
 
-          <div class="set-group">
-            <div class="set-label">安全设置<i aria-hidden="true"></i></div>
-            ${setFieldHTML(
-              "启动密码",
-              state.lock.saved
-                ? `每次启动先输 ${state.lock.saved} 位数字，忘了可用恢复码重设`
-                : "打开后先输 4 或 6 位数字才能进界面",
-              lockControlHTML(state.lock)
-            )}
-          </div>
-        </div>
-
-        <div class="set-foot">
-          <button class="btn primary" data-act="set-close">完成</button>
-        </div>
+/* 设置是侧栏里的一页，不再是浮层：分组原样搬进一张卡，标题与说明交给页头。 */
+function settingsView() {
+  return `
+    <div class="page narrow">
+      <div class="page-head">
+        <h1>设置</h1>
+        <p>启动、安全与标题栏外观。</p>
       </div>
+      <section class="about-card settings-card">
+        <div class="set-body settings-body">${settingsGroupsHTML()}</div>
+      </section>
     </div>`;
 }
 
@@ -1165,6 +1166,7 @@ function viewHTML(view, model) {
   const render = {
     shares: sharesView,
     doctor: doctorView,
+    settings: settingsView,
     about: aboutView
   }[view];
   return (render || sharesView)(model);
@@ -1178,6 +1180,7 @@ function windowHTML(model, view) {
   const nav = [
     ["shares", "共享挂载", needs || ""],
     ["doctor", "连接诊断", ""],
+    ["settings", "设置", ""],
     ["about", "关于", ""]
   ];
   /* 两种画法二选一：交通灯在左上（macOS 永远这样），或把最小化/关闭画到右上。
@@ -1229,7 +1232,7 @@ function windowHTML(model, view) {
             <span class="add-pill-icon">${ICONS["tb-plus"]}</span>
             <span class="add-pill-text">添加挂载</span>
           </button>
-          <button class="tb-tool ${state.settings.open ? "on" : ""}" data-act="tb-settings" title="设置" aria-label="设置">
+          <button class="tb-tool ${state.view === "settings" ? "on" : ""}" data-act="tb-settings" title="设置" aria-label="设置">
             ${ICONS["tb-gear"]}
           </button>
           <button class="tb-tool ${state.feedback.open ? "on" : ""}" data-act="tb-feedback" title="发送反馈" aria-label="发送反馈">
@@ -1263,6 +1266,5 @@ function windowHTML(model, view) {
       </div>
       ${addOverlayHTML()}
       ${feedbackOverlayHTML()}
-      ${settingsOverlayHTML()}
     </div>`;
 }

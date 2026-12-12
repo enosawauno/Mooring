@@ -207,3 +207,13 @@
   border-color: var(--border-glow);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--border-glow) 15%, transparent);
 }
+
+/* 设置变成侧栏一页之后的容器：分组搬进普通卡片，不再需要浮层那层内滚动。 */
+.settings-body {
+  margin-top: 0;
+  overflow: visible;
+}
+
+.settings-card {
+  padding: 18px 20px 8px;
+}
