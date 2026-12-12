@@ -1,7 +1,8 @@
 //! 扫描共享前所有能离线判定的结论：路径拼接、主机归属、共享类型过滤、返回码分类。
 
 use mooring_platform_win::shares::{
-    belongs_to, classify, ipc_path, list, listable, visible_names, ShareError, SCAN_TIMEOUT,
+    belongs_to, classify, classify_enumerate, ipc_path, list, listable, visible_names, ShareError,
+    SCAN_TIMEOUT,
 };
 
 #[test]
@@ -67,6 +68,19 @@ fn a_credential_conflict_is_not_a_wrong_password() {
 fn permission_denied_is_not_reported_as_auth_failure() {
     assert_eq!(classify(5), ShareError::Denied);
     assert_eq!(classify(5).message(), "账号已登录，但没有列出共享的权限");
+}
+
+#[test]
+fn denial_over_an_existing_session_reads_as_a_conflict() {
+    // 已有一条别的会话时，客户端不会再开第二条，回来的是 5。那不是「没权限列共享」，
+    // 是「这台服务器上已经有一套身份」——处置方式完全不同。
+    assert_eq!(classify_enumerate(5, true), ShareError::Conflict);
+    assert_eq!(classify_enumerate(5, false), ShareError::Denied);
+    assert_eq!(
+        classify_enumerate(1326, true),
+        ShareError::AuthRejected,
+        "认证失败不能因为存在旧会话就被改判成冲突"
+    );
 }
 
 #[test]

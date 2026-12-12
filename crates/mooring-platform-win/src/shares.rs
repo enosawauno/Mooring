@@ -87,6 +87,18 @@ pub fn visible_names(rows: &[(String, u32)]) -> Vec<String> {
     names
 }
 
+/// 枚举阶段的返回码翻译成结论。
+///
+/// 原本就有一条到该主机的会话时，「拒绝访问」通常不是权限不足，而是那套会话用的是
+/// 另一套身份——客户端不会再开第二条。判成「没有列举权限」会把人引去查共享权限，
+/// 而那正是最容易被误诊的一类失败。
+pub fn classify_enumerate(rc: u32, existed: bool) -> ShareError {
+    if existed && rc == ACCESS_DENIED {
+        return ShareError::Conflict;
+    }
+    classify(rc)
+}
+
 /// 建连接与枚举共享的返回码翻译成结论。
 pub fn classify(rc: u32) -> ShareError {
     match rc {
@@ -125,25 +137,31 @@ pub fn list(
 /// 真正干活的一轮：查旧连接 → 建会话 → 枚举 → 只拆自己建的。
 fn scan_blocking(host: &str, user: &str, password: &str) -> Result<Vec<String>, ShareError> {
     let ipc = ipc_path(host);
-    let existed = sys::has_connection_to(host);
+    // `None` 表示查不出来。查不出来时既不能断定「原本没有」，也不能断定「原本有」：
+    // 建会话照做（否则扫描永远失败），但不去拆——不知道是谁的会话就不动它。
+    let known = sys::has_connection_to(host);
+    let existed = known == Some(true);
 
     let mut created = false;
+    let mut owned = false;
     if !existed {
         let rc = sys::add_deviceless(&ipc, user, password);
         if rc != 0 {
             return Err(classify(rc));
         }
         created = true;
+        // 只有确认过「原本没有连接」，这条会话才确定是自己建的。
+        owned = known == Some(false);
     }
 
     let result = sys::enumerate(host).map(|rows| visible_names(&rows));
 
     // 原本就有连接时，那条会话可能是资源管理器或别的程序建的；拆它等于替别人断线。
-    if created {
+    if created && owned {
         sys::cancel(&ipc);
     }
 
-    result.map_err(classify)
+    result.map_err(|rc| classify_enumerate(rc, existed))
 }
 
 /// 把一次调用放到线程里，最多等 `timeout`。
@@ -181,6 +199,8 @@ const HOST_UNREACHABLE: u32 = 1232;
 const LOGON_FAILURE: u32 = 1326;
 const ACCOUNT_RESTRICTION: u32 = 1327;
 const RPC_SERVER_UNAVAILABLE: u32 = 1722;
+/// `ERROR_MORE_DATA`：缓冲区装不下全部条目。按需分配时不该出现，出现了就先用这一批。
+const ERROR_MORE_DATA: u32 = 234;
 
 #[cfg(windows)]
 mod sys {
@@ -291,9 +311,9 @@ mod sys {
 
     /// 这台主机上有没有已建立的连接（含 deviceless 的 IPC$）。
     ///
-    /// 查不到时按「没有」处理：那一步失败只可能是本地 API 出了问题，此时再不建会话就
-    /// 什么也做不了。代价是极小概率拆掉别人的 IPC$ 会话，比扫描永远失败更可接受。
-    pub fn has_connection_to(host: &str) -> bool {
+    /// 返回 `None` 表示查不出来。调用方据此决定「建，但不拆」——失败时把「不知道」
+    /// 当成「没有」，会去拆一条可能是别人的会话。
+    pub fn has_connection_to(host: &str) -> Option<bool> {
         let mut buffer: *mut u8 = std::ptr::null_mut();
         let mut read = 0u32;
         let mut total = 0u32;
@@ -309,8 +329,16 @@ mod sys {
                 &mut resume,
             )
         };
-        if rc != 0 || buffer.is_null() {
-            return false;
+        if rc != 0 && rc != super::ERROR_MORE_DATA {
+            if !buffer.is_null() {
+                unsafe {
+                    NetApiBufferFree(buffer as *mut c_void);
+                }
+            }
+            return None;
+        }
+        if buffer.is_null() {
+            return Some(false);
         }
 
         let mut found = false;
@@ -327,7 +355,7 @@ mod sys {
         unsafe {
             NetApiBufferFree(buffer as *mut c_void);
         }
-        found
+        Some(found)
     }
 
     /// 建一条 deviceless 的 IPC$ 会话。返回码由调用方翻译。
@@ -423,8 +451,8 @@ mod sys {
 
     const NOT_SUPPORTED: u32 = 50;
 
-    pub fn has_connection_to(_host: &str) -> bool {
-        false
+    pub fn has_connection_to(_host: &str) -> Option<bool> {
+        Some(false)
     }
 
     pub fn add_deviceless(_remote: &str, _user: &str, _password: &str) -> u32 {
