@@ -126,9 +126,8 @@ impl Platform for WindowsPlatform {
         {
             let host = target.host.to_string();
             let cleared = connect::within(Duration::from_secs(5), move || {
-                sessions::disconnect(&host)
+                shares::cancel_connections_to(&host)
             })
-            .map(|result| result.is_ok())
             .unwrap_or(false);
             if cleared {
                 return connect::mount_at(letter, target.host, target.share, creds, timeout);

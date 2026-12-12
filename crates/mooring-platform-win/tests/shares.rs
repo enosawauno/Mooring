@@ -1,8 +1,8 @@
 //! 扫描共享前所有能离线判定的结论：路径拼接、主机归属、共享类型过滤、返回码分类。
 
 use mooring_platform_win::shares::{
-    belongs_to, classify, classify_enumerate, ipc_path, list, listable, visible_names, ShareError,
-    SCAN_TIMEOUT,
+    belongs_to, cancel_connections_to, classify, classify_enumerate, connection_remotes, ipc_path,
+    list, listable, visible_names, ShareError, SCAN_TIMEOUT,
 };
 
 #[test]
@@ -110,6 +110,19 @@ fn scanning_the_local_machine_uses_the_current_identity() {
             "隐藏共享不该出现在选择列表里：{names:?}"
         );
     }
+}
+
+/// 实机用例：先 `net use \\127.0.0.1\TestRange` 造连接，再跑这条。
+/// 自动断开走的是进程内取消，删完还要复核——报告成功但连接还在是最坏的结果。
+#[test]
+#[ignore = "要连本机 SMB 服务，手动执行"]
+fn cancelling_clears_this_sessions_connections() {
+    let before = connection_remotes("127.0.0.1").expect("应能读出连接表");
+    assert!(!before.is_empty(), "跑之前要先有一条连接");
+    assert!(cancel_connections_to("127.0.0.1"), "取消后复核必须为空");
+    assert!(connection_remotes("127.0.0.1")
+        .unwrap_or_default()
+        .is_empty());
 }
 
 /// 超时必须是个有限值：界面按它显示「扫描中」，`Duration::MAX` 会让界面永远转下去。

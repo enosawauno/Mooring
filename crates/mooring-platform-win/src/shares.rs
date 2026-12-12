@@ -176,6 +176,46 @@ fn within<T: Send + 'static>(
     rx.recv_timeout(timeout).ok()
 }
 
+/// 本会话里到这台主机的连接（远端路径）。读不到返回 `None`。
+///
+/// 只看得见当前登录会话的连接：换一个会话指同一台主机，这里查不到，也不该去动它。
+pub fn connection_remotes(host: &str) -> Option<Vec<String>> {
+    sys::connections().map(|remotes| {
+        remotes
+            .into_iter()
+            .filter(|remote| belongs_to(remote, host))
+            .collect()
+    })
+}
+
+/// 取消本会话里到这台主机的全部连接，并复核确实没了。
+///
+/// 走进程内的 `WNetCancelConnection2W`，不经过 `net use`：后者是另一个进程，
+/// 在两套身份并存时删不掉，还会因为共享名里的非 ASCII 字符出岔子，而它报的
+/// 「没有这个连接」也没法跟「删掉了」区分。复核之后才返回成功——**报告成功但连接还在**，
+/// 正是让上层以为可以重挂、结果又撞一次 1219 的那种假成功。
+pub fn cancel_connections_to(host: &str) -> bool {
+    let Some(remotes) = connection_remotes(host) else {
+        return false;
+    };
+    if remotes.is_empty() {
+        return true;
+    }
+    let mut all_ok = true;
+    for remote in &remotes {
+        if sys::cancel_remote(remote) != 0 {
+            all_ok = false;
+        }
+    }
+    if !all_ok {
+        return false;
+    }
+    match connection_remotes(host) {
+        Some(rest) => rest.is_empty(),
+        None => false,
+    }
+}
+
 // ── 返回码与共享类型 ──────────────────────────────────────────────────
 
 /// `STYPE_DISKTREE`：普通磁盘共享。
@@ -309,11 +349,10 @@ mod sys {
         String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr, len) })
     }
 
-    /// 这台主机上有没有已建立的连接（含 deviceless 的 IPC$）。
+    /// 当前登录会话里的连接（远端路径）。
     ///
-    /// 返回 `None` 表示查不出来。调用方据此决定「建，但不拆」——失败时把「不知道」
-    /// 当成「没有」，会去拆一条可能是别人的会话。
-    pub fn has_connection_to(host: &str) -> Option<bool> {
+    /// 返回 `None` 表示查不出来。把「不知道」当成「没有」，会去拆一条可能是别人的会话。
+    pub fn connections() -> Option<Vec<String>> {
         let mut buffer: *mut u8 = std::ptr::null_mut();
         let mut read = 0u32;
         let mut total = 0u32;
@@ -338,24 +377,33 @@ mod sys {
             return None;
         }
         if buffer.is_null() {
-            return Some(false);
+            return Some(Vec::new());
         }
 
-        let mut found = false;
+        let mut remotes = Vec::with_capacity(read as usize);
         if read > 0 {
             let rows =
                 unsafe { std::slice::from_raw_parts(buffer as *const UseInfo1, read as usize) };
             for row in rows {
-                if super::belongs_to(&from_wide_ptr(row.remote), host) {
-                    found = true;
-                    break;
-                }
+                remotes.push(from_wide_ptr(row.remote));
             }
         }
         unsafe {
             NetApiBufferFree(buffer as *mut c_void);
         }
-        Some(found)
+        Some(remotes)
+    }
+
+    /// 这台主机上有没有已建立的连接（含 deviceless 的 IPC$）。
+    pub fn has_connection_to(host: &str) -> Option<bool> {
+        connections()
+            .map(|remotes| remotes.iter().any(|remote| super::belongs_to(remote, host)))
+    }
+
+    /// 按远端路径取消一条连接。不动注册表里的记住项。
+    pub fn cancel_remote(remote: &str) -> u32 {
+        let name = wide(remote);
+        unsafe { WNetCancelConnection2W(name.as_ptr(), KEEP_PROFILE, FORCE) }
     }
 
     /// 建一条 deviceless 的 IPC$ 会话。返回码由调用方翻译。
@@ -451,8 +499,16 @@ mod sys {
 
     const NOT_SUPPORTED: u32 = 50;
 
+    pub fn connections() -> Option<Vec<String>> {
+        None
+    }
+
     pub fn has_connection_to(_host: &str) -> Option<bool> {
         Some(false)
+    }
+
+    pub fn cancel_remote(_remote: &str) -> u32 {
+        NOT_SUPPORTED
     }
 
     pub fn add_deviceless(_remote: &str, _user: &str, _password: &str) -> u32 {
