@@ -86,6 +86,15 @@ fn run(args: &[String]) -> Result<(), Failure> {
     let text = std::fs::read_to_string(&config_path)
         .map_err(|err| Failure::Run(format!("读不了配置 {config_path}：{err}")))?;
     let config = parse(&text).map_err(|err| Failure::Run(format!("配置有问题：{err}")))?;
+    // 空表不拦语法，但拦「跑巡检」：没有任何目标时这个进程只会空转。
+    if config.targets.is_empty() {
+        return Err(Failure::Run(
+            "配置里没有目标：没有可巡检的东西".to_string(),
+        ));
+    }
+    if !config.targets.iter().any(|target| target.enabled) {
+        return Err(Failure::Run("没有启用的目标".to_string()));
+    }
 
     let state_dir = match state_dir {
         Some(dir) => std::path::PathBuf::from(dir),

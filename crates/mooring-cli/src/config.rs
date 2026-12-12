@@ -67,9 +67,8 @@ pub fn parse(text: &str) -> Result<Config, String> {
             other => return Err(format!("认不出的顶层字段 `{other}`")),
         }
     }
-    if targets.is_empty() {
-        return Err("`targets` 是空的：没有目标就没有可巡检的东西".to_string());
-    }
+    /* 空表是合法配置：删掉最后一条共享之后文件就是这个样子，而界面还要能在这份文件上
+       再加回一条。空表该不该跑巡检是入口的事（见 `mooring run`），不是语法的事。 */
     if let Some(message) = host_user_conflict(&targets) {
         return Err(message);
     }

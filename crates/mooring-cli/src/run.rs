@@ -78,12 +78,8 @@ pub fn plan(config: &Config, state_dir: &Path) -> io::Result<Plan> {
         goals.push(goal);
     }
 
-    if goals.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "没有启用的目标",
-        ));
-    }
+    /* 空计划是合法的：界面在「一条也没加」或「全停用」时照样要能起宿主、
+       把停用项列出来，再让人加回一条。空计划不能跑巡检由入口拦（见 `mooring run`）。 */
 
     // 第一轮就把播种结果写下去：下次启动读的是它，而不是再算一遍。
     intents.save(state_dir)?;

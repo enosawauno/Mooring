@@ -230,9 +230,12 @@ fn duplicate_ids_are_rejected() {
 }
 
 #[test]
-fn an_empty_target_list_is_rejected() {
-    let err = parse(r#"{"targets":[]}"#).expect_err("应当报错");
-    assert!(err.contains("空"), "{err}");
+fn an_empty_target_list_is_allowed_for_editing() {
+    // 删掉最后一条共享之后，配置文件里就是一个空表。这时界面还要能在这份文件上
+    // 加回一条，所以空表是合法语法；「空表不能跑巡检」由 run 入口拦。
+    let config = parse(r#"{"targets":[],"notify":false}"#).expect("空表应当读得出来");
+    assert!(config.targets.is_empty());
+    assert!(!config.notify, "空表不影响其它字段");
 }
 
 #[test]

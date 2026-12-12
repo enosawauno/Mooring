@@ -133,15 +133,18 @@ fn a_target_with_auto_mount_off_keeps_its_intent_and_gets_a_manual_policy() {
     assert!(!plan.policies[0].auto_mount, "自动挂载应当被策略关掉");
 }
 
+/// 全停用不是「坏配置」：准备阶段照样给一份空计划，界面要能列出停用项、再让人启用。
+/// 「空计划不能跑巡检」由 `mooring run` 入口拦，不在准备阶段拦。
 #[test]
-fn a_config_with_everything_disabled_is_a_clear_error() {
+fn a_config_with_everything_disabled_prepares_an_empty_plan() {
     let scratch = Scratch::new("none");
     let config = parse(
         r#"{"targets":[{"id":"a","host":"h","share":"s","mountpoint":"/mnt/a","enabled":false}]}"#,
     )
     .expect("配置应当有效");
-    let err = plan(&config, scratch.path()).expect_err("应当报错");
-    assert!(err.to_string().contains("没有启用"), "{err}");
+    let plan = plan(&config, scratch.path()).expect("全停用也该准备得出来");
+    assert!(plan.goals.is_empty());
+    assert!(plan.policies.is_empty());
 }
 
 #[test]
