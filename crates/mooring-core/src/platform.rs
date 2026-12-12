@@ -207,6 +207,26 @@ pub fn mount_present(entries: &[MountEntry], mountpoint: &Path) -> bool {
     entry_at(entries, mountpoint).is_some()
 }
 
+/// 这个挂载点上是不是**目标那个共享**。
+///
+/// 只比挂载点会把「W: 上挂着旧的 Test」当成「personal_folder 已挂上」：改了共享名之后，
+/// 界面报已系泊、引擎不去重挂，资源管理器里却还是另一个共享——挂载看起来对，内容不是那份。
+/// 远端读不出来时按「在」算：宁可维持现状，也不要因为解不出来把挂着的判成没挂，触发一轮重挂。
+pub fn mount_present_for(
+    entries: &[MountEntry],
+    host: &str,
+    share: &str,
+    mountpoint: &Path,
+) -> bool {
+    let Some(entry) = entry_at(entries, mountpoint) else {
+        return false;
+    };
+    match remote_of(entry) {
+        Some(remote) => remote == (host.to_lowercase(), share.to_lowercase()),
+        None => true,
+    }
+}
+
 /// 挂载点当下的容量。表里没有这条、或这端没读到，都返回 `None`。
 ///
 /// 与 `mount_present` 共用一条匹配规则：两处各写一份，迟早会在软链那条路径上分叉。

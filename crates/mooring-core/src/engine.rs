@@ -373,7 +373,12 @@ fn round<P: Platform>(ctx: &Arc<Ctx<P>>, now: Tick, table: Option<&[MountEntry]>
     let mut sched = lock(&ctx.sched);
     // 先取出来，再可变借用：闭包里不能再借 `sched`。
     let previous = sched.snapshot();
-    let mounts: Vec<_> = sched.goals().iter().map(|g| g.mountpoint.clone()).collect();
+    let goals: Vec<_> = sched
+        .goals()
+        .iter()
+        .map(|goal| (goal.mountpoint.clone(), goal.host.clone(), goal.share.clone()))
+        .collect();
+    let mounts: Vec<_> = goals.iter().map(|(path, _, _)| path.clone()).collect();
     // 容量与「在不在」同源：都来自这一份表。区别是前者整表扫一遍就够，后者要逐目标比。
     // 表读不到时一律传空，让槽位里的旧容量跟着清掉，不拿上一次的数继续画。
     let caps: Vec<_> = mounts
@@ -384,7 +389,13 @@ fn round<P: Platform>(ctx: &Arc<Ctx<P>>, now: Tick, table: Option<&[MountEntry]>
     let mut out = sched.on_table(now, |id| match table {
         // 比较规则走核心层那一份，不要在这里自己写 `==`：内核报的是真实路径，配置里写的
         // 常是软链那一条，直接比会把挂着的卷判成没挂，然后去挂一个已经挂着的挂载点。
-        Some(entries) => platform::mount_present(entries, &mounts[id.0]),
+        // 同时还必须比远端：盘符上挂着**别的共享**不算这个目标已挂。
+        Some(entries) => platform::mount_present_for(
+            entries,
+            &goals[id.0].1,
+            &goals[id.0].2,
+            &goals[id.0].0,
+        ),
         // 表读不到就不敢断言「不在」：那会把全绿判断成全掉，触发一轮重挂。
         None => previous[id.0].mounted,
     });
