@@ -158,6 +158,12 @@ struct Slot {
     last_mount: Option<MountOutcome>,
     /// 启动后还剩几轮短间隔。归零之后完全按配置的间隔走。
     warmup: u32,
+    /// 已经从配置里删掉。
+    ///
+    /// 槽位和 `goals` 里的那一条都留着，序号不动：`TargetId` 就是下标，删中间一条会让
+    /// 后面所有编号前移，在途探针带着旧编号回来时会投到另一条目标身上。留一个空槽
+    /// 只占几行内存，串号会改错别人的状态。
+    retired: bool,
 }
 
 /// 调度器。一个进程一个。
@@ -238,6 +244,7 @@ impl Scheduler {
                     } else {
                         0
                     },
+                    retired: false,
                 }
             })
             .collect();
@@ -285,12 +292,42 @@ impl Scheduler {
         self.slots[id.0].probing || self.slots[id.0].acting
     }
 
+    /// 把一条目标从巡检里摘掉。序号与其它槽位一律不动。
+    ///
+    /// 在途的探针与动作不取消：它们回来时按原编号进 `on_probe` / `on_mount`，
+    /// 那边认得出「已经删了」，直接丢弃（挂载例外，见 `on_mount`）。
+    /// 返回 `false` 表示没有这条，或已经摘过了。
+    pub fn retire(&mut self, id: TargetId) -> bool {
+        let Some(slot) = self.slots.get_mut(id.0) else {
+            return false;
+        };
+        if slot.retired {
+            return false;
+        }
+        slot.retired = true;
+        slot.next_probe = None;
+        true
+    }
+
+    /// 这条是否已经摘掉。越界的编号一律按「已摘掉」算：调用方拿到的旧编号不会
+    /// 因为配置换了而突然指向一条仍然活着的目标。
+    pub fn retired(&self, id: TargetId) -> bool {
+        self.slots.get(id.0).map_or(true, |slot| slot.retired)
+    }
+
+    /// 还在册的目标数。界面与「最后一条」判断都按它，不按 `goals.len()`——
+    /// 后者把摘掉的也算进去。
+    pub fn active(&self) -> usize {
+        self.slots.iter().filter(|slot| !slot.retired).count()
+    }
+
     /// 最早的下一次探针时刻。执行层用它决定睡多久。
     ///
     /// 只算参与巡检的目标：停手与解缆的目标不排探针，否则会在等用户处理时不停建会话。
     pub fn next_wake(&self) -> Option<Tick> {
         self.slots
             .iter()
+            .filter(|slot| !slot.retired)
             .filter(|slot| slot.machine.state().is_polled())
             .filter_map(|slot| slot.next_probe)
             .min()
@@ -301,6 +338,7 @@ impl Scheduler {
         self.slots
             .iter()
             .enumerate()
+            .filter(|(_, slot)| !slot.retired)
             .filter(|(_, slot)| slot.machine.state().is_polled())
             .filter(|(_, slot)| !slot.acting)
             .filter(|(_, slot)| match slot.next_probe {
@@ -319,6 +357,9 @@ impl Scheduler {
     pub fn on_table(&mut self, now: Tick, present: impl Fn(TargetId) -> bool) -> Vec<Command> {
         let mut out = Vec::new();
         for index in 0..self.slots.len() {
+            if self.slots[index].retired {
+                continue;
+            }
             let id = TargetId(index);
             let seen = present(id);
             let was = self.slots[index].mounted;
@@ -377,6 +418,13 @@ impl Scheduler {
 
     /// 探针回来了。
     pub fn on_probe(&mut self, now: Tick, id: TargetId, outcome: ProbeOutcome) -> Vec<Command> {
+        if self.retired(id) {
+            // 删掉之后才回来的：只把在途标记收掉，结论与缓存都不再更新。
+            if let Some(slot) = self.slots.get_mut(id.0) {
+                slot.probing = false;
+            }
+            return Vec::new();
+        }
         if let Some(slot) = self.slots.get_mut(id.0) {
             slot.probing = false;
         }
@@ -398,6 +446,9 @@ impl Scheduler {
         outcome: ProbeOutcome,
         millis: u64,
     ) -> Vec<Command> {
+        if self.retired(id) {
+            return self.on_probe(now, id, outcome);
+        }
         if let Some(slot) = self.slots.get_mut(id.0) {
             slot.last_ms = Some(millis);
         }
@@ -406,6 +457,17 @@ impl Scheduler {
 
     /// 挂载回来了。`Ok` 只是「命令报成功」，验证探针由状态机随后发出。
     pub fn on_mount(&mut self, now: Tick, id: TargetId, outcome: MountOutcome) -> Vec<Command> {
+        if self.retired(id) {
+            self.slots[id.0].acting = false;
+            /* 删除之后才挂上的卷：删除那一步已经卸过一次，这里再拆一次。
+               不这么做，一条在删除瞬间正在进行的挂载会在之后把卷建起来，界面里没有它，
+               访达里却有——正是「删了还在」的另一种写法。失败就不是卷，不必动。 */
+            return if outcome == MountOutcome::Ok {
+                vec![Command::Teardown(id)]
+            } else {
+                Vec::new()
+            };
+        }
         self.slots[id.0].acting = false;
         let mounted = outcome == MountOutcome::Ok;
         self.slots[id.0].last_mount = Some(outcome.clone());
@@ -417,6 +479,10 @@ impl Scheduler {
 
     /// 清障回来了。超时与失败一律算没清掉：目标没达成，不能报成功。
     pub fn on_teardown(&mut self, now: Tick, id: TargetId, outcome: UnmountOutcome) -> Vec<Command> {
+        if self.retired(id) {
+            self.slots[id.0].acting = false;
+            return Vec::new();
+        }
         self.slots[id.0].acting = false;
         if outcome.is_success() {
             self.slots[id.0].mounted = false;
@@ -447,7 +513,8 @@ impl Scheduler {
         }
         let mut touched = false;
         for index in 0..self.slots.len() {
-            if !self.slots[index].machine.state().is_polled()
+            if self.slots[index].retired
+                || !self.slots[index].machine.state().is_polled()
                 || self.slots[index].probing
                 || self.slots[index].acting
             {
@@ -482,6 +549,7 @@ impl Scheduler {
         self.goals
             .iter()
             .zip(&self.slots)
+            .filter(|(_, slot)| !slot.retired)
             .map(|(goal, slot)| MountFact {
                 host: goal.host.clone(),
                 share: goal.share.clone(),
@@ -492,18 +560,27 @@ impl Scheduler {
     }
 
     /// 各目标此刻停在哪，按 `(主机, 共享)` 对齐。换引擎时带过去用，界面不读它。
-    pub fn states(&self) -> Vec<(String, String, State)> {        self.goals
+    ///
+    /// 摘掉的目标不再带过去：换引擎的调用方按这张表恢复「上次停在哪」，
+    /// 里面不该出现一条已经删掉的共享。
+    pub fn states(&self) -> Vec<(String, String, State)> {
+        self.goals
             .iter()
             .zip(&self.slots)
+            .filter(|(_, slot)| !slot.retired)
             .map(|(goal, slot)| (goal.host.clone(), goal.share.clone(), slot.machine.state()))
             .collect()
     }
 
     /// 给界面看的一份快照。只读，不触发任何探测。
+    ///
+    /// 摘掉的目标不出现在里面。带上 `id`：宿主按下标把这条对回配置，
+    /// 中间挖空一个槽位时后面的行不会整体错位。
     pub fn snapshot(&self) -> Vec<Entry> {
         self.slots
             .iter()
             .enumerate()
+            .filter(|(_, slot)| !slot.retired)
             .map(|(index, slot)| Entry {
                 id: TargetId(index),
                 state: slot.machine.state(),
@@ -569,6 +646,9 @@ impl Scheduler {
         mounted: bool,
         now: Tick,
     ) -> Vec<Command> {
+        if self.retired(id) {
+            return Vec::new();
+        }
         // 界面要回答「为什么不通」。状态只有一个词，原因得单独留一份，否则面板上只能写
         // 「脱缆」三个字，用户还得自己猜是名字解析、端口还是凭据。
         self.slots[id.0].last = Some(outcome);
@@ -587,6 +667,10 @@ impl Scheduler {
 
     /// 投事件、翻指令、更新下一次探针时刻。三条路径共用，免得有一处漏掉时间。
     fn apply(&mut self, id: TargetId, event: Event, now: Tick) -> Vec<Command> {
+        if self.retired(id) {
+            // 删掉的目标不再产生任何动作：在途事件、系统广播、用户点击都到此为止。
+            return Vec::new();
+        }
         let outcome = self.slots[id.0].machine.apply(event);
         let mut out = Vec::new();
 

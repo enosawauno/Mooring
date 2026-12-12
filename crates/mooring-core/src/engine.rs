@@ -195,9 +195,26 @@ impl<P: Platform + 'static> Engine<P> {
         }
     }
 
-    /// 界面用：一份快照，不触发探测。
+    /// 界面用：一份快照，不触发探测。已删除的目标不在里面。
     pub fn snapshot(&self) -> Vec<Entry> {
         lock(&self.ctx.sched).snapshot()
+    }
+
+    /// 把一条目标从巡检里摘掉，其余目标的状态、计时、探测曲线一律不动。
+    ///
+    /// 直接改调度器、不走消息队列：配置里那条已经删了，排队等主循环的这段时间里
+    /// 不该再为它建一次会话。在途结果按原编号回来时由调度器自己丢弃。
+    pub fn retire(&self, id: TargetId) -> bool {
+        lock(&self.ctx.sched).retire(id)
+    }
+
+    pub fn retired(&self, id: TargetId) -> bool {
+        lock(&self.ctx.sched).retired(id)
+    }
+
+    /// 还在册的目标数（不含已删除）。
+    pub fn active(&self) -> usize {
+        lock(&self.ctx.sched).active()
     }
 
     /// 各目标此刻停在哪。换引擎时带过去，免得好好的目标先闪一下红。

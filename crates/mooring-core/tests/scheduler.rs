@@ -647,3 +647,76 @@ fn an_auth_rejection_keeps_its_own_delay_during_warmup() {
         / 1000;
     assert_eq!(gap, 60, "认证失败的头一档是 60 秒，实际 {gap}");
 }
+
+// ── 删除一条，别的照旧 ──────────────────────────────────────────────
+//
+// 换引擎会让剩下每个目标重新探一遍、曲线清零、编号全部重排。删除只该少一行，
+// 其余目标的编号、计数、探期都不能动；在途结果回来时也不能串到别人身上。
+
+#[test]
+fn retiring_a_target_drops_only_that_row() {
+    let mut sched = two_mounted();
+    sched.tick(Tick::ZERO);
+    sched.on_probe(secs(1), TargetId(0), ProbeOutcome::Ok);
+    sched.on_probe(secs(1), TargetId(1), ProbeOutcome::Ok);
+    let before = {
+        let row = &sched.snapshot()[1];
+        (row.probes, row.state, row.next_probe)
+    };
+
+    assert!(sched.retire(TargetId(0)), "第一次摘该成功");
+
+    let rows = sched.snapshot();
+    assert_eq!(rows.len(), 1, "只该少一条");
+    assert_eq!(rows[0].id, TargetId(1), "编号不压缩，剩下那条还是 1");
+    assert_eq!(
+        (rows[0].probes, rows[0].state, rows[0].next_probe),
+        before,
+        "别的目标不该被重新计数或重排探期"
+    );
+    assert_eq!(sched.active(), 1);
+    assert_eq!(sched.facts().len(), 1, "对外挂载清单里也不该再有它");
+    assert_eq!(sched.states().len(), 1, "换引擎时不该把已删的带过去");
+}
+
+#[test]
+fn a_retired_target_is_never_probed_again() {
+    let mut sched = two_goals();
+    assert!(sched.retire(TargetId(0)));
+    let commands = sched.tick(Tick::ZERO);
+    assert_eq!(probed(&commands), vec![1], "只探剩下那条");
+    assert_eq!(sched.next_probe(TargetId(0)), None, "不再排探期");
+    assert!(!sched.retire(TargetId(0)), "重复摘不该再成功");
+}
+
+#[test]
+fn a_probe_that_lands_after_retirement_is_dropped() {
+    let mut sched = two_goals();
+    sched.tick(Tick::ZERO);
+    sched.retire(TargetId(0));
+
+    let commands = sched.on_probe(secs(1), TargetId(0), ProbeOutcome::Ok);
+    assert!(commands.is_empty(), "删掉的目标不该再产生动作");
+    assert_eq!(sched.state(TargetId(0)), State::Adrift, "状态不该被改");
+    assert!(
+        sched.snapshot().iter().all(|row| row.id != TargetId(0)),
+        "更不该因为一个迟到的探针又冒出来"
+    );
+}
+
+#[test]
+fn a_mount_that_lands_after_retirement_is_torn_down() {
+    let mut sched = two_goals();
+    sched.retire(TargetId(1));
+
+    // 删除时正在进行的挂载在删除之后才成功：卷会被建起来，必须再拆一次。
+    let commands = sched.on_mount(secs(1), TargetId(1), MountOutcome::Ok);
+    assert!(
+        matches!(commands.as_slice(), [Command::Teardown(id)] if *id == TargetId(1)),
+        "迟到的挂载必须补一次拆卸：{commands:?}"
+    );
+    // 失败的那次根本没建出卷，不必动。
+    assert!(sched
+        .on_mount(secs(2), TargetId(1), MountOutcome::Other("busy".into()))
+        .is_empty());
+}
