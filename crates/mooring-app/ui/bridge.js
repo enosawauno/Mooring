@@ -260,9 +260,12 @@ function subFor(target) {
   }
   switch (target.state) {
     case "moored":
-      return target.last_ms === null || target.last_ms === undefined
+      /* 只认 `latency` 一个字段：真实快照与演示数据都写它。
+         曾经这里读 `last_ms`，而 liveModel 组装条目时只给了 `latency`——
+         真实应用里副行永远是「等待下一次探测」，演示页因为有 last_ms 反而正常。 */
+      return target.latency === null || target.latency === undefined
         ? "等待下一次探测"
-        : `延迟 ${target.last_ms} ms`;
+        : `延迟 ${target.latency} ms`;
     case "adrift": {
       const tail =
         target.next === null || target.next === undefined
@@ -355,6 +358,7 @@ function liveModel(snap, selected) {
         t.total_bytes === null || t.total_bytes === undefined || t.free_bytes === null || t.free_bytes === undefined
           ? null
           : { total: t.total_bytes, used: Math.max(0, t.total_bytes - t.free_bytes) },
+      // 延迟只保留这一个字段：副行、读数与诊断页都读它，别再另开一个同义键。
       latency: t.last_ms,
       latencyText: latency.text,
       latencyUnit: latency.unit,
@@ -418,8 +422,6 @@ function demoModel(selected) {
       last: raw.last === undefined ? null : raw.last,
       lastMount: raw.lastMount === undefined ? null : raw.lastMount,
       mounted: raw.mounted === true,
-      // 真实模型里延迟的字段名是 last_ms；副行文案按这个名字取。
-      last_ms: raw.latency === undefined ? null : raw.latency,
       series: raw.series,
       interval: 15,
       autoMount: raw.autoMount,
