@@ -150,7 +150,22 @@ impl Platform for WindowsPlatform {
     /// 两步都要：映射表知道远端是谁，连接表知道它现在还通不通。只读前者会把「只剩记住项」
     /// 的条目当成挂载，于是一排打不开的盘符在界面上显示为正常。
     fn list_mounts(&self) -> Option<Vec<MountEntry>> {
-        mappings::read().map(|rows| connect::retain_connected(rows, connect::is_connected))
+        let mut rows = connect::retain_connected(mappings::read()?, connect::is_connected);
+        // 补读：升级前就挂着的盘没有挂载动作可依附，缓存里自然是空的。这里每个盘符
+        // 每进程只补一次（`claim_attempt`），最坏情况下这一轮多花一次 2 秒上限；
+        // 之后再没有缓存就等下一次真挂载，绝不按秒去问。
+        for entry in rows.iter_mut() {
+            let Some(letter) = connect::letter_of(&entry.mountpoint) else {
+                continue;
+            };
+            if entry.capacity.is_none() && capacity::claim_attempt(letter) {
+                capacity::refresh(letter, capacity::TIMEOUT);
+            }
+            if entry.capacity.is_none() {
+                entry.capacity = capacity::cached(letter);
+            }
+        }
+        Some(rows)
     }
 
     /// 未接。Windows 上还没有不打扰用户的接口变化来源，如实报关闭，让调用方退化为纯轮询。

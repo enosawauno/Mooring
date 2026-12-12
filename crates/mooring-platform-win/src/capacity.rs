@@ -8,7 +8,7 @@
 //! 代价写在明处：数值停在上一次挂载；不是本程序挂的盘没有值，界面因此不画容量环。
 //! 两者都不参与状态判定。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -21,6 +21,23 @@ pub const TIMEOUT: Duration = Duration::from_secs(2);
 fn cache() -> &'static Mutex<HashMap<char, Capacity>> {
     static CACHE: OnceLock<Mutex<HashMap<char, Capacity>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn attempts() -> &'static Mutex<HashSet<char>> {
+    static ATTEMPTS: OnceLock<Mutex<HashSet<char>>> = OnceLock::new();
+    ATTEMPTS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// 这个盘符本次进程里还该不该补读一次。
+///
+/// 补读只针对「已经挂着、但本程序没挂过」的盘（升级前就存在的映射）。这类盘没有
+/// 挂载动作可依附，只能在读表时补一次；每盘每进程一次是它的上限——失败就等下一次
+/// 真挂载，不能让每秒一次的读表反复去问一台可能是僵尸的服务器。
+pub fn claim_attempt(letter: char) -> bool {
+    attempts()
+        .lock()
+        .map(|mut seen| seen.insert(letter))
+        .unwrap_or(false)
 }
 
 /// 已缓存的容量。读表走这里，不发起任何 I/O。
