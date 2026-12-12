@@ -93,18 +93,57 @@ mod tests {
 
     /// 挂载点放在临时目录里：这里会真调一次 `umount -f`，不能指向任何真实卷。
     fn config_with_mount(dir: &Path, mount: &Path) -> PathBuf {
-        std::fs::create_dir_all(mount).expect("建不出挂载点");
+        // 盘符不在文件系统里：`K:` 不是能 mkdir 的目录。
+        if !is_drive(mount) {
+            std::fs::create_dir_all(mount).expect("建不出挂载点");
+        }
         let path = dir.join("mooring.json");
-        let body = format!(
-            r#"{{"targets":[{{"id":"nas","host":"nas.lan","share":"media","mountpoint":"{}","username":"u","interval":15,"enabled":true,"intent":"mounted","auto_mount":false}}]}}"#,
-            mount.display()
-        );
+        // 交给 serde 拼，不手写模板：Windows 路径里的反斜杠在 JSON 里是转义符，
+        // 直接塞进 `"{}"` 会写出一份解析不了的文件——目标全丢，后面每条断言都跟着假失败。
+        let body = serde_json::json!({
+            "targets": [{
+                "id": "nas",
+                "host": "nas.lan",
+                "share": "media",
+                "mountpoint": mount.display().to_string(),
+                "username": "u",
+                "interval": 15,
+                "enabled": true,
+                "intent": "mounted",
+                "auto_mount": false
+            }]
+        })
+        .to_string();
         std::fs::write(&path, body).expect("写不进配置");
         path
     }
 
     fn host_at(path: PathBuf, dir: &Path) -> Host {
         Host::open(path, dir.to_path_buf())
+    }
+
+    /// `K:` 这种两字符写法是盘符，不是目录。
+    fn is_drive(path: &Path) -> bool {
+        let text = path.to_string_lossy();
+        text.len() == 2 && text.ends_with(':')
+    }
+
+    /// 该拿什么当挂载点。
+    ///
+    /// 这一端是目录；Windows 端挂载点就是一个字母。字母不能随手挑：用例会真调一次卸载，
+    /// 挑到别人占着的字母就是替用户断一条连接，所以只取没人用的那个。
+    fn idle_mountpoint(dir: &Path) -> PathBuf {
+        #[cfg(windows)]
+        {
+            ('K'..='Z')
+                .find(|letter| !mooring_platform_win::connect::is_taken(*letter))
+                .map(|letter| PathBuf::from(format!("{letter}:")))
+                .expect("没有空闲盘符，用例没法在不碰别人连接的前提下验卸载")
+        }
+        #[cfg(not(windows))]
+        {
+            dir.join("mount")
+        }
     }
 
     /// SAFETY(测试自建的临时目录：路径由 temp_dir 与进程号拼出，删的只可能是它)
@@ -169,10 +208,10 @@ mod tests {
     #[test]
     fn removing_a_path_that_is_not_mounted_raises_no_warning() {
         let dir = scratch("idle");
-        let mount = dir.join("mount");
+        let mount = idle_mountpoint(&dir);
         let path = config_with_mount(&dir, &mount);
         let host = host_at(path, &dir);
-        // 真跑一次 `umount -f`：临时目录不是挂载，报 not currently mounted，按「已经不在」算。
+        // 真跑一次卸载：临时目录不是挂载、空闲盘符上也没有连接，按「已经不在」算。
         let warning = host.remove("nas").expect("删得掉");
         assert!(warning.is_none(), "没挂着的路径不该报「卷还在」：{warning:?}");
         cleanup(&dir);
@@ -187,14 +226,34 @@ mod tests {
         std::fs::create_dir_all(&first).expect("建不出挂载点");
         std::fs::create_dir_all(&second).expect("建不出挂载点");
         let path = dir.join("mooring.json");
-        let body = format!(
-            r#"{{"targets":[
-                {{"id":"a","host":"nas.lan","share":"one","mountpoint":"{}","username":"u","interval":3600,"enabled":true,"intent":"mounted","auto_mount":false}},
-                {{"id":"b","host":"nas.lan","share":"two","mountpoint":"{}","username":"u","interval":3600,"enabled":true,"intent":"mounted","auto_mount":false}}
-            ]}}"#,
-            first.display(),
-            second.display()
-        );
+        // 同一处坑：路径进 JSON 必须转义，手写模板在 Windows 上会写出坏文件。
+        let body = serde_json::json!({
+            "targets": [
+                {
+                    "id": "a",
+                    "host": "nas.lan",
+                    "share": "one",
+                    "mountpoint": first.display().to_string(),
+                    "username": "u",
+                    "interval": 3600,
+                    "enabled": true,
+                    "intent": "mounted",
+                    "auto_mount": false
+                },
+                {
+                    "id": "b",
+                    "host": "nas.lan",
+                    "share": "two",
+                    "mountpoint": second.display().to_string(),
+                    "username": "u",
+                    "interval": 3600,
+                    "enabled": true,
+                    "intent": "mounted",
+                    "auto_mount": false
+                }
+            ]
+        })
+        .to_string();
         std::fs::write(&path, body).expect("写不进配置");
         let host = host_at(path, &dir);
 
