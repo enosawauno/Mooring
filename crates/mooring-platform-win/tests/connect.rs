@@ -12,7 +12,7 @@ use std::path::Path;
 use mooring_core::{MountEntry, MountOutcome, UnmountOutcome};
 use mooring_platform_win::connect::{
     bit_taken, classify_cancel, classify_connect, is_connected, letter_of, occupancy, plan_mount,
-    retain_connected, same_remote, split_letters, unc, Occupancy,
+    plan_mount_for, retain_connected, same_remote, same_remote_for, split_letters, unc, Occupancy,
 };
 
 // ── 盘符解析 ──────────────────────────────────────────────────────────
@@ -453,3 +453,63 @@ fn refuses_a_letter_that_already_holds_another_share() {
     );
 }
 
+
+// ── 服务器别名 ────────────────────────────────────────────────────────
+
+#[test]
+fn a_share_reached_under_the_servers_other_name_is_still_ours() {
+    let remote = r"\\NAS-59F\docker";
+    assert!(same_remote_for(remote, "192.0.2.10", "docker", Some("NAS-59F")));
+    assert!(
+        !same_remote_for(remote, "192.0.2.10", "docker", None),
+        "没有别名时只能按字面认"
+    );
+    assert!(
+        !same_remote_for(remote, "192.0.2.10", "other", Some("NAS-59F")),
+        "共享名对不上不算同一条"
+    );
+    assert!(
+        !same_remote_for(remote, "192.0.2.11", "docker", None),
+        "另一台服务器不能认成自己的"
+    );
+    assert!(
+        !same_remote_for(r"\\OTHER\docker", "192.0.2.10", "docker", Some("NAS-59F")),
+        "服务器名既不是 IP 也不是它的反查名，就不算"
+    );
+}
+
+#[test]
+fn a_letter_connected_through_the_alias_is_not_dirty() {
+    // 配置写 IP、盘符上连着机器名：客户端当两条会话，用户看到的是同一条共享。
+    // 判成「别人的」就会永远停在「挂载点非空」，每次启动都要人点一下。
+    let alias = Some("NAS-59F");
+    assert_eq!(
+        plan_mount_for(
+            &Occupancy::Connected(r"\\NAS-59F\docker".into()),
+            "192.0.2.10",
+            "docker",
+            alias
+        ),
+        Some(MountOutcome::Ok)
+    );
+    assert_eq!(
+        plan_mount_for(
+            &Occupancy::Remembered(r"\\NAS-59F\docker".into()),
+            "192.0.2.10",
+            "docker",
+            alias
+        ),
+        None,
+        "记住项是同一条，可以直接重连"
+    );
+    assert_eq!(
+        plan_mount_for(
+            &Occupancy::Connected(r"\\NAS-59F\other".into()),
+            "192.0.2.10",
+            "docker",
+            alias
+        ),
+        Some(MountOutcome::MountpointDirty),
+        "盘符上是别的共享，仍然不能盖"
+    );
+}

@@ -15,6 +15,7 @@ pub mod identity;
 pub mod mappings;
 pub mod negotiate;
 pub mod process;
+pub mod session;
 pub mod sessions;
 pub mod shares;
 pub mod watch;
@@ -98,7 +99,9 @@ impl Platform for WindowsPlatform {
         // 只接管这一种情形——别的服务器的共享可能是人自己挂的，不能替人拆。
         if matches!(outcome, MountOutcome::MountpointDirty) {
             if let Some(remote) = connect::remote_at(letter) {
-                if connect::same_host_other_share(&remote, target.host, target.share) {
+                let alias = connect::reverse_name(target.host);
+                if connect::same_host_other_share(&remote, target.host, target.share, alias.as_deref())
+                {
                     let _ = connect::within(Duration::from_secs(5), move || {
                         connect::unmount_at(letter, Duration::from_secs(5))
                     });
@@ -112,94 +115,6 @@ impl Platform for WindowsPlatform {
                     connect::notify_shell(letter, true);
                     return retry;
                 }
-            }
-        }
-        if !matches!(outcome, MountOutcome::CredentialConflict) {
-            return outcome;
-        }
-
-        // 1219 有两种：占用会话是另一个账号（断哪条不能替人做主），
-        // 和占用会话就是配置里这个账号——后者只是客户端拿两套凭据对象比出了差异，
-        // 再去点「断开旧连接」纯属替客户端擦屁股。确认账号相同后，
-        // 不带凭据再挂一次：那次调用会复用现有会话，不会再建第二套身份。
-        let Some((user, _)) = creds.as_ref() else {
-            return outcome;
-        };
-        let host = target.host.to_string();
-        let occupying = connect::within(Duration::from_secs(5), move || {
-            sessions::users(&host)
-        })
-        .unwrap_or_default();
-        #[cfg(debug_assertions)]
-        trace_1219(
-            target.host,
-            user,
-            &occupying,
-            &shares::connection_remotes(target.host),
-            None,
-            "",
-        );
-        if occupying
-            .iter()
-            .any(|name| sessions::same_account(name, user))
-        {
-            return connect::mount_at(letter, target.host, target.share, None, timeout);
-        }
-
-        // 客户端的凭据表按名字建条目：IP 与机器名是两条独立会话。占用者只占了 IP 那条时，
-        // 换成反查到的机器名再挂一次即可，凭据仍按原主机取——不改配置、不重输密码、不重启。
-        if let Some(alias) = connect::reverse_name(target.host) {
-            let outcome = connect::mount_at(letter, &alias, target.share, creds.clone(), timeout);
-            #[cfg(debug_assertions)]
-            trace_1219(
-                target.host,
-                user,
-                &occupying,
-                &shares::connection_remotes(target.host),
-                None,
-                &format!("alias={alias} retry={outcome:?}"),
-            );
-            if !matches!(outcome, MountOutcome::CredentialConflict) {
-                return outcome;
-            }
-        }
-
-        // 占用身份是本机账号（`<机器名>\<用户>`）时没有选择余地：本机身份只来自
-        // 「没给凭据时系统拿当前登录身份去连」，它不是服务器上的账号，占着就永远挂不上。
-        // 断开它不会带走任何人故意建立的服务器会话——那种身份这里一律不动，仍由人工处理。
-        let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
-        if occupying
-            .iter()
-            .any(|name| sessions::is_local_identity(name, &computer))
-        {
-            let host = target.host.to_string();
-            let cleared = connect::within(Duration::from_secs(5), move || {
-                shares::cancel_connections_to(&host)
-            });
-            #[cfg(debug_assertions)]
-            trace_1219(
-                target.host,
-                user,
-                &occupying,
-                &shares::connection_remotes(target.host),
-                cleared.as_ref(),
-                "",
-            );
-            if let Some(Ok(())) = cleared {
-                // 取消连接与系统真正收走那条 SMB 会话之间有时间差：紧接着重挂可能还撞一次。
-                // 等一下再试，仍不行就把结论交回去，不无限等。
-                std::thread::sleep(Duration::from_millis(1200));
-                let retry = connect::mount_at(letter, target.host, target.share, creds.clone(), timeout);
-                #[cfg(debug_assertions)]
-                trace_1219(
-                    target.host,
-                    user,
-                    &occupying,
-                    &shares::connection_remotes(target.host),
-                    None,
-                    &format!("retry={retry:?}"),
-                );
-                return retry;
             }
         }
         outcome
@@ -228,36 +143,3 @@ impl Platform for WindowsPlatform {
     }
 }
 
-/// 1219 现场的诊断记录：占用身份、本会话能看到哪些连接、是否拆成功。
-///
-/// 只在调试构建里写临时文件。这几种失败在界面上长得一模一样（都是一句 1219），
-/// 不落到文件里就没法回答「到底卡在读身份、拆连接，还是拆完还是冲突」。
-#[cfg(debug_assertions)]
-fn trace_1219(
-    host: &str,
-    user: &str,
-    occupying: &[String],
-    remotes: &Option<Vec<String>>,
-    cleared: Option<&Result<(), String>>,
-    note: &str,
-) {
-    use std::io::Write;
-    let path = std::env::temp_dir().join("mooring-1219.log");
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
-        let _ = writeln!(
-            file,
-            "host={host} user={user} computer={computer} occupying={occupying:?} \
-             locals={:?} remotes={remotes:?} cleared={cleared:?} note={note}",
-            shares::connections()
-                .unwrap_or_default()
-                .iter()
-                .map(|row| (row.local.clone(), row.remote.clone()))
-                .collect::<Vec<_>>()
-        );
-    }
-}

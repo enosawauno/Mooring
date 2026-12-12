@@ -93,6 +93,56 @@ pub fn same_remote(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
+/// 两个服务器名是不是同一台。
+///
+/// 客户端按名字建会话和映射：`192.0.2.10` 与反查出来的 `NAS-59F` 是两条
+/// 独立条目。判断「盘符上这条是不是我们自己挂的」必须把两个名字认成同一台，否则
+/// 同一条连接换个写法就被判成别人占的，每次启动都停在「挂载点非空」。
+///
+/// 反查由调用方做一次传进来：这里只做纯比较，不碰网络，测试才不依赖 DNS。
+pub fn same_server(server: &str, host: &str, alias: Option<&str>) -> bool {
+    let server = server.trim();
+    let host = host.trim();
+    server.eq_ignore_ascii_case(host)
+        || alias.map_or(false, |name| server.eq_ignore_ascii_case(name.trim()))
+}
+
+/// 盘符上这条远端是不是「同一台服务器上的同一个共享」，允许服务器用另一个名字。
+pub fn same_remote_for(remote: &str, host: &str, share: &str, alias: Option<&str>) -> bool {
+    let Some((server, mounted)) = crate::sessions::split_remote(remote) else {
+        return false;
+    };
+    mounted.eq_ignore_ascii_case(share.trim()) && same_server(&server, host, alias)
+}
+
+/// 与 [`plan_mount`] 相同，但把服务器别名算进「同一条」。
+pub fn plan_mount_for(
+    occ: &Occupancy,
+    host: &str,
+    share: &str,
+    alias: Option<&str>,
+) -> Option<MountOutcome> {
+    let ours = |remote: &str| same_remote_for(remote, host, share, alias);
+    match occ {
+        Occupancy::Free => None,
+        Occupancy::LocalVolume => Some(MountOutcome::MountpointDirty),
+        // 已是目标状态。上层挂完必须再探一次，这里不假装验证过。
+        Occupancy::Connected(remote) => Some(if ours(remote) {
+            MountOutcome::Ok
+        } else {
+            MountOutcome::MountpointDirty
+        }),
+        // 只剩记住项时可以直接重连，不必先删记住项，也就用不着写注册表。
+        Occupancy::Remembered(remote) => {
+            if ours(remote) {
+                None
+            } else {
+                Some(MountOutcome::MountpointDirty)
+            }
+        }
+    }
+}
+
 /// 判定盘符被什么占着。
 ///
 /// 位图来自 `GetLogicalDrives`，只能反映「有本地设备」的字母；**记住项不占位图**，
@@ -331,11 +381,16 @@ pub fn notify_shell(letter: char, added: bool) {
 ///
 /// 只认这一种：改了共享名（`Test` → `personal_folder`）之后，盘符上还留着旧共享的连接。
 /// 别的服务器的共享可能是人自己挂的，不能替人拆，所以那种情况一律不接管。
-pub fn same_host_other_share(remote: &str, host: &str, share: &str) -> bool {
+pub fn same_host_other_share(
+    remote: &str,
+    host: &str,
+    share: &str,
+    alias: Option<&str>,
+) -> bool {
     let Some((server, mounted)) = crate::sessions::split_remote(remote) else {
         return false;
     };
-    if !server.eq_ignore_ascii_case(host.trim()) {
+    if !same_server(&server, host, alias) {
         return false;
     }
     !mounted.eq_ignore_ascii_case(share.trim())
@@ -388,29 +443,36 @@ pub fn mount_at(
     creds: Option<(String, String)>,
     timeout: Duration,
 ) -> MountOutcome {
-    let Some(want) = unc(host, share) else {
-        return MountOutcome::Other(format!("共享路径拼不出来：{host}/{share}"));
-    };
+    let alias = reverse_name(host);
 
     let (rc, remote) = sys::get_connection(letter);
     let occ = occupancy(sys::logical_drives(), letter, rc, &remote);
-    if let Some(outcome) = plan_mount(&occ, &want) {
+    if let Some(outcome) = plan_mount_for(&occ, host, share, alias.as_deref()) {
         return outcome;
     }
 
+    // 先把身份铺好，再挂共享：共享这一步不带凭据，只能复用刚建的那条会话。
+    let name = match crate::session::ensure(host, share, creds.as_ref(), timeout) {
+        Ok(name) => name,
+        Err(outcome) => return outcome,
+    };
+    let Some(want) = unc(&name, share) else {
+        return MountOutcome::Other(format!("共享路径拼不出来：{name}/{share}"));
+    };
+
     let target = want.clone();
-    match within(timeout, move || {
-        let pair = creds
-            .as_ref()
-            .map(|(user, secret)| (user.as_str(), secret.as_str()));
-        sys::add_connection(letter, &target, pair)
-    }) {
+    match within(timeout, move || sys::add_connection(letter, &target, None)) {
         // 到点没回来：连接建没建成不知道，当成失败让上层去读表。单独记成超时，
         // 日志里才分得清是服务器不回还是别的错。
         None => MountOutcome::Timeout,
         Some(code) => {
             // 预检与建连接之间可能被别人抢走，85 就是那一刻的样子。
-            if code == ALREADY_ASSIGNED && same_remote(&sys::get_connection(letter).1, &want) {
+            // 抢到的若是同一台的另一个名字，也算已经到位。
+            let landed = sys::get_connection(letter).1;
+            if code == ALREADY_ASSIGNED
+                && (same_remote(&landed, &want)
+                    || same_remote_for(&landed, host, share, alias.as_deref()))
+            {
                 return MountOutcome::Ok;
             }
             let outcome = classify_connect(code);
@@ -420,6 +482,16 @@ pub fn mount_at(
             outcome
         }
     }
+}
+
+/// 不带盘符地建一条会话（远端给 `\\server\share`）。
+///
+/// 之后挂共享时不再传凭据：客户端只有一个身份可复用，也就不会拿两套凭据对象比出 1219。
+pub(crate) fn open_session(remote: &str, creds: Option<(String, String)>) -> u32 {
+    let pair = creds
+        .as_ref()
+        .map(|(user, secret)| (user.as_str(), secret.as_str()));
+    sys::add_session(remote, pair)
 }
 
 /// 断掉指定盘符上的连接。
@@ -584,6 +656,15 @@ mod sys {
     /// 不带交互标志：需要凭据时由系统直接拒绝，不会弹出账号密码对话框把调用挂在那里。
     pub fn add_connection(letter: char, remote: &str, creds: Option<(&str, &str)>) -> u32 {
         let local = wide(&format!("{}:", letter));
+        add_resource(Some(&local), remote, creds)
+    }
+
+    /// 建一条不带盘符的会话。`local` 传空，连接表里仍能看到它（远端路径做句柄）。
+    pub fn add_session(remote: &str, creds: Option<(&str, &str)>) -> u32 {
+        add_resource(None, remote, creds)
+    }
+
+    fn add_resource(local: Option<&Vec<u16>>, remote: &str, creds: Option<(&str, &str)>) -> u32 {
         let target = wide(remote);
         let user = creds.map(|(name, _)| wide(name));
         let pass = creds.map(|(_, secret)| wide(secret));
@@ -592,7 +673,7 @@ mod sys {
             kind: RESOURCETYPE_DISK,
             display_type: 0,
             usage: 0,
-            local: local.as_ptr(),
+            local: local.map_or(std::ptr::null(), |name| name.as_ptr()),
             remote: target.as_ptr(),
             comment: std::ptr::null(),
             provider: std::ptr::null(),
@@ -624,6 +705,10 @@ mod sys {
     }
 
     pub fn add_connection(_letter: char, _remote: &str, _creds: Option<(&str, &str)>) -> u32 {
+        NOT_SUPPORTED
+    }
+
+    pub fn add_session(_remote: &str, _creds: Option<(&str, &str)>) -> u32 {
         NOT_SUPPORTED
     }
 

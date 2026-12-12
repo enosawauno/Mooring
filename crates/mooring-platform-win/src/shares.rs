@@ -227,10 +227,18 @@ pub fn connection_users(host: &str) -> Vec<String> {
 /// 实测按远端路径取消会失败，连接原样留着。复核之后才返回成功；失败时带回每条的返回码，
 /// 界面与诊断才有得可查，而不是一句「没断开」。
 pub fn cancel_connections_to(host: &str) -> Result<(), String> {
+    cancel_names(&[host.to_string()])
+}
+
+/// 同上，但这台服务器可能有两个名字（IP 与机器名），一次清干净。
+///
+/// 只清一个名字会留下另一条会话：下次按配置那个名字建连接时，客户端仍拿两套凭据对象
+/// 去比，1219 照旧。
+pub fn cancel_names(names: &[String]) -> Result<(), String> {
     let rows = connections().ok_or("读不到本会话的连接表")?;
     let rows: Vec<Connection> = rows
         .into_iter()
-        .filter(|row| belongs_to(&row.remote, host))
+        .filter(|row| names.iter().any(|name| belongs_to(&row.remote, name)))
         .collect();
     if rows.is_empty() {
         return Ok(());
@@ -256,13 +264,23 @@ pub fn cancel_connections_to(host: &str) -> Result<(), String> {
 
     // 复核。系统收走会话需要一点时间，给它几次机会，但不无限等。
     for _ in 0..5 {
-        match connection_remotes(host) {
+        match connection_remotes_any(names) {
             Some(rest) if rest.is_empty() => return Ok(()),
             Some(_) => std::thread::sleep(Duration::from_millis(100)),
             None => return Err("复核时读不到连接表".to_string()),
         }
     }
     Err("取消后连接仍在".to_string())
+}
+
+/// 本会话里到这些名字（同一台服务器的两个写法）的连接远端。读不到返回 `None`。
+pub fn connection_remotes_any(names: &[String]) -> Option<Vec<String>> {
+    connections().map(|rows| {
+        rows.into_iter()
+            .filter(|row| names.iter().any(|name| belongs_to(&row.remote, name)))
+            .map(|row| row.remote)
+            .collect()
+    })
 }
 
 // ── 返回码与共享类型 ──────────────────────────────────────────────────
