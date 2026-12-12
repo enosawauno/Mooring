@@ -12,6 +12,7 @@ use crate::dto::{
     HostSession, ShareLogRow, SnapshotView, Step, TimelineView,
 };
 use crate::host::Host;
+use crate::lock::Session;
 
 // 自动分配位置的判据必须被外部测试文件锁住：判错一边就会悄悄改掉别人的路径。
 #[cfg(all(test, target_os = "macos"))]
@@ -668,10 +669,24 @@ pub fn window_close(app: tauri::AppHandle) {
     }
 }
 
-/// 锁屏密码设过没有、几位。`None` 表示没设过，界面据此走「设置」而不是「解锁」。
+/// 锁屏设置对界面的答复：磁盘上设过几位，以及这一次启动要不要拦人。
+#[derive(serde::Serialize)]
+pub struct LockStateView {
+    /// 设过的位数。`None` 表示没设过，设置页据此显示「设置密码」。
+    pub length: Option<usize>,
+    /// 启动时要不要停在输入框。本次运行已经解过就为 `false`：主窗口与菜单栏面板
+    /// 是两个独立的前端上下文，各自启动时都会来问一遍，一边解开之后另一边不该再拦。
+    pub ask: bool,
+}
+
+/// 锁屏密码设过没有、几位，以及这一次要不要拦。
 #[tauri::command]
-pub fn screen_lock(host: State<'_, Arc<Host>>) -> Option<usize> {
-    crate::lock::length(&host.state_dir)
+pub fn screen_lock(host: State<'_, Arc<Host>>, session: State<'_, Session>) -> LockStateView {
+    let length = crate::lock::length(&host.state_dir);
+    LockStateView {
+        ask: length.is_some() && !session.is_open(),
+        length,
+    }
 }
 
 /// 有没有恢复码。旧版本的锁文件没有这一段，界面据此决定要不要显示「忘记密码」。
@@ -693,28 +708,61 @@ impl From<(usize, String)> for LockSetView {
     }
 }
 
+/// 锁解开的广播。前端 bridge 里同名，改一处要改两处。
+pub const LOCK_OPEN_EVENT: &str = "mooring-lock-open";
+
+/// 把「这次运行已经解开」记下来，并且只在这个状态真的翻转时广播一次。
+///
+/// 主窗口与菜单栏面板是两个独立的前端上下文：一边解开之后，另一边还停在输密码那一屏，
+/// 用户得再输一遍才看得见共享列表。广播是为了让两个窗口同时进。
+fn announce_unlocked(app: &tauri::AppHandle, session: &Session) {
+    use tauri::Emitter;
+    if session.open() {
+        let _ = app.emit(LOCK_OPEN_EVENT, ());
+    }
+}
+
 /// 设锁屏密码，返回位数与新生成的恢复码。只认 4 位与 6 位，其余当场拒绝。
 #[tauri::command]
 pub fn set_screen_lock(
+    app: tauri::AppHandle,
     host: State<'_, Arc<Host>>,
+    session: State<'_, Session>,
     code: String,
 ) -> Result<LockSetView, String> {
-    crate::lock::set(&host.state_dir, &code).map(LockSetView::from)
+    let view = crate::lock::set(&host.state_dir, &code).map(LockSetView::from)?;
+    // 刚把密码定下来的人当然知道它，这一次运行不必再问一遍。
+    announce_unlocked(&app, &session);
+    Ok(view)
 }
 
 #[tauri::command]
-pub fn check_screen_lock(host: State<'_, Arc<Host>>, code: String) -> Result<bool, String> {
-    crate::lock::verify(&host.state_dir, &code)
+pub fn check_screen_lock(
+    app: tauri::AppHandle,
+    host: State<'_, Arc<Host>>,
+    session: State<'_, Session>,
+    code: String,
+) -> Result<bool, String> {
+    let ok = crate::lock::verify(&host.state_dir, &code)?;
+    if ok {
+        announce_unlocked(&app, &session);
+    }
+    Ok(ok)
 }
 
 /// 用恢复码重设密码。校验与写入是同一步，前端拿不到「已验过」的中间状态。
 #[tauri::command]
 pub fn reset_screen_lock(
+    app: tauri::AppHandle,
     host: State<'_, Arc<Host>>,
+    session: State<'_, Session>,
     recovery: String,
     code: String,
 ) -> Result<LockSetView, String> {
-    crate::lock::reset_with_recovery(&host.state_dir, &recovery, &code).map(LockSetView::from)
+    let view = crate::lock::reset_with_recovery(&host.state_dir, &recovery, &code)
+        .map(LockSetView::from)?;
+    announce_unlocked(&app, &session);
+    Ok(view)
 }
 
 /// 把恢复码交给用户挑的位置保存。返回写入路径；取消时 `None`。
@@ -725,8 +773,15 @@ pub fn save_recovery_file(body: String) -> Result<Option<String>, String> {
 
 /// 取消锁屏。下次启动直接进，不再问密码。
 #[tauri::command]
-pub fn clear_screen_lock(host: State<'_, Arc<Host>>) -> Result<(), String> {
-    crate::lock::clear(&host.state_dir)
+pub fn clear_screen_lock(
+    app: tauri::AppHandle,
+    host: State<'_, Arc<Host>>,
+    session: State<'_, Session>,
+) -> Result<(), String> {
+    crate::lock::clear(&host.state_dir)?;
+    // 锁文件已经删了，还停在输密码那一屏的窗口要跟着进。
+    announce_unlocked(&app, &session);
+    Ok(())
 }
 
 

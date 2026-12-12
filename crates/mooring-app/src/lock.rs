@@ -13,6 +13,7 @@
 //! I/L 读成 1，大小写与分隔符都不计较——手抄下来的码还能用。
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sha2::{Digest, Sha256};
 
@@ -81,6 +82,43 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
         index += 2;
     }
     Some(out)
+}
+
+/// 这一次运行里锁是否已经解开。
+///
+/// 密码在磁盘上，但「解开了」只属于这一次运行。主窗口与菜单栏面板是两个独立的
+/// 前端上下文，各自启动时都会问一遍锁设置，谁也不看得到对岸已经解过——少了这一层，
+/// 在主窗口里输完密码进了界面，点开菜单栏面板还会再问一遍。
+///
+/// 单向：进程活着的期间只从「锁着」走到「开着」，没有回到锁着的入口。启动密码拦的
+/// 是「离开座位被人顺手点开」，解锁之后关掉面板再开，不该重新拦。
+pub struct Session {
+    open: AtomicBool,
+}
+
+impl Session {
+    pub fn new() -> Session {
+        Session {
+            open: AtomicBool::new(false),
+        }
+    }
+
+    /// 这一次运行里是否已经解开过。界面据此决定启动时还要不要拦人。
+    pub fn is_open(&self) -> bool {
+        self.open.load(Ordering::SeqCst)
+    }
+
+    /// 标记为已解开。返回这一次是否真的从「锁着」变成了「开着」——调用方据此决定
+    /// 要不要广播，重复报告只会让已经进界面的窗口再重绘一遍。
+    pub fn open(&self) -> bool {
+        !self.open.swap(true, Ordering::SeqCst)
+    }
+}
+
+impl Default for Session {
+    fn default() -> Session {
+        Session::new()
+    }
 }
 
 /// 读设置；没有文件或文件读不懂时返回 `None`。
@@ -441,3 +479,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+// 「一次运行只解一次」必须被外部测试文件锁住，不能只留内联用例。
+#[cfg(test)]
+#[path = "lock_tests.rs"]
+mod session_tests;

@@ -252,6 +252,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .manage(Arc::new(Host::boot()))
+        .manage(lock::Session::new())
         .invoke_handler(tauri::generate_handler![
             commands::snapshot,
             commands::window_controls,

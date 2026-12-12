@@ -1260,6 +1260,18 @@ async function submitLock() {
   }
 }
 
+/* 另一个窗口把锁解开了。跟着进去，并把这一窗的锁屏残料清掉——
+   否则面板上还留着上一次输错的提示与没输完的格子。 */
+function unlockedByOtherWindow() {
+  if (state.lock.phase === "open") return;
+  state.lock.phase = "open";
+  state.lock.busy = false;
+  state.lock.digits = "";
+  state.lock.first = "";
+  state.lock.error = "";
+  render();
+}
+
 /* 恢复码是 16 个 Crockford base32 字符。这里只验「形状」：位数对不对、
    有没有字母表外的字符。真正的校验在重设那一步，与写新密码同一次完成。 */
 const RECOVERY_SHAPE = /^[0-9A-HJKMNP-TV-Z]{16}$/;
@@ -2315,6 +2327,8 @@ async function boot() {
     document.body.classList.add("in-app");
     const bar = document.querySelector(".review-bar");
     if (bar) bar.remove();
+    // 先挂监听再查锁设置：另一个窗口可能正好在这一两步之间解开，晚一步挂就丢掉了那次广播。
+    bridge.onLockOpen(unlockedByOtherWindow);
     state.login = await bridge.loginState().catch(() => false);
     state.windowControls = await bridge.windowControls().catch(() => "traffic");
     // 启动只分两种：设过就停在输入框，没设过直接进——密码在设置页里设，
@@ -2322,9 +2336,11 @@ async function boot() {
     try {
       const known = await bridge.lockState();
       state.lock.hasRecovery = await bridge.lockHasRecovery().catch(() => false);
-      if (known) {
-        state.lock.saved = known;
-        state.lock.length = known;
+      // 位数照实记：设置页要显示「已开启 · N 位」，那不因为这一窗已经解开就变成「没设过」。
+      state.lock.saved = known.length;
+      // 要不要拦是另一件事：同一次运行里另一个窗口已经解开，这一窗直接进。
+      if (known.ask) {
+        state.lock.length = known.length;
         state.lock.phase = "unlock";
       }
     } catch (err) {

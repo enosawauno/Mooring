@@ -113,9 +113,16 @@ const bridge = {
     return TAURI.core.invoke("reload");
   },
 
-  /* 锁屏：设过就回位数，没设过回 null。 */
+  /* 锁屏：`length` 是设过几位（没设过为 null），`ask` 是这一刻要不要停在输入框。 */
   async lockState() {
     return TAURI.core.invoke("screen_lock");
+  },
+
+  /* 另一个窗口把锁解开了。主窗口与菜单栏面板各是一份前端，谁先解开都要让另一边知道，
+     否则在一边输完密码进了界面，另一边还停在输密码那一屏。事件后端的名字同名。 */
+  onLockOpen(callback) {
+    if (!LIVE || !TAURI.event) return;
+    TAURI.event.listen("mooring-lock-open", () => callback()).catch(() => {});
   },
 
   async setLock(code) {

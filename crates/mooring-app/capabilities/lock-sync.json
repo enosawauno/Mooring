@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "lock-sync",
+  "description": "两个窗口都要能收到「锁已解开」。主窗口与菜单栏面板各是一份前端，少一个就有一边还停在输密码。",
+  "windows": ["main", "panel"],
+  "permissions": ["core:event:allow-listen"]
+}
