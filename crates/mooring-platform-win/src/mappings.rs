@@ -56,15 +56,39 @@ pub fn parse(text: &str) -> Vec<MountEntry> {
             if local.is_empty() || remote.is_empty() {
                 return None;
             }
+            let mountpoint = PathBuf::from(local);
             Some(MountEntry {
-                mountpoint: PathBuf::from(local),
+                // 容量只从缓存取，这一步不发起任何 I/O：这条路径每秒跑一次，且要问服务器
+                // 的调用在这里不可取消，挂住就等于把状态判定一起挂住。
+                capacity: crate::connect::letter_of(&mountpoint).and_then(crate::capacity::cached),
+                mountpoint,
                 source: remote.to_string(),
                 // `Get-SmbMapping` 只列 SMB 映射，类型没有别的可能。
                 fs_type: "smb".to_string(),
-                // 这端还没读容量：`GetDiskFreeSpaceEx` 在死映射上会不会阻塞没测过，
-                // 不能拿猜的往上填。如实报「没有」，界面就不画环。
-                capacity: None,
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mooring_core::Capacity;
+
+    #[test]
+    fn capacity_comes_from_the_cache_by_drive_letter() {
+        crate::capacity::remember('K', Some(Capacity { total: 8, free: 3 }));
+        let rows = parse("K:|\\\\srv\\share|OK");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].capacity, Some(Capacity { total: 8, free: 3 }));
+        crate::capacity::forget('K');
+    }
+
+    #[test]
+    fn a_drive_without_a_cached_value_reports_none() {
+        let rows = parse("J:|\\\\srv\\share|OK");
+        assert_eq!(rows.len(), 1);
+        // 读不到就不带，不给 0：0 会被界面画成一个空环。
+        assert_eq!(rows[0].capacity, None);
+    }
 }

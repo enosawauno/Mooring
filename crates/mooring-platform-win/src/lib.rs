@@ -10,6 +10,7 @@
 //! 事件源仍是空的：Windows 上还没有不打扰用户的接口变化来源。如实报关闭，让调用方
 //! 退化成纯轮询，比假装能收到事件安全。
 
+pub mod capacity;
 pub mod connect;
 pub mod identity;
 pub mod mappings;
@@ -65,6 +66,17 @@ impl Default for WindowsPlatform {
     }
 }
 
+/// 挂载成功的那一次顺带读一遍容量，读表时只取缓存。
+///
+/// 只在「连接刚建好、服务器刚答过」这个时刻问，所以不落在死映射上；读不到就算了，
+/// 容量不参与状态判定，界面不画环即可。
+fn settle(letter: char, outcome: MountOutcome) -> MountOutcome {
+    if matches!(outcome, MountOutcome::Ok) {
+        capacity::refresh(letter, capacity::TIMEOUT);
+    }
+    outcome
+}
+
 impl Platform for WindowsPlatform {
     /// 在 TCP 上完成一次 SMB2 协商，只问「服务在不在答」。
     ///
@@ -113,11 +125,11 @@ impl Platform for WindowsPlatform {
                     let retry =
                         connect::mount_at(letter, target.host, target.share, creds, timeout);
                     connect::notify_shell(letter, true);
-                    return retry;
+                    return settle(letter, retry);
                 }
             }
         }
-        outcome
+        settle(letter, outcome)
     }
 
     /// 断掉该盘符上的连接。只剩记住项的不动——那不是挂载。
@@ -125,7 +137,12 @@ impl Platform for WindowsPlatform {
         let Some(letter) = connect::letter_of(mountpoint) else {
             return UnmountOutcome::Failed;
         };
-        connect::unmount_at(letter, timeout)
+        let outcome = connect::unmount_at(letter, timeout);
+        // 盘符一空，缓存里那份容量就不属于任何人了；留着会让下一次读表把旧数字配给新共享。
+        if outcome.is_success() {
+            capacity::forget(letter);
+        }
+        outcome
     }
 
     /// 读 `Get-SmbMapping`，再逐个问连接表，只留下确实连着的。
