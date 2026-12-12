@@ -176,9 +176,10 @@ fn within<T: Send + 'static>(
     rx.recv_timeout(timeout).ok()
 }
 
-/// 本会话里的一条网络连接：远端路径与客户端实际使用的身份。
+/// 本会话里的一条网络连接：本地名（盘符，可空）、远端路径与客户端实际使用的身份。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connection {
+    pub local: String,
     pub remote: String,
     /// `域\账号` 或裸账号；取不到时为空串。
     pub user: String,
@@ -190,7 +191,7 @@ pub struct Connection {
 pub fn connections() -> Option<Vec<Connection>> {
     sys::connections().map(|rows| {
         rows.into_iter()
-            .map(|(remote, user)| Connection { remote, user })
+            .map(|(local, remote, user)| Connection { local, remote, user })
             .collect()
     })
 }
@@ -222,30 +223,46 @@ pub fn connection_users(host: &str) -> Vec<String> {
 
 /// 取消本会话里到这台主机的全部连接，并复核确实没了。
 ///
-/// 走进程内的 `WNetCancelConnection2W`，不经过 `net use`：后者是另一个进程，
-/// 在两套身份并存时删不掉，还会因为共享名里的非 ASCII 字符出岔子，而它报的
-/// 「没有这个连接」也没法跟「删掉了」区分。复核之后才返回成功——**报告成功但连接还在**，
-/// 正是让上层以为可以重挂、结果又撞一次 1219 的那种假成功。
-pub fn cancel_connections_to(host: &str) -> bool {
-    let Some(remotes) = connection_remotes(host) else {
-        return false;
-    };
-    if remotes.is_empty() {
-        return true;
+/// 有盘符的按盘符取消：盘符是连接对象在本地会话里的句柄，比远端路径可靠——
+/// 实测按远端路径取消会失败，连接原样留着。复核之后才返回成功；失败时带回每条的返回码，
+/// 界面与诊断才有得可查，而不是一句「没断开」。
+pub fn cancel_connections_to(host: &str) -> Result<(), String> {
+    let rows = connections().ok_or("读不到本会话的连接表")?;
+    let rows: Vec<Connection> = rows
+        .into_iter()
+        .filter(|row| belongs_to(&row.remote, host))
+        .collect();
+    if rows.is_empty() {
+        return Ok(());
     }
-    let mut all_ok = true;
-    for remote in &remotes {
-        if sys::cancel_remote(remote) != 0 {
-            all_ok = false;
+
+    let mut failures = Vec::new();
+    for row in &rows {
+        let handle = if row.local.trim().is_empty() {
+            &row.remote
+        } else {
+            &row.local
+        };
+        let rc = sys::cancel_remote(handle);
+        // 「本来就没连着」与「只剩记住项」也算达成目标：要的是这里不再有连接，
+        // 不是系统返回 0。把它们判成失败，会让上层放弃一次其实已经清干净的重挂。
+        if rc != 0 && rc != crate::connect::NOT_CONNECTED && rc != crate::connect::CONNECTION_UNAVAIL {
+            failures.push(format!("{handle}={rc}"));
         }
     }
-    if !all_ok {
-        return false;
+    if !failures.is_empty() {
+        return Err(failures.join(","));
     }
-    match connection_remotes(host) {
-        Some(rest) => rest.is_empty(),
-        None => false,
+
+    // 复核。系统收走会话需要一点时间，给它几次机会，但不无限等。
+    for _ in 0..5 {
+        match connection_remotes(host) {
+            Some(rest) if rest.is_empty() => return Ok(()),
+            Some(_) => std::thread::sleep(Duration::from_millis(100)),
+            None => return Err("复核时读不到连接表".to_string()),
+        }
     }
+    Err("取消后连接仍在".to_string())
 }
 
 // ── 返回码与共享类型 ──────────────────────────────────────────────────
@@ -391,7 +408,7 @@ mod sys {
     /// 当前登录会话里的连接：远端路径与登录身份。
     ///
     /// 返回 `None` 表示查不出来。把「不知道」当成「没有」，会去拆一条可能是别人的会话。
-    pub fn connections() -> Option<Vec<(String, String)>> {
+    pub fn connections() -> Option<Vec<(String, String, String)>> {
         let mut buffer: *mut u8 = std::ptr::null_mut();
         let mut read = 0u32;
         let mut total = 0u32;
@@ -431,7 +448,11 @@ mod sys {
                     (false, true) => domain,
                     (false, false) => format!("{domain}\\{user}"),
                 };
-                rows_out.push((from_wide_ptr(row.remote), user));
+                rows_out.push((
+                    from_wide_ptr(row.local),
+                    from_wide_ptr(row.remote),
+                    user,
+                ));
             }
         }
         unsafe {
@@ -444,7 +465,7 @@ mod sys {
     pub fn has_connection_to(host: &str) -> Option<bool> {
         connections().map(|rows| {
             rows.iter()
-                .any(|(remote, _)| super::belongs_to(remote, host))
+                .any(|(_, remote, _)| super::belongs_to(remote, host))
         })
     }
 
@@ -547,7 +568,7 @@ mod sys {
 
     const NOT_SUPPORTED: u32 = 50;
 
-    pub fn connections() -> Option<Vec<(String, String)>> {
+    pub fn connections() -> Option<Vec<(String, String, String)>> {
         None
     }
 

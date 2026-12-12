@@ -116,6 +116,7 @@ impl Platform for WindowsPlatform {
             &occupying,
             &shares::connection_remotes(target.host),
             None,
+            "",
         );
         if occupying
             .iter()
@@ -135,18 +136,31 @@ impl Platform for WindowsPlatform {
             let host = target.host.to_string();
             let cleared = connect::within(Duration::from_secs(5), move || {
                 shares::cancel_connections_to(&host)
-            })
-            .unwrap_or(false);
+            });
             #[cfg(debug_assertions)]
             trace_1219(
                 target.host,
                 user,
                 &occupying,
                 &shares::connection_remotes(target.host),
-                Some(cleared),
+                cleared.as_ref(),
+                "",
             );
-            if cleared {
-                return connect::mount_at(letter, target.host, target.share, creds, timeout);
+            if let Some(Ok(())) = cleared {
+                // 取消连接与系统真正收走那条 SMB 会话之间有时间差：紧接着重挂可能还撞一次。
+                // 等一下再试，仍不行就把结论交回去，不无限等。
+                std::thread::sleep(Duration::from_millis(1200));
+                let retry = connect::mount_at(letter, target.host, target.share, creds.clone(), timeout);
+                #[cfg(debug_assertions)]
+                trace_1219(
+                    target.host,
+                    user,
+                    &occupying,
+                    &shares::connection_remotes(target.host),
+                    None,
+                    &format!("retry={retry:?}"),
+                );
+                return retry;
             }
         }
         outcome
@@ -185,7 +199,8 @@ fn trace_1219(
     user: &str,
     occupying: &[String],
     remotes: &Option<Vec<String>>,
-    cleared: Option<bool>,
+    cleared: Option<&Result<(), String>>,
+    note: &str,
 ) {
     use std::io::Write;
     let path = std::env::temp_dir().join("mooring-1219.log");
@@ -198,7 +213,12 @@ fn trace_1219(
         let _ = writeln!(
             file,
             "host={host} user={user} computer={computer} occupying={occupying:?} \
-             remotes={remotes:?} cleared={cleared:?}"
+             locals={:?} remotes={remotes:?} cleared={cleared:?} note={note}",
+            shares::connections()
+                .unwrap_or_default()
+                .iter()
+                .map(|row| (row.local.clone(), row.remote.clone()))
+                .collect::<Vec<_>>()
         );
     }
 }

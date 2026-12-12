@@ -119,7 +119,7 @@ fn scanning_the_local_machine_uses_the_current_identity() {
 fn cancelling_clears_this_sessions_connections() {
     let before = connection_remotes("127.0.0.1").expect("应能读出连接表");
     assert!(!before.is_empty(), "跑之前要先有一条连接");
-    assert!(cancel_connections_to("127.0.0.1"), "取消后复核必须为空");
+    cancel_connections_to("127.0.0.1").expect("取消后复核必须为空");
     assert!(connection_remotes("127.0.0.1")
         .unwrap_or_default()
         .is_empty());
