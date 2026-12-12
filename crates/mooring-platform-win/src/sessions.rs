@@ -91,7 +91,10 @@ fn plain_account(name: &str) -> &str {
 
 #[cfg(windows)]
 fn run(script: &str) -> Result<Vec<Session>, String> {
-    let mut powershell = std::process::Command::new("powershell");
+    // 绝对路径：GUI 进程的 PATH 不保证含 PowerShell；靠 PATH 解析失败时，
+    // 身份读不到，复用分支就永远不会触发。
+    const POWERSHELL: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+    let mut powershell = std::process::Command::new(POWERSHELL);
     // 会话列表是后台查询，不能让用户看到控制台窗口。
     crate::process::quiet(&mut powershell);
     let out = powershell
