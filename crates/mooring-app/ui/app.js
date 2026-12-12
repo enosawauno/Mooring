@@ -845,7 +845,8 @@ function addDraft() {
   const v = state.add.values;
   const secs = String(v.interval).trim();
   return {
-    id: v.id.trim(),
+    // 条目名不再让人填：它就是共享名。编辑时沿用原来的键，改名不影响已有意图与选中态。
+    id: v.id || uniqueId(v.share.trim()),
     host: v.host.trim(),
     share: v.share.trim(),
     mountpoint: v.mount.trim(),
@@ -856,10 +857,21 @@ function addDraft() {
   };
 }
 
+// 用共享名当条目名；撞名时加后缀。内部键要唯一，用户不该为此操心。
+function uniqueId(share) {
+  const base = share || "share";
+  const taken = new Set((state.model.targets || []).map((t) => t.id));
+  if (!taken.has(base)) return base;
+  for (let n = 2; n < 100; n += 1) {
+    if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
+  }
+  return `${base}-${Date.now()}`;
+}
+
 async function submitAdd() {
   const draft = addDraft();
-  if (!draft.id || !draft.host || !draft.share) {
-    state.add.error = "id、主机、共享名都要填";
+  if (!draft.host || !draft.share) {
+    state.add.error = "主机和共享名都要填";
     render();
     return;
   }

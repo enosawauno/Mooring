@@ -322,6 +322,11 @@ pub fn remote_at(letter: char) -> Option<String> {
     }
 }
 
+/// 让资源管理器按真实的挂载状态刷新这个盘符。
+pub fn notify_shell(letter: char, added: bool) {
+    sys::notify_shell(letter, added);
+}
+
 /// 盘符上的远端是不是**同一台服务器的另一个共享**。
 ///
 /// 只认这一种：改了共享名（`Test` → `personal_folder`）之后，盘符上还留着旧共享的连接。
@@ -426,6 +431,8 @@ pub fn unmount_at(letter: char, timeout: Duration) -> UnmountOutcome {
         NOT_CONNECTED | CONNECTION_UNAVAIL => UnmountOutcome::AlreadyGone,
         _ => match within(timeout, move || sys::cancel_connection(letter)) {
             None => UnmountOutcome::Timeout,
+            // 卸载不发通知：紧跟着的挂载会发「盘符出现」，两条挨太近会被外壳合并掉，
+            // 反而让新名字不显示。盘符消失本身外壳自己会处理。
             Some(rc) => classify_cancel(rc),
         },
     }
@@ -518,6 +525,44 @@ mod sys {
         String::from_utf16_lossy(&buf[..end])
     }
 
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHChangeNotify(
+            event: i32,
+            flags: u32,
+            item1: *const core::ffi::c_void,
+            item2: *const core::ffi::c_void,
+        );
+    }
+
+    /// 告诉资源管理器这个盘符出现了 / 消失了。
+    ///
+    /// 换共享时只挂新连接不够：外壳手里那份「盘符 → 显示名」还留着旧的，必须**先**让它
+    /// 看到盘符消失、**再**看到出现，名字才会换成新的。事件与顺序都不能省。
+    pub fn notify_shell(letter: char, added: bool) {
+        const SHCNE_DRIVEREMOVED: i32 = 0x0000_0080;
+        const SHCNE_DRIVEADD: i32 = 0x0000_0100;
+        const SHCNF_PATHW: u32 = 0x0005;
+        /// 立刻投出去，不等调用方返回。
+        const SHCNF_FLUSHNOWAIT: u32 = 0x1000;
+        let mut path: Vec<u16> = format!("{}:\\", letter).encode_utf16().collect();
+        path.push(0);
+        path.push(0);
+        let event = if added {
+            SHCNE_DRIVEADD
+        } else {
+            SHCNE_DRIVEREMOVED
+        };
+        unsafe {
+            SHChangeNotify(
+                event,
+                SHCNF_PATHW | SHCNF_FLUSHNOWAIT,
+                path.as_ptr() as *const core::ffi::c_void,
+                core::ptr::null(),
+            );
+        }
+    }
+
     pub fn logical_drives() -> u32 {
         unsafe { GetLogicalDrives() }
     }
@@ -585,6 +630,9 @@ mod sys {
     pub fn cancel_connection(_letter: char) -> u32 {
         NOT_SUPPORTED
     }
+
+    /// 这一端没有资源管理器要通知。
+    pub fn notify_shell(_letter: char, _added: bool) {}
 
     /// 这一端没有 Win32 错误表，交给调用方退化成「只说码」。
     pub fn error_text(_code: u32) -> String {

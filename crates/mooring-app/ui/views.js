@@ -1035,11 +1035,6 @@ function addOverlayHTML() {
         </div>
         <div class="add-stage">
           <div class="add-form">
-            <div class="add-row">
-              <span>连接标识</span>
-              <input class="add-input" data-add-field="id" value="${esc(v.id)}" placeholder="nas-media"
-                spellcheck="false" ${editing ? "disabled" : ""}>
-            </div>
             ${row("host", "主机地址", "IP 地址或主机名（192.0.2.10 或 nas.lan）")}
             ${row("user", "登录用户", "SMB 账户名，如 Admin")}
             <div class="add-row">

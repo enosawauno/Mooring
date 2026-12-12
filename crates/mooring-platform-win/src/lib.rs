@@ -102,7 +102,15 @@ impl Platform for WindowsPlatform {
                     let _ = connect::within(Duration::from_secs(5), move || {
                         connect::unmount_at(letter, Duration::from_secs(5))
                     });
-                    return connect::mount_at(letter, target.host, target.share, creds, timeout);
+                    // 外壳要**看见盘符先消失**，再挂新的才会换显示名；拆完立刻挂，它会继续
+                    // 显示上一个共享的名字（实测 20 秒都不变）。实测：等 3 秒、报「移除」、
+                    // 挂上、报「出现」，资源管理器在 1 秒内换成新名字。
+                    std::thread::sleep(Duration::from_millis(3000));
+                    connect::notify_shell(letter, false);
+                    let retry =
+                        connect::mount_at(letter, target.host, target.share, creds, timeout);
+                    connect::notify_shell(letter, true);
+                    return retry;
                 }
             }
         }
