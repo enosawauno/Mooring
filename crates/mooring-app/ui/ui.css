@@ -1358,6 +1358,8 @@ body.is-row-dragging {
   z-index: 90;
   display: grid;
   place-items: center;
+  /* 留一圈边：这一层同时挂在 380 宽的托盘面板里，卡片贴边会被窗口裁掉。 */
+  padding: 12px;
   background: var(--scrim);
   backdrop-filter: blur(6px) saturate(120%);
 }
@@ -1365,13 +1367,17 @@ body.is-row-dragging {
 /* 卡片里的块都从同一条左边线起：主标题贴左上角，副标题紧跟其下。
    密码框与按钮各自居中 / 靠右，不再受这条影响。
    relative 是给铺满卡片的那只透明输入框当坐标原点。 */
+/* 卡片宽度跟着容器走：主窗口里铺到内容宽度（约 540），托盘面板（380）里收到
+   可用宽度并把说明折行。写死一个宽度就会在其中一边溢出——面板是 resizable=false，
+   溢出的部分被窗口裁掉，「解锁」按钮正好落在裁掉的那一截里。 */
 .lock-card {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 16px;
-  min-width: 300px;
+  min-width: 0;
+  max-width: 100%;
   padding: 24px 28px 20px;
   border-radius: var(--radius-card);
   background: var(--surface-card);
@@ -1432,14 +1438,13 @@ body.is-row-dragging {
   user-select: text;
 }
 
-/* 说明段落限宽：不限的话这一行会被长句撑到卡片很宽，读起来要横着扫。 */
+/* 说明段落限宽：不限的话这一行会被长句撑到卡片很宽，读起来要横着扫。
+   但也不能禁止折行：卡片在托盘面板里只有 300 出头，一句 nowrap 就把卡片顶出窗口。 */
 .lock-note {
   margin: -6px 0 0;
   font-size: 12px;
   line-height: 1.55;
   color: var(--text-tertiary);
-  /* 一句话说完：卡片宽度够放，换行只会让这行提示变成两段。 */
-  white-space: nowrap;
 }
 
 /* 解锁页右下角的「忘记密码」：文字按钮，不能抢「解锁」的位置与分量。 */
@@ -1474,10 +1479,13 @@ body.is-row-dragging {
 }
 
 /* 不画描边（反馈 Q · 追加）：六个格子各套一圈线，看着像整体被框住了一层。
-   分辨只靠内嵌底色与 12px 间隙，深色下 #202226 落在 #303030 上足够分开。 */
+   分辨只靠内嵌底色与 12px 间隙，深色下 #202226 落在 #303030 上足够分开。
+   宽度可缩、高度跟着宽度走：6 位密码在 380 的面板里放不下 6×52，必须能一起收窄，
+   否则又会把卡片顶出窗口。 */
 .lock-box {
-  width: 52px;
-  height: 52px;
+  flex: 0 1 52px;
+  min-width: 0;
+  aspect-ratio: 1;
   border-radius: 12px;
   display: grid;
   place-items: center;
