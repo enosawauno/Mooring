@@ -571,8 +571,7 @@
   background: var(--surface-card);
   /* 与窗口壳同一条弧线：详情卡是这一页最大的面板，圆角比它小会显得没对齐。 */
   border-radius: var(--radius-window);
-  /* 底部留 16：事件区现在自己是带底色的圆角块，得让它离卡片下沿有余量，
-     否则那块底色的直角边会顶在 25 的大圆角上。 */
+  /* 底部留 16：事件日志滚到底时留一条气口，最后一行不会贴着卡片弧线被切掉。 */
   padding: 24px 24px 16px;
   overflow-y: auto;
   min-height: 0;
@@ -865,7 +864,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 20px 0;
+  /* 下边距交给事件区自己的 margin-top：两边都写，按钮与分区线之间会叠成 36。 */
+  margin: 20px 0 0;
 }
 
 .act {

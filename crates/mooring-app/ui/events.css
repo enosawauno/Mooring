@@ -11,17 +11,15 @@
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  /* 不再自己加外边距：上面那排动作按钮已有 20 的下边距，再叠 16 就是 36 的空白带。
-     事件区自带底色与圆角，与上方本来就是两件事，不需要两层间距。 */
-  margin-top: 0;
-  /* 一整块，不是一条分隔线：底色比详情卡深一档，四周收圆，像一个嵌进去的面板。
-     之前只有一条上边线加 10 的内边距，和上面的读数挤在同一张卡上，看不出边界。
-     圆角取卡片那一档（25）：项目里只剩 25 与 8 两档，8 在近三百像素高的块上
-     等于没倒角，看上去仍是一条补丁。裁掉溢出，滚动区才不会顶出圆角。 */
-  background: var(--bg-base);
-  border-radius: var(--radius-card);
-  padding: 12px 14px 10px;
-  overflow: hidden;
+  /* 直接长在详情卡上：上方一条分区线，下面就是正文，不再铺一层比卡片更深的底。
+     那层底色加 25 圆角在半屏高的区域里读起来像贴上去的第二张卡，
+     与详情卡自己的弧线互相打架。分区线取指标区那条（border-subtle），
+     比键值行之间的发丝线重一档——它是段落边界，不是行间分隔。 */
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: var(--hairline) solid var(--border-subtle);
+  /* 不裁溢出：没有圆角要挡，复制按钮的聚焦圈（外扩 2）要能露出来。 */
+  overflow: visible;
 }
 
 .events-head {
@@ -37,15 +35,15 @@
 }
 
 /* 复制：图标按钮，放在「最近事件」这行的右端。
-   原来是一枚跟着标题飘的文本链，和右侧的版本号、胶囊挤在同一行上方，
-   看上去像忘了归位的控件。 */
+   右边距归零：事件区没有内边距了，图标右缘要和分区线、正文右缘落在同一条竖线上；
+   原来靠 -4 抵消那 14 的内边距，留着会让它比别的元素多探出去 4。 */
 .event-copy {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 22px;
   height: 22px;
-  margin: -5px -4px -5px 0;
+  margin: -5px 0;
   background: none;
   border: 0;
   padding: 0;
@@ -96,7 +94,7 @@
 
 .event-log {
   /* 不再写死上限：高度由 .events 剩下的空间决定，
-     底部因此正好压在卡片下沿上，多出来的行被那条边切掉。 */
+     滚到底时最后一行落在详情卡的下内边距上，多出来的行被那条边切掉。 */
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
