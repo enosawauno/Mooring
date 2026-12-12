@@ -852,12 +852,12 @@ function settingsGroupsHTML() {
     </section>`;
 }
 
-/* 设置是侧栏里的一页，不是浮层：表单页限宽，一行不至于横跨整个内容区。
+/* 设置是侧栏里的一页，不是浮层：卡片铺满内容区，右边缘与「关于」「诊断」对齐。
    页头说明只列这一页真正有的东西，平台不同列表就不同。 */
 function settingsView() {
   const win = state.model && state.model.platform === "windows";
   return `
-    <div class="page narrow">
+    <div class="page">
       <div class="page-head">
         <h1>设置</h1>
         <p>${win ? "开机自启、标题栏按钮与启动密码。" : "开机自启与启动密码。"}</p>
