@@ -84,3 +84,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `hooks/selftest.py` | RUNNERS 里没有 dev | 增 `dev` 一项 | 新门禁不在自测入口注册就永远跑不到，那 19 例等于不存在
 `server/feedback/test_server.py` | 37 例，限流以 `allow()` 在解析请求体前一次计数，`retry_after()` 固定返回窗口全长 | 42 例：限流三例改用 `reserve` / `release`，新增「被拒提交不占额度」「`Retry-After` 只算剩余窗口」「撤未知票据无害」四例；其余 33 例期望值与其例行断言一字未改 | 行为本身改了：额度改为包落盘后才占，`Retry-After` 改为真实剩余秒数。旧断言锁的是旧语义（失败也扣额度、让用户等满一小时），不改就是拿旧标准验收新行为；新增用例同时锁住「失败退还」与「只剩多久就说多久」两个方向，否则退回旧实现不会有任何一条测试变红
 `crates/mooring-platform-win/tests/shares.rs` | 没有「已有会话时拒绝访问怎么报」的用例 | 新增 `denial_over_an_existing_session_reads_as_a_conflict`：原本有会话 + 5 判冲突，没有会话 + 5 仍是权限不足，认证失败不因旧会话改判 | 已有连接用另一套身份时客户端不会再开第二条，回来的是 5；报成「没有列举权限」会把人引去查共享权限。既有 10 条用例的断言一字未改
+`crates/mooring-platform-win/tests/sessions.rs` | 没有「占用账号到底读不读得出来」的用例 | 新增 ignored 实机用例 `the_occupying_account_is_readable`：本机有连接时 `users()` 必须非空 | 1219 的复用分支全靠这一步读出占用账号；读不出来就永远停在冲突卡片，而旧实现用 PATH 找 powershell，GUI 进程不保证有
