@@ -13,9 +13,10 @@
 pub mod connect;
 pub mod identity;
 pub mod mappings;
-pub mod process;
-pub mod watch;
 pub mod negotiate;
+pub mod process;
+pub mod shares;
+pub mod watch;
 
 use std::path::Path;
 use std::sync::Arc;

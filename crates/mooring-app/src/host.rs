@@ -16,6 +16,7 @@ mod doctor;
 mod log;
 mod platform;
 mod retarget;
+mod scan;
 mod sessions;
 
 use crate::secrets::Vault;
@@ -321,33 +322,31 @@ impl Host {
     /// 列出某个账号在服务器上可见的共享。
     ///
     /// 这是用户点出来的一次性动作，密码只在这条调用里走，不落盘、不进 argv。
-    /// Windows 端还没有安全的“临时认证 + 枚举共享”路径，先如实说做不到。
+    /// 两端各自建一条临时会话：macOS 走 PTY 辅助进程，Windows 走 deviceless 的 IPC$。
+    /// 用完都只拆自己建的那条，不碰用户已有的连接。
     pub fn scan_shares(
         &self,
         host: &str,
         username: &str,
         password: &str,
     ) -> Result<Vec<String>, String> {
+        // 界面里存过密码时只知道「有密码」，拿不到明文。扫描要真密码，这里就地取一次：
+        // 明文只留在本进程，不经过界面，也不进 argv。
+        let stored = if password.is_empty() {
+            self.vault
+                .get()
+                .and_then(|vault| vault.get(host).ok().flatten())
+                .map(|secret| secret.password)
+        } else {
+            None
+        };
+        let password = scan::password(password, stored)?;
+
         #[cfg(target_os = "macos")]
         {
             use mooring_platform_mac::shares::{self, ShareError};
 
-            // 界面里存过密码时只知道「有密码」，拿不到明文。扫描要真密码，
-            // 这里就地取一次：明文只留在本进程，不经过界面，也不进 argv。
-            let stored = if password.is_empty() {
-                self.vault
-                    .get()
-                    .and_then(|vault| vault.get(host).ok().flatten())
-                    .map(|secret| secret.password)
-            } else {
-                None
-            };
-            if password.is_empty() && stored.is_none() {
-                return Err("这台服务器还没有存密码，先输入一次".to_string());
-            }
-            let password = stored.as_deref().unwrap_or(password);
-
-            shares::list(host, username, password, shares::SCAN_TIMEOUT).map_err(|err| match err {
+            shares::list(host, username, &password, shares::SCAN_TIMEOUT).map_err(|err| match err {
                 ShareError::AuthRejected => "凭据被拒，检查用户名或密码".to_string(),
                 ShareError::HostDown => "主机不可达".to_string(),
                 ShareError::Timeout => "扫描超时".to_string(),
@@ -356,8 +355,10 @@ impl Host {
         }
         #[cfg(windows)]
         {
-            let _ = (host, username, password);
-            Err("当前平台暂不支持扫描共享".to_string())
+            use mooring_platform_win::shares;
+
+            shares::list(host, username, &password, shares::SCAN_TIMEOUT)
+                .map_err(|err| err.message().to_string())
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         {

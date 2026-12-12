@@ -963,7 +963,10 @@ function addOverlayHTML() {
   const v = add.values;
   const editing = add.mode === "edit";
   const win = state.model && state.model.platform === "windows";
-  const canScan = state.live && state.model && state.model.platform === "macos";
+  const canScan =
+    state.live &&
+    state.model &&
+    (state.model.platform === "macos" || state.model.platform === "windows");
   const opening = add.animate ? " is-opening" : "";
   const row = (key, label, placeholder, type) => `
     <div class="add-row">

@@ -1,0 +1,105 @@
+//! 扫描共享前所有能离线判定的结论：路径拼接、主机归属、共享类型过滤、返回码分类。
+
+use mooring_platform_win::shares::{
+    belongs_to, classify, ipc_path, list, listable, visible_names, ShareError, SCAN_TIMEOUT,
+};
+
+#[test]
+fn ipc_path_cleans_the_host() {
+    assert_eq!(ipc_path(" nas.lan "), "\\\\nas.lan\\IPC$");
+    assert_eq!(ipc_path("\\\\nas.lan\\"), "\\\\nas.lan\\IPC$");
+}
+
+#[test]
+fn a_similar_host_name_does_not_match() {
+    assert!(belongs_to("\\\\nas.lan\\media", "nas.lan"));
+    assert!(
+        !belongs_to("\\\\nas.lan2\\media", "nas.lan"),
+        "前缀相同的主机是另一台服务器，不能当成同一条会话"
+    );
+    assert!(belongs_to("\\\\NAS.LAN\\IPC$", "nas.lan"), "UNC 不区分大小写");
+    assert!(!belongs_to("", "nas.lan"));
+}
+
+#[test]
+fn only_plain_disk_shares_are_listed() {
+    let rows = vec![
+        ("media".to_string(), 0),
+        ("C$".to_string(), 0x8000_0000),
+        ("ADMIN$".to_string(), 0x8000_0000),
+        ("IPC$".to_string(), 3),
+        ("Printer1".to_string(), 1),
+        ("扫描 共享".to_string(), 0),
+    ];
+    assert_eq!(visible_names(&rows), vec!["media", "扫描 共享"]);
+}
+
+#[test]
+fn special_and_temporary_shares_are_hidden() {
+    assert!(listable(0));
+    assert!(!listable(0x8000_0000), "隐藏共享不该出现在选择列表里");
+    assert!(
+        !listable(0x4000_0000),
+        "系统临时共享与隐藏共享一样不该出现在选择列表里"
+    );
+    assert!(!listable(3), "IPC 不是可挂载的共享");
+}
+
+#[test]
+fn names_are_deduped_ignoring_case() {
+    let rows = vec![
+        ("Media".to_string(), 0),
+        ("media".to_string(), 0),
+        ("".to_string(), 0),
+    ];
+    assert_eq!(visible_names(&rows), vec!["Media"]);
+}
+
+#[test]
+fn a_credential_conflict_is_not_a_wrong_password() {
+    assert_eq!(classify(1219), ShareError::Conflict);
+    assert_eq!(classify(1326), ShareError::AuthRejected);
+    assert_eq!(classify(86), ShareError::AuthRejected);
+    assert_eq!(classify(1327), ShareError::AuthRejected);
+}
+
+#[test]
+fn permission_denied_is_not_reported_as_auth_failure() {
+    assert_eq!(classify(5), ShareError::Denied);
+    assert_eq!(classify(5).message(), "账号已登录，但没有列出共享的权限");
+}
+
+#[test]
+fn an_unreachable_host_is_not_a_bad_password() {
+    for code in [51, 53, 64, 67, 1231, 1232, 1722, 50] {
+        assert_eq!(classify(code), ShareError::HostDown, "返回码 {code}");
+    }
+}
+
+#[test]
+fn unknown_codes_stay_unknown() {
+    assert_eq!(classify(1234), ShareError::Other);
+}
+
+/// 实机用例：本机一定有一条到自己的会话，走的是「原本就有连接」那条分支；
+/// 回环地址没有现成会话，走的是「建一条、用完拆掉」那条。两边都要能出结果。
+#[test]
+#[ignore = "要连本机 SMB 服务，手动执行"]
+fn scanning_the_local_machine_uses_the_current_identity() {
+    for host in ["localhost", "127.0.0.1"] {
+        let names = list(host, "", "", SCAN_TIMEOUT).unwrap_or_else(|err| {
+            panic!("扫描 {host} 失败：{err:?}");
+        });
+        println!("{host}: {names:?}");
+        assert!(
+            names.iter().all(|name| !name.ends_with('$')),
+            "隐藏共享不该出现在选择列表里：{names:?}"
+        );
+    }
+}
+
+/// 超时必须是个有限值：界面按它显示「扫描中」，`Duration::MAX` 会让界面永远转下去。
+#[test]
+fn the_scan_budget_is_bounded() {
+    assert!(SCAN_TIMEOUT.as_secs() >= 1 && SCAN_TIMEOUT.as_secs() <= 10);
+}
