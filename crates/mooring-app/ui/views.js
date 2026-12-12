@@ -25,14 +25,10 @@ const ICONS = {
   window: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="2" stroke="currentColor" stroke-width="1.3"/><path d="M2.2 6.2h11.6" stroke="currentColor" stroke-width="1.3"/></svg>',
   doctor: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.4 8h2.2l1.3-3 2.2 6 1.4-3h4.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   /* 标题栏气泡：viewBox 收到图形自身的包围盒（128,128–938.67,866.22），墨水宽 15。
-     按 1024 的整幅缩放会再小一圈，和旁边三个图标不在同一条视觉带上。 */
+     按 1024 的整幅缩放会再小一圈，和旁边两枚图标不在同一条视觉带上。 */
   feedback: '<svg width="15" height="13.6567" viewBox="128 128 810.667 738.219" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M401.493333 725.333333H213.333333a85.333333 85.333333 0 0 1-85.333333-85.333333V213.333333a85.333333 85.333333 0 0 1 85.333333-85.333333h640a85.333333 85.333333 0 0 1 85.333334 85.333333v426.666667a85.333333 85.333333 0 0 1-85.333334 85.333333h-187.818666l-96.853334 140.885334a42.666667 42.666667 0 0 1-70.314666 0L401.493333 725.333333zM320 490.581333a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333zm213.333333 0a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333zm213.333334 0a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333z"/></svg>',
-  /* 标题栏齿轮：17 画布上拼实心齿轮——盘半径 5、齿顶 7.2、齿 2.8×3.6、中孔 2。
-     整枚渲到 16，墨水约 13.5，比气泡小一圈。字体里的齿轮是细线描边，夹在实心气泡
-     与 3 px 的关闭之间像另一个控件。 */
-  "tb-gear": '<svg width="16" height="16" viewBox="0 0 17 17" aria-hidden="true"><g fill="currentColor"><circle cx="8.5" cy="8.5" r="5"/><rect x="7.1" y="1.3" width="2.8" height="3.6"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(45 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(90 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(135 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(180 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(225 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(270 8.5 8.5)"/><rect x="7.1" y="1.3" width="2.8" height="3.6" transform="rotate(315 8.5 8.5)"/></g><circle cx="8.5" cy="8.5" r="2" fill="var(--bg-elevated)"/></svg>',
-  /* 标题栏加号：与齿轮同一套实心画法（17 画布、臂宽 2.8、总长 12），
-     旁边三枚里两枚是实心，描边加号会显得轻一档。 */
+  /* 标题栏加号：与反馈图标同一套实心画法（17 画布、臂宽 2.8、总长 12），
+     同一排只剩它和反馈，描边加号会显得轻一档。 */
   "tb-plus": '<svg width="16" height="16" viewBox="0 0 17 17" aria-hidden="true"><path fill="currentColor" d="M7.1 2.5h2.8v4.6h4.6v2.8h-4.6v4.6H7.1v-4.6H2.5V7.1h4.6z"/></svg>',
   /* 复制：两张错位叠放的圆角纸，前一张留白边，重叠处才分得开。 */
   copy: '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><rect x="5.4" y="5.4" width="8.2" height="8.2" rx="1.6"/><path d="M10.6 5.4V3.9c0-.8-.6-1.4-1.4-1.4H3.9c-.8 0-1.4.6-1.4 1.4v5.3c0 .8.6 1.4 1.4 1.4h1.5"/></g></svg>',
@@ -771,21 +767,22 @@ function switchHTML(on, label) {
     </label>`;
 }
 
-/* 设置行：开关在左，标签在上，说明另起一行贴着标签左对齐——
-   说明放在同一行末尾会被截断，放到下面才读得完。 */
+/* 设置行：标签在上、说明在下，两行左对齐，控件贴右。
+   说明放同一行末尾会被截断，放到下面才读得完。
+   DOM 顺序按读的顺序排（标签 → 说明 → 控件），版面由 grid-area 决定。 */
 function setRowHTML(k, desc, control, act) {
   return `
     <div class="set-row"${act ? ` data-row-act="${act}"` : ""}>
-      ${control}
       <span class="set-k">${k}</span>
       <span class="set-d">${desc}</span>
+      ${control}
     </div>`;
 }
 
-/* 字段行：标签同样从上往下排，控件在右，与开关行同一条起始线。 */
+/* 字段行：同一套行结构，控件换成按钮组或下拉框。 */
 function setFieldHTML(k, desc, control) {
   return `
-    <div class="set-row is-field">
+    <div class="set-row">
       <span class="set-k">${k}</span>
       <span class="set-d">${desc}</span>
       <span class="set-c">${control}</span>
@@ -812,25 +809,25 @@ function lockControlHTML(lock) {
   return `<button class="btn" data-act="lock-edit">设置密码</button>`;
 }
 
-/* 设置浮层：照 QV 的通用设置面板——613×455、内边距 24、圆角 25（与窗口同档）。
-   结构是一列：标题 → 分组（11px 组名 + 一根发丝线）→ 34px 行（左控件 + 标签 + 说明）
-   → 右下角主按钮。颜色只有中性灰加一个绿（勾选与主按钮），不再混蓝。 */
+/* 设置分三张卡：启动 / 窗口（仅 Windows）/ 安全。
+   分区名不带「设置」二字：页面本身就叫设置，组名再重复一遍是多余的一级。
+   标题用 h2，分区才进得了页内大纲与读屏。 */
 function settingsGroupsHTML() {
   return `
-    <div class="set-group">
-      <div class="set-label">启动设置<i aria-hidden="true"></i></div>
+    <section class="set-card">
+      <h2 class="set-card-title">启动</h2>
       ${setRowHTML(
         "开机自启",
         "登录后自动启动，只驻留菜单栏",
         switchHTML(state.model.login, "开机自启"),
         "login"
       )}
-    </div>
+    </section>
 
     ${
       state.model.platform === "windows"
-        ? `<div class="set-group">
-      <div class="set-label">窗口<i aria-hidden="true"></i></div>
+        ? `<section class="set-card">
+      <h2 class="set-card-title">窗口</h2>
       ${setFieldHTML(
         "标题栏按钮",
         "交通灯放在左上角，或把最小化、关闭画到右上角",
@@ -839,12 +836,12 @@ function settingsGroupsHTML() {
           <option value="caption" ${state.windowControls === "caption" ? "selected" : ""}>按钮放右侧</option>
         </select>`
       )}
-    </div>`
+    </section>`
         : ""
     }
 
-    <div class="set-group">
-      <div class="set-label">安全设置<i aria-hidden="true"></i></div>
+    <section class="set-card">
+      <h2 class="set-card-title">安全</h2>
       ${setFieldHTML(
         "启动密码",
         state.lock.saved
@@ -852,20 +849,20 @@ function settingsGroupsHTML() {
           : "打开后先输 4 或 6 位数字才能进界面",
         lockControlHTML(state.lock)
       )}
-    </div>`;
+    </section>`;
 }
 
-/* 设置是侧栏里的一页，不再是浮层：分组原样搬进一张卡，标题与说明交给页头。 */
+/* 设置是侧栏里的一页，不是浮层：表单页限宽，一行不至于横跨整个内容区。
+   页头说明只列这一页真正有的东西，平台不同列表就不同。 */
 function settingsView() {
+  const win = state.model && state.model.platform === "windows";
   return `
     <div class="page narrow">
       <div class="page-head">
         <h1>设置</h1>
-        <p>启动、安全与标题栏外观。</p>
+        <p>${win ? "开机自启、标题栏按钮与启动密码。" : "开机自启与启动密码。"}</p>
       </div>
-      <section class="about-card settings-card">
-        <div class="set-body settings-body">${settingsGroupsHTML()}</div>
-      </section>
+      <div class="set-cards">${settingsGroupsHTML()}</div>
     </div>`;
 }
 
@@ -1231,9 +1228,6 @@ function windowHTML(model, view) {
             <span class="add-pill-fill" aria-hidden="true"></span>
             <span class="add-pill-icon">${ICONS["tb-plus"]}</span>
             <span class="add-pill-text">添加挂载</span>
-          </button>
-          <button class="tb-tool ${state.view === "settings" ? "on" : ""}" data-act="tb-settings" title="设置" aria-label="设置">
-            ${ICONS["tb-gear"]}
           </button>
           <button class="tb-tool ${state.feedback.open ? "on" : ""}" data-act="tb-feedback" title="发送反馈" aria-label="发送反馈">
             ${ICONS.feedback}

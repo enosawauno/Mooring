@@ -1493,11 +1493,6 @@ async function dispatch(action, id) {
     if (!state.add.open) openAdd();
     return;
   }
-  if (action === "tb-settings") {
-    state.view = "settings";
-    render();
-    return;
-  }
   if (action === "tb-feedback") {
     if (state.feedback.open) closeFeedback();
     else await openFeedback();

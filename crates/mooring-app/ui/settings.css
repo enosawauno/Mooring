@@ -1,83 +1,92 @@
 /*
- * 设置浮层。
+ * 设置页。
  *
- * 尺寸与排版照 QV 的「通用设置」面板：613×455、内边距 24、圆角与窗口同档（25）。
- * 一列三段：标题 → 分组（组名 11px + 一根发丝线）→ 右下角主按钮。
- * 行高 34、勾选框列 18 + 10、说明接在标签后面同一行，超出用省略号收。
+ * 侧栏里的一页，不是浮层：页标题交给页头，分区各成一张卡。
+ * 卡与「关于」那三张用同一份 surface-card / radius-card / padding-card，
+ * 一套界面里不并存两种卡片。
  *
- * 颜色只有中性灰加一个绿：勾选框与主按钮都用这一档，不再出现蓝按钮配绿开关。
+ * 层级四档：页标题 20 → 分区标题 15 → 行标签 13(500) → 说明 12。
+ * 分区靠卡片边界与 16 的卡间距，不靠那根横贯整页的发丝线——
+ * 一条只连到半页的线读起来像表格头，不像分区。
+ *
+ * 行结构：左边标签 + 说明两行左对齐，控件贴右、中线对齐；开关行整行可点。
  */
 
-.set-sheet {
-  width: 613px;
-  height: 380px;
-  box-sizing: border-box;
-  padding: 24px;
-  border-radius: var(--radius-window);
-  /* 毛玻璃：半透明的卡片底 + 背后模糊，弹窗才不是一块贴上去的补丁。
-     描边和投影各一层，保证在深底上也能看出边界。 */
-  background: color-mix(in srgb, var(--surface-card) 84%, transparent);
-  backdrop-filter: blur(22px) saturate(120%);
-  border: var(--hairline) solid color-mix(in srgb, var(--text-primary) 10%, transparent);
-  box-shadow: var(--shadow-panel);
+/* 卡片列：卡间距取 --gap-card，组间距因此恒大于组内行距。 */
+.set-cards {
   display: grid;
-  grid-template-rows: auto 1fr auto;
-  overflow: hidden;
+  gap: var(--gap-card);
 }
 
-.set-title {
-  font-size: 15px;
+.set-card {
+  background: var(--surface-card);
+  border-radius: var(--radius-card);
+  padding: var(--padding-card);
+}
+
+/* 分区标题比行标签大一档、比页标题小一档，三级各差一档才分得清。
+   用 h2 而不是 div：页内大纲与读屏靠它认分区，不只是排版。 */
+.set-card-title {
+  margin: 0 0 4px;
+  font-size: var(--text-title);
   font-weight: 600;
+  line-height: 1.45;
   color: var(--text-primary);
 }
 
-.set-body {
-  margin-top: 14px;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-/* 组与组之间 16，组内行距 2：靠组名右侧那根线分区，不靠大留白。 */
-.set-group {
-  margin-top: 16px;
-}
-
-.set-group:first-child {
-  margin-top: 0;
-}
-
-.set-label {
-  display: flex;
-  align-items: center;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0;
-  color: var(--text-secondary);
-  margin-bottom: 8px;
-}
-
-.set-label i {
-  flex: 1;
-  height: 1px;
-  margin-left: 10px;
-  background: var(--border-subtle);
-}
-
-/* 行：文字在左（标签在上、说明在下，两行左对齐），开关贴右。
-   说明跟着标签左对齐，不再挤在右边被省略号截。
-   整行可点：小圆钮常被点偏，行本身就是热区。 */
+/* min-height 让单行卡与多行卡的行高一致，卡的总高不会因为组里几条而跳动。 */
 .set-row {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
     "k ctl"
     "d ctl";
   align-items: center;
-  column-gap: 16px;
-  row-gap: 3px;
-  min-height: 46px;
-  padding: 8px 0;
+  column-gap: 24px;
+  row-gap: 2px;
+  min-height: 44px;
+  padding: 10px 0;
+}
+
+/* 卡内多行才画线；标题下面不加线，加一条就成表格了。 */
+.set-row + .set-row {
+  border-top: var(--hairline) solid var(--border-subtle);
+}
+
+/* 整行是热区：小圆钮常被点偏，标签与说明也该能点。 */
+.set-row[data-row-act] {
   cursor: pointer;
+}
+
+.set-k {
+  grid-area: k;
+  font-size: var(--text-body);
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+/* 说明承担阅读，字号只比标签降一档、颜色降一档；再小就只剩「淡」而不是「次」。 */
+.set-d {
+  grid-area: d;
+  min-width: 0;
+  font-size: var(--text-small);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+/* 控件贴右、与左侧文字中线对齐。按钮之间 8，状态文字与按钮之间多 4：
+   否则「已开启 · 4 位」会被读成第三枚按钮。 */
+.set-c,
+.set-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.set-c {
+  grid-area: ctl;
+  justify-self: end;
 }
 
 .set-row > .switch {
@@ -85,55 +94,29 @@
   justify-self: end;
 }
 
-.set-k {
-  grid-area: k;
+.set-state {
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+  margin-right: 4px;
+}
+
+/* 设置里的下拉框：与添加表单的输入框同一档高度与圆角，只是多一枚系统箭头。 */
+.set-select {
+  height: 32px;
+  min-width: 132px;
+  padding: 0 8px;
+  font: inherit;
   font-size: 13px;
   color: var(--text-primary);
+  background: var(--surface-hover);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
 }
 
-.set-d {
-  grid-area: d;
-  font-size: 11px;
-  color: var(--text-secondary);
-  min-width: 0;
-  margin-top: 0;
-}
-
-/* 字段行（启动密码）同一条版面：标签与说明在左，控件贴右。 */
-.set-row.is-field {
-  cursor: default;
-}
-
-.set-c {
-  grid-area: ctl;
-  justify-self: end;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: 0;
-}
-
-.set-acts {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-/* 「已启用」是常量状态，不是刚发生的成功事件：用中性色，不占绿色。 */
-.set-state {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.set-state.off {
-  color: var(--text-faint);
-  margin-right: 8px;
-}
-
-.set-foot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
+.set-select:focus {
+  outline: none;
+  border-color: var(--border-glow);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--border-glow) 15%, transparent);
 }
 
 /* 胶囊开关：参考 uiverse.io/adamgiebl/grumpy-moth-36，CSS 逐行照抄，只换颜色和字号。
@@ -188,32 +171,4 @@
 
 .switch input:checked + .slider:before {
   transform: translateX(1.5em);
-}
-/* 设置里的下拉框：与添加表单的输入框同一档高度与圆角，只是多一枚系统箭头。 */
-.set-select {
-  height: 32px;
-  min-width: 132px;
-  padding: 0 8px;
-  font: inherit;
-  font-size: 13px;
-  color: var(--text-primary);
-  background: var(--surface-hover);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-control);
-}
-
-.set-select:focus {
-  outline: none;
-  border-color: var(--border-glow);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--border-glow) 15%, transparent);
-}
-
-/* 设置变成侧栏一页之后的容器：分组搬进普通卡片，不再需要浮层那层内滚动。 */
-.settings-body {
-  margin-top: 0;
-  overflow: visible;
-}
-
-.settings-card {
-  padding: 18px 20px 8px;
 }

@@ -1408,7 +1408,6 @@
 .stat-k,
 .events-head,
 .tl th,
-.set-label,
 .row-state,
 .head-summary,
 .panel-foot-note,
@@ -1460,8 +1459,6 @@
 .doctor-target,
 .step-d,
 .verdict,
-.set-d,
-.set-state,
 .field input {
   font-size: 13px;
 }
@@ -1469,7 +1466,6 @@
 /* 行标题与小节标题 */
 .brand,
 .row-title,
-.set-k,
 .stat-v.small,
 .about-card h2,
 .fb-text {
