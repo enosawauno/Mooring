@@ -233,7 +233,7 @@ function syncView(model) {
   const selected = syncSelectedTask();
   if (!selected) {
     return `<div class="page">
-      <div class="page-head"><h1>同步</h1><p>从本地目录到远端存储的单向同步，执行前可预览确认。</p></div>
+      <div class="page-head"><h1>同步</h1><p>在本地目录与远端存储之间同步文件，执行前可预览确认。</p></div>
       <div class="empty">
         <div class="empty-title">还没有同步任务</div>
         <p class="empty-text">创建同步任务，配置连接、路径与触发方式。首次执行前需预览确认。</p>
