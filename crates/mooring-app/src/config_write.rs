@@ -297,6 +297,7 @@ fn load(path: &Path) -> Result<mooring_cli::Config, String> {
             targets: Vec::new(),
             notify: true,
             window_controls: mooring_cli::WindowControls::Traffic,
+            sync: mooring_cli::SyncConfig::default(),
         });
     }
     let text =
@@ -357,7 +358,100 @@ fn render(config: &mooring_cli::Config) -> String {
         }
         out.push('\n');
     }
-    out.push_str("  ]\n}\n");
+    out.push_str("  ]");
+    if !config.sync.is_default() {
+        render_sync(&config.sync, &mut out);
+    }
+    out.push_str("\n}\n");
+    out
+}
+
+/// 只写非默认的同步段：只做挂载的配置不该凭空多出一段 sync。
+fn render_sync(sync: &mooring_cli::SyncConfig, out: &mut String) {
+    out.push_str(",\n  \"sync\": {\n");
+    out.push_str(&format!(
+        "    \"max_parallel_tasks\": {},\n",
+        sync.max_parallel_tasks
+    ));
+    out.push_str(&format!(
+        "    \"bandwidth_limit_kib\": {},\n",
+        sync.bandwidth_limit_kib
+    ));
+    out.push_str("    \"tasks\": [\n");
+    for (index, task) in sync.tasks.iter().enumerate() {
+        out.push_str("      {\n");
+        out.push_str(&format!("        \"id\": {},\n", quote(&task.id)));
+        if !task.name.trim().is_empty() {
+            out.push_str(&format!("        \"name\": {},\n", quote(task.name.trim())));
+        }
+        out.push_str(&format!(
+            "        \"source\": {},\n",
+            quote(&task.source.display().to_string())
+        ));
+        out.push_str(&format!(
+            "        \"backend\": {},\n",
+            quote(task.backend.as_str())
+        ));
+        out.push_str(&format!("        \"host\": {},\n", quote(&task.host)));
+        out.push_str(&format!("        \"port\": {},\n", task.port));
+        out.push_str(&format!("        \"path\": {},\n", quote(&task.path)));
+        out.push_str(&format!(
+            "        \"credential_host\": {},\n",
+            quote(&task.credential_host)
+        ));
+        out.push_str(&format!(
+            "        \"trigger\": {},\n",
+            quote(task.trigger.as_str())
+        ));
+        if let Some(secs) = task.interval {
+            out.push_str(&format!("        \"interval\": {secs},\n"));
+        }
+        out.push_str("        \"tree\": [\n");
+        for (tree_index, entry) in task.tree.iter().enumerate() {
+            out.push_str(&format!(
+                "          {{ \"path\": {}, \"included\": {} }}",
+                quote(&entry.path),
+                entry.included
+            ));
+            if tree_index + 1 < task.tree.len() {
+                out.push(',');
+            }
+            out.push('\n');
+        }
+        out.push_str("        ],\n");
+        out.push_str("        \"rules\": {\n");
+        out.push_str(&format!(
+            "          \"include\": {},\n",
+            quote_list(&task.rules.include)
+        ));
+        out.push_str(&format!(
+            "          \"exclude\": {}\n",
+            quote_list(&task.rules.exclude)
+        ));
+        out.push_str("        },\n");
+        out.push_str(&format!("        \"transfers\": {},\n", task.transfers));
+        out.push_str(&format!(
+            "        \"mode\": {}\n",
+            quote(task.mode.as_str())
+        ));
+        out.push_str("      }");
+        if index + 1 < sync.tasks.len() {
+            out.push(',');
+        }
+        out.push('\n');
+    }
+    out.push_str("    ]\n  }");
+}
+
+fn quote_list(items: &[String]) -> String {
+    let mut out = String::from("[");
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(&quote(item));
+    }
+    out.push(']');
     out
 }
 
@@ -741,5 +835,64 @@ mod tests {
             .map(|t| t.id.clone())
             .collect();
         assert_eq!(ids, ["a", "b"]);
+    }
+
+    const SYNC_SAMPLE: &str = r#"{
+      "targets": [],
+      "sync": {
+        "max_parallel_tasks": 2,
+        "bandwidth_limit_kib": 1024,
+        "tasks": [
+          {
+            "id": "docs",
+            "name": "文档备份",
+            "source": "/Users/me/Documents",
+            "backend": "webdav",
+            "host": "nas.lan",
+            "port": 5006,
+            "path": "backup/docs",
+            "credential_host": "nas.lan",
+            "trigger": "interval",
+            "interval": 3600,
+            "tree": [
+              { "path": "docs", "included": true },
+              { "path": "docs/cache", "included": false }
+            ],
+            "rules": { "include": ["*.md"], "exclude": ["*.tmp"] },
+            "transfers": 8,
+            "mode": "copy"
+          }
+        ]
+      }
+    }"#;
+
+    /// 改挂载配置时不能把同步段顺手丢掉，写回后必须还能读回来。
+    #[test]
+    fn a_sync_section_survives_editing_other_settings() {
+        let dir = workspace("sync-kept");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SYNC_SAMPLE).expect("写不进配置");
+
+        let before = load(&path).expect("应当读得回来");
+        assert_eq!(before.sync.tasks.len(), 1);
+        set_notify(&path, false).expect("应当改成功");
+
+        let after = load(&path).expect("写出来的文件必须读得回去");
+        assert_eq!(after.sync, before.sync);
+
+        let text = std::fs::read_to_string(&path).expect("读不回文件");
+        assert!(text.contains("\"sync\""), "写回不能丢同步段");
+        assert!(text.contains("\"backend\": \"webdav\""), "{text}");
+    }
+
+    #[test]
+    fn a_config_without_sync_does_not_gain_a_sync_block() {
+        let dir = workspace("sync-absent");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SAMPLE).expect("写不进配置");
+
+        set_notify(&path, false).expect("应当改成功");
+        let text = std::fs::read_to_string(&path).expect("读不回文件");
+        assert!(!text.contains("\"sync\""), "老配置不该多出空同步段：\n{text}");
     }
 }

@@ -8,7 +8,10 @@ pub mod control;
 pub mod json;
 pub mod run;
 
-pub use config::{parse, Config, TargetConfig, WindowControls};
+pub use config::{
+    parse, Config, SyncBackend, SyncConfig, SyncMode, SyncRules, SyncTask, SyncTrigger,
+    TargetConfig, TreeEntry, WindowControls,
+};
 pub use run::{default_state_dir, plan, serve, state_dir, Plan, DEFAULT_LOG_EVERY};
 
 /// 版本号，供 `--version` 与日志引用。

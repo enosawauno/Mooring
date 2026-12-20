@@ -22,6 +22,136 @@ pub struct Config {
     /// 标题栏按钮的样式：`traffic` 是左上角交通灯，`caption` 是把
     /// 最小化/关闭画到右上角（Windows 习惯）。macOS 始终用交通灯。
     pub window_controls: WindowControls,
+    /// 同步任务与引擎级设置。缺省为空表，不影响只做挂载的旧配置。
+    pub sync: SyncConfig,
+}
+
+/// 同步段的引擎级设置与任务表。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SyncConfig {
+    /// 同时运行的同步任务数，1–4，缺省 1。
+    pub max_parallel_tasks: usize,
+    /// 非限速时段的全局总限速，单位 KiB/s；0 表示不限。
+    pub bandwidth_limit_kib: u64,
+    pub tasks: Vec<SyncTask>,
+}
+
+impl Default for SyncConfig {
+    fn default() -> Self {
+        SyncConfig {
+            max_parallel_tasks: 1,
+            bandwidth_limit_kib: 0,
+            tasks: Vec::new(),
+        }
+    }
+}
+
+impl SyncConfig {
+    /// 全默认时不写进文件：只做挂载的配置不需要凭空多出一段 sync。
+    pub fn is_default(&self) -> bool {
+        self.max_parallel_tasks == 1 && self.bandwidth_limit_kib == 0 && self.tasks.is_empty()
+    }
+}
+
+/// 同步任务的一条定义。v1 只做单向 copy，方向经 `mode` 留出扩展位。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SyncTask {
+    pub id: String,
+    /// 卡片上显示的名字。空串表示没填，界面回落到 id。
+    pub name: String,
+    /// 本地源目录。
+    pub source: PathBuf,
+    pub backend: SyncBackend,
+    pub host: String,
+    pub port: u16,
+    /// 目标端路径。
+    pub path: String,
+    /// 凭据库里的主机引用。缺省与 `host` 相同。
+    pub credential_host: String,
+    pub trigger: SyncTrigger,
+    /// 仅在定时触发时需要，单位秒。
+    pub interval: Option<u64>,
+    /// 勾选树：白名单语义，未勾中的不同步。
+    pub tree: Vec<TreeEntry>,
+    pub rules: SyncRules,
+    /// 任务内文件并发数，1–16，缺省 4。
+    pub transfers: u8,
+    pub mode: SyncMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncBackend {
+    Smb,
+    Webdav,
+    Sftp,
+}
+
+impl SyncBackend {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SyncBackend::Smb => "smb",
+            SyncBackend::Webdav => "webdav",
+            SyncBackend::Sftp => "sftp",
+        }
+    }
+
+    /// 配置省略端口时按后端的默认端口。
+    pub fn default_port(self) -> u16 {
+        match self {
+            SyncBackend::Smb => 445,
+            SyncBackend::Webdav => 443,
+            SyncBackend::Sftp => 22,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncTrigger {
+    Manual,
+    Interval,
+    Realtime,
+}
+
+impl SyncTrigger {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SyncTrigger::Manual => "manual",
+            SyncTrigger::Interval => "interval",
+            SyncTrigger::Realtime => "realtime",
+        }
+    }
+}
+
+/// 同步方向。v1 只实现 Copy，Sync / Bisync 先占位，后续补实现不改配置结构。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncMode {
+    Copy,
+    Sync,
+    Bisync,
+}
+
+impl SyncMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SyncMode::Copy => "copy",
+            SyncMode::Sync => "sync",
+            SyncMode::Bisync => "bisync",
+        }
+    }
+}
+
+/// 勾选树的一项。`included = false` 表示显式取消勾中。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeEntry {
+    pub path: String,
+    pub included: bool,
+}
+
+/// 自定义过滤规则，预设排除清单是硬底线，不在配置里。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SyncRules {
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
 }
 
 /// 标题栏按钮样式。配置里存字符串，读进来后只留这两个值。
@@ -75,6 +205,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
     let mut targets = Vec::new();
     let mut notify = true;
     let mut window_controls = WindowControls::default();
+    let mut sync = SyncConfig::default();
     let mut seen_ids: Vec<String> = Vec::new();
     for (name, value) in fields {
         match name.as_str() {
@@ -93,6 +224,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
                     targets.push(target);
                 }
             }
+            "sync" => sync = sync_section_of(value)?,
             other => return Err(format!("认不出的顶层字段 `{other}`")),
         }
     }
@@ -101,7 +233,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
     if let Some(message) = host_user_conflict(&targets) {
         return Err(message);
     }
-    Ok(Config { targets, notify, window_controls })
+    Ok(Config { targets, notify, window_controls, sync })
 }
 
 /// 同一台服务器只允许一个用户名。Windows 的 SMB 客户端每个登录会话对一台服务器
@@ -251,4 +383,247 @@ fn intent_of(value: &Value) -> Result<Intent, String> {
             value.kind()
         )),
     }
+}
+
+fn uint(value: &Value, name: &str, min: u64, max: u64) -> Result<u64, String> {
+    match value.as_num() {
+        Some(n) if n.fract() == 0.0 && n >= min as f64 && n <= max as f64 => Ok(n as u64),
+        Some(other) => Err(format!(
+            "`{name}` 应该是 {min} 到 {max} 之间的整数，实际是 {other}"
+        )),
+        None => Err(format!("`{name}` 应该是整数，实际是{}", value.kind())),
+    }
+}
+
+fn sync_section_of(value: &Value) -> Result<SyncConfig, String> {
+    let fields = value
+        .as_obj()
+        .ok_or_else(|| format!("`sync` 应该是对象，实际是{}", value.kind()))?;
+    let mut config = SyncConfig::default();
+    let mut seen_ids: Vec<String> = Vec::new();
+    for (field, value) in fields {
+        match field.as_str() {
+            "max_parallel_tasks" => {
+                config.max_parallel_tasks = uint(value, "max_parallel_tasks", 1, 4)? as usize
+            }
+            "bandwidth_limit_kib" => {
+                config.bandwidth_limit_kib = uint(value, "bandwidth_limit_kib", 0, 1_000_000_000)?
+            }
+            "tasks" => {
+                let items = value
+                    .as_arr()
+                    .ok_or_else(|| format!("`tasks` 应该是数组，实际是{}", value.kind()))?;
+                for (index, item) in items.iter().enumerate() {
+                    let task =
+                        sync_task(item).map_err(|err| format!("第 {index} 个同步任务：{err}"))?;
+                    if seen_ids.contains(&task.id) {
+                        return Err(format!("同步任务的 `id` 重复了：{}", task.id));
+                    }
+                    seen_ids.push(task.id.clone());
+                    config.tasks.push(task);
+                }
+            }
+            other => return Err(format!("`sync` 里认不出的字段 `{other}`")),
+        }
+    }
+    Ok(config)
+}
+
+fn sync_task(value: &Value) -> Result<SyncTask, String> {
+    let fields = value
+        .as_obj()
+        .ok_or_else(|| format!("应该是对象，实际是{}", value.kind()))?;
+
+    let mut id = None;
+    let mut name = Some(String::new());
+    let mut source = None;
+    let mut backend = None;
+    let mut host = None;
+    let mut port = None;
+    let mut path = None;
+    let mut credential_host = None;
+    let mut trigger = Some(SyncTrigger::Manual);
+    let mut interval = None;
+    let mut tree = None;
+    let mut rules = SyncRules::default();
+    let mut transfers = Some(4);
+    let mut mode = Some(SyncMode::Copy);
+
+    for (field, value) in fields {
+        match field.as_str() {
+            "id" => id = Some(text(value, "id")?),
+            "name" => name = Some(text(value, "name")?),
+            "source" => source = Some(PathBuf::from(text(value, "source")?)),
+            "backend" => backend = Some(sync_backend_of(value)?),
+            "host" => host = Some(text(value, "host")?),
+            "port" => port = Some(port_of(value)?),
+            "path" => path = Some(text(value, "path")?),
+            "credential_host" => credential_host = Some(text(value, "credential_host")?),
+            "trigger" => trigger = Some(sync_trigger_of(value)?),
+            "interval" => interval = Some(uint(value, "interval", 1, 1_000_000_000)?),
+            "tree" => tree = Some(sync_tree_of(value)?),
+            "rules" => rules = sync_rules_of(value)?,
+            "transfers" => transfers = Some(uint(value, "transfers", 1, 16)? as u8),
+            "mode" => mode = Some(sync_mode_of(value)?),
+            other => return Err(format!("认不出的字段 `{other}`")),
+        }
+    }
+
+    let id = id.ok_or("缺 `id`")?;
+    if id.trim().is_empty() {
+        return Err("`id` 是空的".to_string());
+    }
+    let source = source.ok_or("缺 `source`")?;
+    if source.to_string_lossy().trim().is_empty() {
+        return Err(format!("`{id}` 的 `source` 是空的"));
+    }
+    let backend = backend.ok_or("缺 `backend`")?;
+    let host = host.ok_or("缺 `host`")?;
+    if host.trim().is_empty() {
+        return Err(format!("`{id}` 的 `host` 是空的"));
+    }
+    let path = path.ok_or("缺 `path`")?;
+    if path.trim().is_empty() {
+        return Err(format!("`{id}` 的 `path` 是空的"));
+    }
+    let trigger = trigger.unwrap_or(SyncTrigger::Manual);
+    if trigger == SyncTrigger::Interval && interval.is_none() {
+        return Err(format!("`{id}` 是定时触发，必须给 `interval`"));
+    }
+    let credential_host = credential_host.unwrap_or_else(|| host.clone());
+    if credential_host.trim().is_empty() {
+        return Err(format!("`{id}` 的 `credential_host` 是空的"));
+    }
+    let tree = tree.unwrap_or_default();
+    if !tree.iter().any(|entry| entry.included) {
+        return Err(format!("`{id}` 的勾选树至少要选中一项"));
+    }
+
+    Ok(SyncTask {
+        id,
+        name: name.unwrap_or_default(),
+        source,
+        backend,
+        host,
+        port: port.unwrap_or_else(|| backend.default_port()),
+        path,
+        credential_host,
+        trigger,
+        interval,
+        tree,
+        rules,
+        transfers: transfers.unwrap_or(4),
+        mode: mode.unwrap_or(SyncMode::Copy),
+    })
+}
+
+fn sync_backend_of(value: &Value) -> Result<SyncBackend, String> {
+    match value.as_str().map(str::trim) {
+        Some("smb") => Ok(SyncBackend::Smb),
+        Some("webdav") => Ok(SyncBackend::Webdav),
+        Some("sftp") => Ok(SyncBackend::Sftp),
+        Some(other) => Err(format!(
+            "`backend` 只能是 smb、webdav 或 sftp，实际是 `{other}`"
+        )),
+        None => Err(format!(
+            "`backend` 应该是字符串，实际是{}",
+            value.kind()
+        )),
+    }
+}
+
+fn sync_trigger_of(value: &Value) -> Result<SyncTrigger, String> {
+    match value.as_str().map(str::trim) {
+        Some("manual") => Ok(SyncTrigger::Manual),
+        Some("interval") => Ok(SyncTrigger::Interval),
+        Some("realtime") => Ok(SyncTrigger::Realtime),
+        Some(other) => Err(format!(
+            "`trigger` 只能是 manual、interval 或 realtime，实际是 `{other}`"
+        )),
+        None => Err(format!(
+            "`trigger` 应该是字符串，实际是{}",
+            value.kind()
+        )),
+    }
+}
+
+fn sync_mode_of(value: &Value) -> Result<SyncMode, String> {
+    match value.as_str().map(str::trim) {
+        Some("copy") => Ok(SyncMode::Copy),
+        Some(other) => Err(format!(
+            "`mode` 只能是 copy；`{other}` 暂不支持"
+        )),
+        None => Err(format!("`mode` 应该是字符串，实际是{}", value.kind())),
+    }
+}
+
+fn port_of(value: &Value) -> Result<u16, String> {
+    match value.as_num() {
+        Some(n) if n.fract() == 0.0 && n >= 1.0 && n <= 65535.0 => Ok(n as u16),
+        Some(other) => Err(format!(
+            "`port` 应该是 1 到 65535 之间的整数，实际是 {other}（非法端口）"
+        )),
+        None => Err(format!(
+            "`port` 应该是整数，实际是{}（非法端口）",
+            value.kind()
+        )),
+    }
+}
+
+fn sync_tree_of(value: &Value) -> Result<Vec<TreeEntry>, String> {
+    let items = value
+        .as_arr()
+        .ok_or_else(|| format!("`tree` 应该是数组，实际是{}", value.kind()))?;
+    let mut entries = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let fields = item
+            .as_obj()
+            .ok_or_else(|| format!("第 {index} 项应该是对象，实际是{}", item.kind()))?;
+        let mut path = None;
+        let mut included = None;
+        for (field, value) in fields {
+            match field.as_str() {
+                "path" => path = Some(text(value, "path")?),
+                "included" => included = Some(flag(value, "included")?),
+                other => return Err(format!("第 {index} 项认不出的字段 `{other}`")),
+            }
+        }
+        let path = path.ok_or_else(|| format!("第 {index} 项缺 `path`"))?;
+        if path.trim().is_empty() {
+            return Err(format!("第 {index} 项的 `path` 是空的"));
+        }
+        let included = included.ok_or_else(|| format!("第 {index} 项缺 `included`"))?;
+        entries.push(TreeEntry { path, included });
+    }
+    Ok(entries)
+}
+
+fn sync_rules_of(value: &Value) -> Result<SyncRules, String> {
+    let fields = value
+        .as_obj()
+        .ok_or_else(|| format!("`rules` 应该是对象，实际是{}", value.kind()))?;
+    let mut rules = SyncRules::default();
+    for (field, value) in fields {
+        match field.as_str() {
+            "include" => rules.include = text_list_of(value, "include")?,
+            "exclude" => rules.exclude = text_list_of(value, "exclude")?,
+            other => return Err(format!("`rules` 里认不出的字段 `{other}`")),
+        }
+    }
+    Ok(rules)
+}
+
+fn text_list_of(value: &Value, name: &str) -> Result<Vec<String>, String> {
+    let items = value
+        .as_arr()
+        .ok_or_else(|| format!("`{name}` 应该是数组，实际是{}", value.kind()))?;
+    let mut out = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let entry = text(item, name).map_err(|err| format!("{name}[{index}]：{err}"))?;
+        if entry.trim().is_empty() {
+            return Err(format!("`{name}[{index}]` 是空的"));
+        }
+        out.push(entry);
+    }
+    Ok(out)
 }

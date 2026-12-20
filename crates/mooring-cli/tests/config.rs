@@ -5,7 +5,7 @@
 //! 程序会拿空挂载点去跑，而人以为自己写对了。
 
 use mooring_cli::json::{self, Value};
-use mooring_cli::{WindowControls, parse, TargetConfig};
+use mooring_cli::{SyncBackend, SyncMode, SyncTrigger, TargetConfig, WindowControls, parse};
 use mooring_core::{Intent, Interval};
 
 fn parse_json(text: &str) -> Value {
@@ -342,4 +342,207 @@ fn a_disabled_target_does_not_force_the_same_username() {
     )
     .expect("停用的目标不参与挂载，不该拦住配置");
     assert_eq!(config.targets.len(), 2);
+}
+
+// ── 同步任务配置 ──────────────────────────────────────────────────────
+
+const SYNC_FULL: &str = r#"{
+  "targets": [],
+  "sync": {
+    "max_parallel_tasks": 3,
+    "bandwidth_limit_kib": 2048,
+    "tasks": [
+      {
+        "id": "docs",
+        "name": "文档备份",
+        "source": "/Users/me/Documents",
+        "backend": "sftp",
+        "host": "nas.lan",
+        "port": 2222,
+        "path": "/vol1/docs",
+        "credential_host": "vault-host",
+        "trigger": "interval",
+        "interval": 1800,
+        "tree": [
+          { "path": "docs", "included": true },
+          { "path": "docs/cache", "included": false }
+        ],
+        "rules": { "include": ["*.md"], "exclude": ["*.tmp"] },
+        "transfers": 16,
+        "mode": "copy"
+      }
+    ]
+  }
+}"#;
+
+#[test]
+fn a_full_sync_section_round_trips() {
+    let config = parse(SYNC_FULL).expect("应当解析成功");
+    assert_eq!(config.sync.max_parallel_tasks, 3);
+    assert_eq!(config.sync.bandwidth_limit_kib, 2048);
+    assert_eq!(config.sync.tasks.len(), 1);
+    let task = &config.sync.tasks[0];
+    assert_eq!(task.id, "docs");
+    assert_eq!(task.name, "文档备份");
+    assert_eq!(task.source.to_string_lossy(), "/Users/me/Documents");
+    assert_eq!(task.backend, SyncBackend::Sftp);
+    assert_eq!(task.host, "nas.lan");
+    assert_eq!(task.port, 2222);
+    assert_eq!(task.path, "/vol1/docs");
+    assert_eq!(task.credential_host, "vault-host");
+    assert_eq!(task.trigger, SyncTrigger::Interval);
+    assert_eq!(task.interval, Some(1800));
+    assert_eq!(task.tree.len(), 2);
+    assert_eq!(task.tree[0].path, "docs");
+    assert!(task.tree[0].included);
+    assert_eq!(task.tree[1].path, "docs/cache");
+    assert!(!task.tree[1].included);
+    assert_eq!(task.rules.include, ["*.md"]);
+    assert_eq!(task.rules.exclude, ["*.tmp"]);
+    assert_eq!(task.transfers, 16);
+    assert_eq!(task.mode, SyncMode::Copy);
+}
+
+#[test]
+fn a_config_without_a_sync_section_defaults_to_empty_sync() {
+    let config = parse(r#"{"targets":[]}"#).expect("应当解析成功");
+    assert!(config.sync.tasks.is_empty());
+    assert_eq!(config.sync.max_parallel_tasks, 1);
+    assert_eq!(config.sync.bandwidth_limit_kib, 0);
+}
+
+#[test]
+fn a_minimal_sync_task_falls_back_to_safe_defaults() {
+    let config = parse(
+        r#"{"targets":[],"sync":{"tasks":[{
+            "id":"a","source":"/tmp/src","backend":"smb","host":"nas","path":"share/x",
+            "tree":[{"path":"/","included":true}]
+        }]}}"#,
+    )
+    .expect("应当解析成功");
+    let task = &config.sync.tasks[0];
+    assert_eq!(task.name, "");
+    assert_eq!(task.port, 445, "SMB 缺省端口");
+    assert_eq!(task.credential_host, "nas", "凭据引用缺省同 host");
+    assert_eq!(task.trigger, SyncTrigger::Manual);
+    assert_eq!(task.interval, None);
+    assert_eq!(task.transfers, 4);
+    assert_eq!(task.mode, SyncMode::Copy);
+    assert!(task.rules.include.is_empty());
+    assert!(task.rules.exclude.is_empty());
+}
+
+#[test]
+fn each_backend_has_its_own_default_port() {
+    for (backend, expected) in [("webdav", 443u16), ("sftp", 22u16)] {
+        let text = format!(
+            r#"{{"targets":[],"sync":{{"tasks":[{{
+                "id":"a","source":"/tmp/src","backend":"{backend}","host":"nas","path":"p",
+                "tree":[{{"path":"/","included":true}}]
+            }}]}}}}"#
+        );
+        let config = parse(&text).expect("应当解析成功");
+        assert_eq!(config.sync.tasks[0].port, expected, "{backend}");
+    }
+}
+
+#[test]
+fn unknown_keys_in_the_sync_section_are_rejected() {
+    let cases = [
+        r#"{"targets":[],"sync":{"bogus":1}}"#,
+        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true}],"bogus":1}]}}"#,
+        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true,"bogus":1}]}]}}"#,
+        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true}],"rules":{"bogus":[]}}]}}"#,
+    ];
+    for text in cases {
+        let err = parse(text).expect_err("未知字段应当被拒");
+        assert!(err.contains("bogus"), "{err}");
+    }
+}
+
+#[test]
+fn a_sync_task_without_a_source_dir_is_refused() {
+    for text in [
+        r#"{"targets":[],"sync":{"tasks":[{"id":"a","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true}]}]}}"#,
+        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"  ","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true}]}]}}"#,
+    ] {
+        let err = parse(text).expect_err("缺源目录应当报错");
+        assert!(err.contains("source"), "{err}");
+    }
+}
+
+#[test]
+fn a_sync_task_with_an_empty_selection_is_refused() {
+    for text in [
+        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p"}]}}"#,
+        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[]}]}}"#,
+        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":false}]}]}}"#,
+    ] {
+        let err = parse(text).expect_err("空勾选应当报错");
+        assert!(err.contains("勾选树") || err.contains("选中"), "{err}");
+    }
+}
+
+#[test]
+fn an_illegal_port_is_refused() {
+    for bad in ["0", "70000", "-1", "445.5", "\"445\""] {
+        let text = format!(
+            r#"{{"targets":[],"sync":{{"tasks":[{{
+                "id":"a","source":"/s","backend":"smb","host":"h","port":{bad},"path":"p",
+                "tree":[{{"path":"x","included":true}}]
+            }}]}}}}"#
+        );
+        let err = parse(&text).expect_err("非法端口应当报错");
+        assert!(err.contains("port"), "{err}");
+    }
+}
+
+#[test]
+fn illegal_sync_combinations_are_refused() {
+    let cases: [(&str, &str); 7] = [
+        (
+            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"ftp","host":"h","path":"p","tree":[{"path":"x","included":true}]}]}}"#,
+            "backend",
+        ),
+        (
+            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","trigger":"interval","tree":[{"path":"x","included":true}]}]}}"#,
+            "interval",
+        ),
+        (
+            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","transfers":17,"tree":[{"path":"x","included":true}]}]}}"#,
+            "transfers",
+        ),
+        (
+            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","transfers":0,"tree":[{"path":"x","included":true}]}]}}"#,
+            "transfers",
+        ),
+        (
+            r#"{"targets":[],"sync":{"max_parallel_tasks":5,"tasks":[]}}"#,
+            "max_parallel_tasks",
+        ),
+        (
+            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","mode":"sync","tree":[{"path":"x","included":true}]}]}}"#,
+            "copy",
+        ),
+        (
+            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","trigger":"realtime","interval":0,"tree":[{"path":"x","included":true}]}]}}"#,
+            "interval",
+        ),
+    ];
+    for (text, needle) in cases {
+        let err = parse(text).expect_err("非法组合应当报错");
+        assert!(err.contains(needle), "期望提到 `{needle}`，实际：{err}");
+    }
+}
+
+#[test]
+fn duplicate_sync_task_ids_are_rejected() {
+    let err = parse(
+        r#"{"targets":[],"sync":{"tasks":[
+            {"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true}]},
+            {"id":"a","source":"/t","backend":"smb","host":"h","path":"q","tree":[{"path":"y","included":true}]}
+        ]}}"#,
+    )
+    .expect_err("重复 id 应当报错");
+    assert!(err.contains("重复"), "{err}");
 }
