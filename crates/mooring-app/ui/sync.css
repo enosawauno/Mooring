@@ -1,23 +1,5 @@
 /* 同步任务界面。颜色一律取 theme.css 的变量，不写色值字面量。 */
 
-.sync-head-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 0 12px;
-  font-size: var(--text-small);
-  color: var(--text-secondary);
-}
-
-.sync-head-bar .btn {
-  margin-left: auto;
-}
-
-.sync-limits {
-  color: var(--text-faint);
-  font-size: var(--text-small);
-}
-
 .sync-row .sync-progress-text {
   margin-top: 2px;
   color: var(--text-faint);

@@ -218,11 +218,6 @@ function syncView(model) {
   }
   return `<div class="page split">
     <div class="list-col">
-      <div class="sync-head-bar">
-        <span>同步任务 <b>${tasks.length}</b></span>
-        <span class="sync-limits">并发 ${snap.max_parallel_tasks} · 限速 ${snap.bandwidth_limit_mb ? `${snap.bandwidth_limit_mb} MB/s` : "不限"}</span>
-        <button class="btn primary" data-act="sync-new">新建任务</button>
-      </div>
       <div class="list">
         ${tasks.map((task) => `<div class="row-wrap ${selected && task.id === selected.id ? "on" : ""}">${syncRowHTML(task, true)}</div>`).join("")}
       </div>
