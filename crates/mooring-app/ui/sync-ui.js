@@ -62,6 +62,36 @@ const SYNC_STATE_TEXT = {
 
 const SYNC_PROTOCOL = { smb: "SMB", webdav: "WebDAV", sftp: "SFTP" };
 const SYNC_TRIGGER = { manual: "手动", interval: "定时", realtime: "实时" };
+const SYNC_BACKEND_OPTIONS = [
+  ["smb", "SMB"],
+  ["webdav", "WebDAV（HTTPS）"],
+  ["sftp", "SFTP"]
+];
+const SYNC_TRIGGER_OPTIONS = [
+  ["manual", "手动"],
+  ["interval", "定时"],
+  ["realtime", "实时（目录变化）"]
+];
+
+/* 自绘下拉：原生 select 在深色 WKWebView 里仍按系统浅色控件绘制。 */
+function syncSelectHTML(field, options, current) {
+  const active = options.find(([value]) => value === current) || options[0];
+  return `<div class="sync-select" data-sync-select="${field}">
+    <button type="button" class="sync-select-trigger" data-sync-select-trigger="${field}" aria-haspopup="listbox" aria-expanded="false">
+      <span class="sync-select-label">${esc(active[1])}</span><i class="sync-caret" aria-hidden="true"></i>
+    </button>
+    <div class="sync-select-menu" role="listbox">
+      ${options.map(([value, label]) => `<button type="button" class="sync-select-option ${value === current ? "on" : ""}" role="option" aria-selected="${value === current}" data-sync-select-option="${field}" data-value="${esc(value)}"><span>${esc(label)}</span><svg class="sync-opt-check" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.4l2.4 2.4 4.6-5.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`).join("")}
+    </div>
+  </div>`;
+}
+
+function syncCheckHTML(path, checked) {
+  return `<label class="sync-check">
+    <input type="checkbox" data-sync-tree-check="${esc(path)}" ${checked ? "checked" : ""}>
+    <span class="sync-check-box" aria-hidden="true"><svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.4l2.4 2.4 4.6-5.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+  </label>`;
+}
 
 function syncProgressText(task) {
   const p = task.progress;
@@ -207,7 +237,7 @@ function syncTreeRows(task, entries, includedMap) {
   return tree.map((entry) => {
     const on = includedMap ? includedMap(entry.path) : entry.included;
     return `<div class="sync-tree-row" data-sync-tree="${esc(entry.path)}" data-dir="${entry.dir ? 1 : 0}">
-      <input type="checkbox" data-sync-tree-check="${esc(entry.path)}" ${on ? "checked" : ""}>
+      ${syncCheckHTML(entry.path, on)}
       <span>${esc(entry.path)}</span>
     </div>`;
   }).join("");
@@ -221,7 +251,7 @@ function syncFormOverlayHTML() {
   const tree = form.tree || [];
   const browse = form.browse || { rel: "", items: [], error: "", loading: false };
   const treeRows = tree.map((entry) => `<div class="sync-tree-row">
-      <input type="checkbox" data-sync-tree-check="${esc(entry.path)}" ${entry.included ? "checked" : ""}>
+      ${syncCheckHTML(entry.path, entry.included)}
       <span>${esc(entry.path)}</span><em>${entry.dir ? "目录" : "文件"}</em>
     </div>`).join("");
   const browseRows = (browse.items || []).map((item) => `<div class="sync-browse-item">
@@ -233,7 +263,7 @@ function syncFormOverlayHTML() {
   const field = (key, label, placeholder, type, extra) => `
     <div class="sync-field">
       <label>${label}</label>
-      <input data-sync-field="${key}" type="${type || "text"}" value="${esc(v[key] ?? "")}" placeholder="${placeholder || ""}" spellcheck="false" ${extra || ""}>
+      <input class="sync-input" data-sync-field="${key}" type="${type || "text"}" value="${esc(v[key] ?? "")}" placeholder="${placeholder || ""}" spellcheck="false" autocomplete="off" ${extra || ""}>
     </div>`;
   return `
     <div class="overlay">
@@ -248,25 +278,17 @@ function syncFormOverlayHTML() {
           <div class="sync-form-grid">
             ${field("name", "显示名称", "留空就用任务 ID")}
             ${field("id", "任务 ID", "留空自动生成（保存后不可改）", "text", form.editingId ? "disabled" : "")}
-            <div class="sync-field"><label>协议</label><select data-sync-field="backend">
-              <option value="smb" ${v.backend === "smb" ? "selected" : ""}>SMB</option>
-              <option value="webdav" ${v.backend === "webdav" ? "selected" : ""}>WebDAV（HTTPS）</option>
-              <option value="sftp" ${v.backend === "sftp" ? "selected" : ""}>SFTP</option>
-            </select></div>
+            <div class="sync-field"><label>协议</label>${syncSelectHTML("backend", SYNC_BACKEND_OPTIONS, v.backend)}</div>
             ${field("host", "主机地址", "IP 或主机名", "text")}
-            ${field("port", "端口", "留空用默认（445/443/22）", "number")}
+            ${field("port", "端口", "留空用默认（445/443/22）", "text", 'inputmode="numeric"')}
             ${field("path", "目标路径", "远端相对路径，如 docs/backup", "text")}
             ${field("credential_host", "凭据 host", "留空同主机")}
             ${field("source", "源目录", "本机目录绝对路径", "text")}
-            <div class="sync-field"><label>触发方式</label><select data-sync-field="trigger">
-              <option value="manual" ${v.trigger === "manual" ? "selected" : ""}>手动</option>
-              <option value="interval" ${v.trigger === "interval" ? "selected" : ""}>定时</option>
-              <option value="realtime" ${v.trigger === "realtime" ? "selected" : ""}>实时（目录变化）</option>
-            </select></div>
-            ${field("interval", "定时间隔（秒）", "仅定时需要，如 1800", "number")}
-            ${field("transfers", "任务内并发（1–16）", "4", "number")}
-            ${field("max_parallel_tasks", "同时任务数（1–4）", "1", "number")}
-            ${field("bandwidth_limit_mb", "全局限速 MB/s（0=不限）", "0", "number")}
+            <div class="sync-field"><label>触发方式</label>${syncSelectHTML("trigger", SYNC_TRIGGER_OPTIONS, v.trigger)}</div>
+            ${field("interval", "定时间隔（秒）", "仅定时需要，如 1800", "text", 'inputmode="numeric"')}
+            ${field("transfers", "任务内并发（1–16）", "4", "text", 'inputmode="numeric"')}
+            ${field("max_parallel_tasks", "同时任务数（1–4）", "1", "text", 'inputmode="numeric"')}
+            ${field("bandwidth_limit_mb", "全局限速 MB/s（0=不限）", "0", "text", 'inputmode="numeric"')}
           </div>
           <div class="sync-field sync-rules">
             <label>自定义排除规则（每行一条）</label>
@@ -779,6 +801,51 @@ document.addEventListener(
   true
 );
 
+function closeSyncSelects(except) {
+  document.querySelectorAll(".sync-select.open").forEach((node) => {
+    if (node === except) return;
+    node.classList.remove("open");
+    const trigger = node.querySelector("[data-sync-select-trigger]");
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+  });
+}
+
+document.addEventListener("click", (event) => {
+  const trigger = event.target.closest && event.target.closest("[data-sync-select-trigger]");
+  const option = event.target.closest && event.target.closest("[data-sync-select-option]");
+  const sync = syncState();
+  if (!sync.form.open) {
+    closeSyncSelects();
+    return;
+  }
+  if (trigger) {
+    event.preventDefault();
+    const wrap = trigger.closest(".sync-select");
+    const wasOpen = wrap.classList.contains("open");
+    closeSyncSelects(wrap);
+    wrap.classList.toggle("open", !wasOpen);
+    trigger.setAttribute("aria-expanded", String(!wasOpen));
+    return;
+  }
+  if (option) {
+    event.preventDefault();
+    const wrap = option.closest(".sync-select");
+    const field = option.dataset.syncSelectOption;
+    sync.form.values[field] = option.dataset.value || "";
+    const text = option.querySelector("span");
+    const label = wrap.querySelector(".sync-select-label");
+    if (label && text) label.textContent = text.textContent;
+    wrap.querySelectorAll(".sync-select-option").forEach((item) => {
+      const on = item === option;
+      item.classList.toggle("on", on);
+      item.setAttribute("aria-selected", String(on));
+    });
+    closeSyncSelects();
+    return;
+  }
+  closeSyncSelects();
+});
+
 document.addEventListener("input", (event) => {
   const field = event.target.closest && event.target.closest("[data-sync-field]");
   if (!field || !state.sync || !state.sync.form.open) return;
@@ -797,6 +864,11 @@ document.addEventListener("change", (event) => {
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   const sync = syncState();
+  if (document.querySelector(".sync-select.open")) {
+    event.preventDefault();
+    closeSyncSelects();
+    return;
+  }
   if (sync.preview) {
     event.preventDefault();
     sync.preview = null;
