@@ -364,8 +364,9 @@ const SYNC_FULL: &str = r#"{
         "trigger": "interval",
         "interval": 1800,
         "tree": [
-          { "path": "docs", "included": true },
-          { "path": "docs/cache", "included": false }
+          { "path": "docs", "included": true, "dir": true },
+          { "path": "docs/cache", "included": false, "dir": true },
+          { "path": "docs/README.md", "included": true, "dir": false }
         ],
         "rules": { "include": ["*.md"], "exclude": ["*.tmp"] },
         "transfers": 16,
@@ -392,11 +393,16 @@ fn a_full_sync_section_round_trips() {
     assert_eq!(task.credential_host, "vault-host");
     assert_eq!(task.trigger, SyncTrigger::Interval);
     assert_eq!(task.interval, Some(1800));
-    assert_eq!(task.tree.len(), 2);
+    assert_eq!(task.tree.len(), 3);
     assert_eq!(task.tree[0].path, "docs");
     assert!(task.tree[0].included);
+    assert!(task.tree[0].dir);
     assert_eq!(task.tree[1].path, "docs/cache");
     assert!(!task.tree[1].included);
+    assert!(task.tree[1].dir);
+    assert_eq!(task.tree[2].path, "docs/README.md");
+    assert!(task.tree[2].included);
+    assert!(!task.tree[2].dir);
     assert_eq!(task.rules.include, ["*.md"]);
     assert_eq!(task.rules.exclude, ["*.tmp"]);
     assert_eq!(task.transfers, 16);
@@ -430,6 +436,7 @@ fn a_minimal_sync_task_falls_back_to_safe_defaults() {
     assert_eq!(task.mode, SyncMode::Copy);
     assert!(task.rules.include.is_empty());
     assert!(task.rules.exclude.is_empty());
+    assert!(task.tree[0].dir, "缺省按目录处理");
 }
 
 #[test]

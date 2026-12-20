@@ -409,9 +409,10 @@ fn render_sync(sync: &mooring_cli::SyncConfig, out: &mut String) {
         out.push_str("        \"tree\": [\n");
         for (tree_index, entry) in task.tree.iter().enumerate() {
             out.push_str(&format!(
-                "          {{ \"path\": {}, \"included\": {} }}",
+                "          {{ \"path\": {}, \"included\": {}, \"dir\": {} }}",
                 quote(&entry.path),
-                entry.included
+                entry.included,
+                entry.dir
             ));
             if tree_index + 1 < task.tree.len() {
                 out.push(',');
@@ -855,8 +856,9 @@ mod tests {
             "trigger": "interval",
             "interval": 3600,
             "tree": [
-              { "path": "docs", "included": true },
-              { "path": "docs/cache", "included": false }
+              { "path": "docs", "included": true, "dir": true },
+              { "path": "docs/cache", "included": false, "dir": true },
+              { "path": "docs/README.md", "included": true, "dir": false }
             ],
             "rules": { "include": ["*.md"], "exclude": ["*.tmp"] },
             "transfers": 8,

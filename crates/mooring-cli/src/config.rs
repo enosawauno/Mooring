@@ -145,6 +145,8 @@ impl SyncMode {
 pub struct TreeEntry {
     pub path: String,
     pub included: bool,
+    /// 勾中的是目录还是单个文件：目录的勾中会继承包含其内容，文件不会。
+    pub dir: bool,
 }
 
 /// 自定义过滤规则，预设排除清单是硬底线，不在配置里。
@@ -581,10 +583,12 @@ fn sync_tree_of(value: &Value) -> Result<Vec<TreeEntry>, String> {
             .ok_or_else(|| format!("第 {index} 项应该是对象，实际是{}", item.kind()))?;
         let mut path = None;
         let mut included = None;
+        let mut dir = None;
         for (field, value) in fields {
             match field.as_str() {
                 "path" => path = Some(text(value, "path")?),
                 "included" => included = Some(flag(value, "included")?),
+                "dir" => dir = Some(flag(value, "dir")?),
                 other => return Err(format!("第 {index} 项认不出的字段 `{other}`")),
             }
         }
@@ -593,7 +597,11 @@ fn sync_tree_of(value: &Value) -> Result<Vec<TreeEntry>, String> {
             return Err(format!("第 {index} 项的 `path` 是空的"));
         }
         let included = included.ok_or_else(|| format!("第 {index} 项缺 `included`"))?;
-        entries.push(TreeEntry { path, included });
+        entries.push(TreeEntry {
+            path,
+            included,
+            dir: dir.unwrap_or(true),
+        });
     }
     Ok(entries)
 }

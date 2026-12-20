@@ -7,6 +7,7 @@ pub mod config;
 pub mod control;
 pub mod json;
 pub mod run;
+pub mod sync;
 
 pub use config::{
     parse, Config, SyncBackend, SyncConfig, SyncMode, SyncRules, SyncTask, SyncTrigger,
