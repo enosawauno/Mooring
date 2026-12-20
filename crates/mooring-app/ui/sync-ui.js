@@ -65,9 +65,9 @@ const SYNC_PROTOCOL = { smb: "SMB", webdav: "WebDAV", sftp: "SFTP" };
 const SYNC_TRIGGER = { manual: "手动", interval: "定时", realtime: "实时" };
 const SYNC_MODE_TEXT = { copy: "仅上传", download: "仅下载", bisync: "双向同步" };
 const SYNC_REMOTE_PATH_HINT = {
-  smb: "SMB：共享内路径，如同步目录/Mooring Sync",
-  webdav: "WebDAV：根下路径，如 /同步目录/Mooring Sync",
-  sftp: "SFTP：服务器绝对路径，如 /vol1/1000/同步目录/Mooring Sync"
+  smb: "同步目录/Mooring Sync",
+  webdav: "/同步目录/Mooring Sync",
+  sftp: "/vol1/1000/同步目录/Mooring Sync"
 };
 
 function syncRemotePathHint(backend) {
@@ -326,7 +326,6 @@ function syncFormOverlayHTML() {
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M1.75 4.25A1.25 1.25 0 0 1 3 3h3l1.3 1.5H13A1.25 1.25 0 0 1 14.25 5.75v5.5A1.25 1.25 0 0 1 13 12.5H3a1.25 1.25 0 0 1-1.25-1.25v-7Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
           </button>
         </div>
-        <span class="sync-field-hint" data-sync-path-hint>${esc(syncRemotePathHint(v.backend))}</span>
       </div>
     </div>
       <div class="sync-tree-block">
@@ -1207,11 +1206,8 @@ document.addEventListener("click", (event) => {
       if (star) star.hidden = sync.form.values.trigger !== "interval";
     }
     if (field === "backend") {
-      const hint = syncRemotePathHint(sync.form.values.backend);
-      const hintNode = document.querySelector("[data-sync-path-hint]");
-      if (hintNode) hintNode.textContent = hint;
       const pathInput = document.querySelector("[data-sync-field='path']");
-      if (pathInput) pathInput.placeholder = hint;
+      if (pathInput) pathInput.placeholder = syncRemotePathHint(sync.form.values.backend);
     }
     const text = option.querySelector("span");
     const label = wrap.querySelector(".sync-select-label");
