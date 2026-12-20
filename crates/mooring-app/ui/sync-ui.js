@@ -208,11 +208,10 @@ function syncView(model) {
   const selected = syncSelectedTask();
   if (!selected) {
     return `<div class="page">
-      <div class="page-head"><h1>同步</h1><p>把本地目录单向复制到 SMB / WebDAV / SFTP。首次运行先预演，确认后才真正传输。</p></div>
+      <div class="page-head"><h1>同步</h1><p>从本地目录到远端存储的单向同步，支持预演确认后执行。</p></div>
       <div class="empty">
-        <div class="empty-mark">${ICONS.anchor}</div>
         <div class="empty-title">还没有同步任务</div>
-        <p class="empty-text">新建一个任务，选择协议、目标主机与源目录。首跑会先给出将传输的统计数字，确认后才执行。</p>
+        <p class="empty-text">创建同步任务，配置连接、路径与触发方式。首次执行前需预演确认。</p>
         <button class="btn primary wide" data-act="sync-new">新建同步任务</button>
       </div>
     </div>`;
