@@ -161,7 +161,7 @@ function syncDetailHTML(task, detail) {
         <div><span>任务内并发</span><b>${task.transfers} 文件</b></div>
         <div><span>状态</span><b>${esc(stateText)}</b></div>
         <div><span>原路径</span><b>${esc(task.source)}</b></div>
-        <div><span>目标路径</span><b>${esc(SYNC_PROTOCOL[task.backend] || task.backend)} ${esc(task.host)}${task.port ? `:${task.port}` : ""}/${esc(task.path)}</b></div>
+        <div><span>目标路径</span><b>${esc(task.path)}</b></div>
       </div>
 
       ${realtime ? `<div class="detail-note s-snagged">实时监听已停用：${esc(realtime)}。可改回定时或手动触发。</div>` : ""}
