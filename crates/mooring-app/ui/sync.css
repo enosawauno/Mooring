@@ -105,9 +105,9 @@
 }
 
 .sync-form-panel {
-  /* 三步共用同一尺寸：高度固定、不随步骤内容伸缩，矮屏时不超过视口剩余空间。 */
+  /* 四步共用同一尺寸：高度固定、不随步骤内容伸缩，矮屏时不超过视口剩余空间。 */
   width: min(760px, calc(100vw - 80px));
-  height: min(650px, calc(100vh - 60px));
+  height: min(560px, calc(100vh - 60px));
   max-height: calc(100vh - 60px);
   display: flex;
   flex-direction: column;
@@ -509,7 +509,7 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-  max-height: 220px;
+  max-height: 160px;
   overflow: auto;
 }
 
