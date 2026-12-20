@@ -8,7 +8,7 @@ function syncState() {
       detail: null,
       detailId: null,
       detailLoading: null,
-      form: { open: false, editingId: null, values: null, tree: [], browse: { rel: "", items: [], error: "", loading: false }, error: "", busy: false },
+      form: { open: false, editingId: null, step: 1, values: null, tree: [], browse: { rel: "", items: [], error: "", loading: false }, error: "", busy: false },
       preview: null,
       hostKey: null,
       busy: false,
@@ -243,10 +243,13 @@ function syncTreeRows(task, entries, includedMap) {
   }).join("");
 }
 
+const SYNC_FORM_STEPS = ["连接目标", "源目录", "触发与规则"];
+
 function syncFormOverlayHTML() {
   const sync = syncState();
   const form = sync.form;
   if (!form.open) return "";
+  const step = form.step || 1;
   const v = form.values;
   const tree = form.tree || [];
   const browse = form.browse || { rel: "", items: [], error: "", loading: false };
@@ -260,11 +263,66 @@ function syncFormOverlayHTML() {
       </button>
       ${item.dir ? `<button class="sync-browse-enter" data-act="sync-browse-enter" data-id="${esc(item.path)}">进入</button>` : ""}
     </div>`).join("");
-  const field = (key, label, placeholder, type, extra) => `
-    <div class="sync-field">
-      <label>${label}</label>
-      <input class="sync-input" data-sync-field="${key}" type="${type || "text"}" value="${esc(v[key] ?? "")}" placeholder="${placeholder || ""}" spellcheck="false" autocomplete="off" ${extra || ""}>
+  const req = (on) => (on ? '<i class="sync-req" aria-hidden="true">*</i>' : "");
+  const field = (key, label, placeholder, opts) => {
+    const options = opts || {};
+    return `<div class="sync-field">
+      <label>${label}${req(options.required)}</label>
+      <input class="sync-input" data-sync-field="${key}" type="${options.type || "text"}" value="${esc(v[key] ?? "")}" placeholder="${placeholder || ""}" spellcheck="false" autocomplete="off" ${options.extra || ""}>
     </div>`;
+  };
+  const stepBar = `<div class="sync-steps" aria-label="步骤">
+      ${SYNC_FORM_STEPS.map((name, index) => {
+        const n = index + 1;
+        const cls = n === step ? "on" : n < step ? "done" : "";
+        return `${index ? '<i class="sync-step-sep" aria-hidden="true"></i>' : ""}<span class="sync-step ${cls}"><b>${n}</b>${esc(name)}</span>`;
+      }).join("")}
+    </div>`;
+  const stepOne = `<div class="sync-form-grid">
+      ${field("name", "显示名称", "留空就用任务 ID")}
+      ${field("id", "任务 ID", "留空自动生成（保存后不可改）", { extra: form.editingId ? "disabled" : "" })}
+      <div class="sync-field"><label>协议${req(true)}</label>${syncSelectHTML("backend", SYNC_BACKEND_OPTIONS, v.backend)}</div>
+      ${field("host", "主机地址", "IP 或主机名", { required: true })}
+      ${field("port", "端口", "留空用默认（445/443/22）", { extra: 'inputmode="numeric"' })}
+      ${field("path", "目标路径", "远端相对路径，如 docs/backup", { required: true })}
+      ${field("credential_host", "凭据 host", "留空同主机")}
+    </div>`;
+  const stepTwo = `
+      <div class="sync-field sync-span">
+        <label>源目录${req(true)}</label>
+        <input class="sync-input" data-sync-field="source" type="text" value="${esc(v.source ?? "")}" placeholder="本机目录绝对路径" spellcheck="false" autocomplete="off">
+      </div>
+      <div class="sync-tree-block">
+        <div class="sync-tree-head"><span>源目录勾选树${req(true)}（白名单，未勾中的不同步）</span>
+          <button class="btn" data-act="sync-tree-load" ${form.busy ? "disabled" : ""}>加载源目录</button>
+        </div>
+        ${browse.error ? `<div class="detail-note s-snagged">${esc(browse.error)}</div>` : ""}
+        ${browse.rel ? `<div class="sync-browse-cur">当前：${esc(browse.rel)} <button class="btn" data-act="sync-browse-up">上一级</button></div>` : ""}
+        <div class="sync-tree-cols">
+          <div class="sync-tree-list">${treeRows || '<div class="event empty-row">还没有勾选，先加载源目录或手动添加根 "/"</div>'}</div>
+          <div class="sync-browse-list">${browse.loading ? '<div class="event empty-row">正在读取…</div>' : browseRows || '<div class="event empty-row">加载后点目录/文件加入勾选</div>'}</div>
+        </div>
+      </div>`;
+  const stepThree = `<div class="sync-form-grid">
+      <div class="sync-field"><label>触发方式${req(true)}</label>${syncSelectHTML("trigger", SYNC_TRIGGER_OPTIONS, v.trigger)}</div>
+      <div class="sync-field">
+        <label>定时间隔（秒）<i class="sync-req" data-sync-req="interval" ${v.trigger === "interval" ? "" : "hidden"}>*</i></label>
+        <input class="sync-input" data-sync-field="interval" type="text" value="${esc(v.interval ?? "")}" placeholder="仅定时需要，如 1800" spellcheck="false" autocomplete="off" inputmode="numeric">
+      </div>
+      ${field("transfers", "任务内并发（1–16）", "4", { extra: 'inputmode="numeric"' })}
+      ${field("max_parallel_tasks", "同时任务数（1–4）", "1", { extra: 'inputmode="numeric"' })}
+      ${field("bandwidth_limit_mb", "全局限速 MB/s（0=不限）", "0", { extra: 'inputmode="numeric"' })}
+    </div>
+    <div class="sync-field sync-rules">
+      <label>自定义排除规则（每行一条）</label>
+      <textarea data-sync-field="exclude" rows="2" placeholder="*.tmp&#10;node_modules/**">${esc(v.excludeText || "")}</textarea>
+    </div>
+    <div class="sync-field sync-rules">
+      <label>自定义包含规则（每行一条）</label>
+      <textarea data-sync-field="include" rows="2" placeholder="*.md&#10;photos/**">${esc(v.includeText || "")}</textarea>
+    </div>`;
+  const body = step === 1 ? stepOne : step === 2 ? stepTwo : stepThree;
+  const isLast = step >= 3;
   return `
     <div class="overlay">
       <div class="add-panel sync-form-panel" role="dialog" aria-modal="true" aria-label="${form.editingId ? "编辑同步任务" : "新建同步任务"}">
@@ -275,45 +333,16 @@ function syncFormOverlayHTML() {
           </button>
         </div>
         <div class="sync-form-body">
-          <div class="sync-form-grid">
-            ${field("name", "显示名称", "留空就用任务 ID")}
-            ${field("id", "任务 ID", "留空自动生成（保存后不可改）", "text", form.editingId ? "disabled" : "")}
-            <div class="sync-field"><label>协议</label>${syncSelectHTML("backend", SYNC_BACKEND_OPTIONS, v.backend)}</div>
-            ${field("host", "主机地址", "IP 或主机名", "text")}
-            ${field("port", "端口", "留空用默认（445/443/22）", "text", 'inputmode="numeric"')}
-            ${field("path", "目标路径", "远端相对路径，如 docs/backup", "text")}
-            ${field("credential_host", "凭据 host", "留空同主机")}
-            ${field("source", "源目录", "本机目录绝对路径", "text")}
-            <div class="sync-field"><label>触发方式</label>${syncSelectHTML("trigger", SYNC_TRIGGER_OPTIONS, v.trigger)}</div>
-            ${field("interval", "定时间隔（秒）", "仅定时需要，如 1800", "text", 'inputmode="numeric"')}
-            ${field("transfers", "任务内并发（1–16）", "4", "text", 'inputmode="numeric"')}
-            ${field("max_parallel_tasks", "同时任务数（1–4）", "1", "text", 'inputmode="numeric"')}
-            ${field("bandwidth_limit_mb", "全局限速 MB/s（0=不限）", "0", "text", 'inputmode="numeric"')}
-          </div>
-          <div class="sync-field sync-rules">
-            <label>自定义排除规则（每行一条）</label>
-            <textarea data-sync-field="exclude" rows="2" placeholder="*.tmp&#10;node_modules/**">${esc(v.excludeText || "")}</textarea>
-          </div>
-          <div class="sync-field sync-rules">
-            <label>自定义包含规则（每行一条）</label>
-            <textarea data-sync-field="include" rows="2" placeholder="*.md&#10;photos/**">${esc(v.includeText || "")}</textarea>
-          </div>
-          <div class="sync-tree-block">
-            <div class="sync-tree-head"><span>源目录勾选树（白名单，未勾中的不同步）</span>
-              <button class="btn" data-act="sync-tree-load" ${form.busy ? "disabled" : ""}>加载源目录</button>
-            </div>
-            ${browse.error ? `<div class="detail-note s-snagged">${esc(browse.error)}</div>` : ""}
-            ${browse.rel ? `<div class="sync-browse-cur">当前：${esc(browse.rel)} <button class="btn" data-act="sync-browse-up">上一级</button></div>` : ""}
-            <div class="sync-tree-cols">
-              <div class="sync-tree-list">${treeRows || '<div class="event empty-row">还没有勾选，先加载源目录或手动添加根 "/"</div>'}</div>
-              <div class="sync-browse-list">${browse.loading ? '<div class="event empty-row">正在读取…</div>' : browseRows || '<div class="event empty-row">加载后点目录/文件加入勾选</div>'}</div>
-            </div>
-          </div>
+          ${stepBar}
+          ${body}
           <div class="add-error">${esc(form.error || "")}</div>
         </div>
         <div class="add-foot sync-form-foot">
-          <button class="btn" data-act="sync-form-close" ${form.busy ? "disabled" : ""}>取消</button>
-          <button class="btn primary" data-act="sync-form-submit" ${form.busy ? "disabled" : ""}>${form.busy ? "正在保存" : "保存并预检"}</button>
+          <div class="sync-foot-side">
+            ${step > 1 ? `<button class="btn" data-act="sync-form-prev" ${form.busy ? "disabled" : ""}>上一步</button>` : ""}
+            <button class="btn" data-act="sync-form-close" ${form.busy ? "disabled" : ""}>取消</button>
+          </div>
+          <button class="btn primary" data-act="${isLast ? "sync-form-submit" : "sync-form-next"}" ${form.busy ? "disabled" : ""}>${form.busy ? "正在保存" : isLast ? "保存并预检" : "下一步"}</button>
         </div>
       </div>
     </div>`;
@@ -412,7 +441,7 @@ function openSyncForm(task) {
   } else {
     tree = [{ path: "/", included: true, dir: true }];
   }
-  sync.form = { open: true, editingId: task ? task.id : null, values, tree, browse: { rel: "", items: [], error: "", loading: false }, error: "", busy: false };
+  sync.form = { open: true, editingId: task ? task.id : null, step: 1, values, tree, browse: { rel: "", items: [], error: "", loading: false }, error: "", busy: false };
   render();
 }
 
@@ -516,6 +545,24 @@ async function syncLoadBrowse() {
   render();
 }
 
+function syncStepError(form, step) {
+  const v = form.values || {};
+  if (step === 1) {
+    if (!String(v.host || "").trim()) return "请填写主机地址";
+    if (!String(v.path || "").trim()) return "请填写目标路径";
+  }
+  if (step === 2) {
+    if (!String(v.source || "").trim()) return "请填写源目录";
+    if (!(form.tree || []).some((entry) => entry.included)) return "勾选树至少要选中一项";
+  }
+  if (step === 3 && v.trigger === "interval") {
+    const text = String(v.interval || "").trim();
+    const n = Number(text);
+    if (!text || !Number.isFinite(n) || n <= 0) return "定时触发需要填写大于 0 的间隔秒数";
+  }
+  return "";
+}
+
 async function handleSyncAction(action, id) {
   const sync = syncState();
   if (action === "sync-new") {
@@ -524,6 +571,26 @@ async function handleSyncAction(action, id) {
   }
   if (action === "sync-form-close") {
     closeSyncForm();
+    return true;
+  }
+  if (action === "sync-form-next") {
+    if (!sync.form.open || sync.form.busy) return true;
+    const err = syncStepError(sync.form, sync.form.step || 1);
+    if (err) {
+      sync.form.error = err;
+      render();
+      return true;
+    }
+    sync.form.error = "";
+    sync.form.step = Math.min(3, (sync.form.step || 1) + 1);
+    render();
+    return true;
+  }
+  if (action === "sync-form-prev") {
+    if (!sync.form.open || sync.form.busy) return true;
+    sync.form.error = "";
+    sync.form.step = Math.max(1, (sync.form.step || 1) - 1);
+    render();
     return true;
   }
   if (action === "sync-edit") {
@@ -832,6 +899,10 @@ document.addEventListener("click", (event) => {
     const wrap = option.closest(".sync-select");
     const field = option.dataset.syncSelectOption;
     sync.form.values[field] = option.dataset.value || "";
+    if (field === "trigger") {
+      const star = document.querySelector("[data-sync-req='interval']");
+      if (star) star.hidden = sync.form.values.trigger !== "interval";
+    }
     const text = option.querySelector("span");
     const label = wrap.querySelector(".sync-select-label");
     if (label && text) label.textContent = text.textContent;
