@@ -132,6 +132,42 @@
   width: 100%;
 }
 
+.sync-path-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.sync-path-wrap .sync-input {
+  padding-right: 36px;
+}
+
+.sync-path-pick {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.sync-path-pick:hover {
+  color: var(--text-primary);
+  background: var(--surface-card);
+}
+
+.sync-path-pick:focus-visible {
+  outline: 2px solid var(--border-glow);
+  outline-offset: 1px;
+}
+
 .sync-steps {
   display: flex;
   align-items: stretch;

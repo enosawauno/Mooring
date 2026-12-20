@@ -261,6 +261,10 @@ const bridge = {
 
   async syncCredentialHint(hostName) {
     return TAURI.core.invoke("sync_credential_hint", { hostName });
+  },
+
+  async pickSyncSourceFolder(initial) {
+    return TAURI.core.invoke("pick_sync_source_folder", { initial: initial || "" });
   }
 };
 

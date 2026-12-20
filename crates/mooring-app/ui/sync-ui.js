@@ -243,7 +243,7 @@ function syncTreeRows(task, entries, includedMap) {
   }).join("");
 }
 
-const SYNC_FORM_STEPS = ["连接目标", "源目录", "触发与规则"];
+const SYNC_FORM_STEPS = ["连接目标", "路径与内容", "触发与规则"];
 
 function syncFormOverlayHTML() {
   const sync = syncState();
@@ -287,15 +287,21 @@ function syncFormOverlayHTML() {
         <input class="sync-input" data-sync-field="password" type="password" value="${esc(v.password ?? "")}" placeholder="${form.hasSavedCredential ? "已保存，留空表示不改" : "该账号的服务器密码"}" spellcheck="false" autocomplete="new-password">
       </div>
       <div class="sync-field"><label>协议${req(true)}</label>${syncSelectHTML("backend", SYNC_BACKEND_OPTIONS, v.backend)}</div>
-      ${field("path", "目标路径", "远端相对路径，如 docs/backup", { required: true })}
       ${field("name", "显示名称", "留空就用任务 ID")}
       ${field("id", "任务 ID", "留空自动生成（保存后不可改）", { extra: form.editingId ? "disabled" : "" })}
     </div>`;
-  const stepTwo = `
-      <div class="sync-field sync-span">
-        <label>源目录${req(true)}</label>
-        <input class="sync-input" data-sync-field="source" type="text" value="${esc(v.source ?? "")}" placeholder="本机目录绝对路径" spellcheck="false" autocomplete="off">
+  const stepTwo = `<div class="sync-form-grid">
+      <div class="sync-field">
+        <label>电脑端路径${req(true)}</label>
+        <div class="sync-path-wrap">
+          <input class="sync-input" data-sync-field="source" type="text" value="${esc(v.source ?? "")}" placeholder="本机目录绝对路径" spellcheck="false" autocomplete="off">
+          <button type="button" class="sync-path-pick" data-act="sync-pick-folder" title="选择文件夹" aria-label="选择文件夹">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M1.75 4.25A1.25 1.25 0 0 1 3 3h3l1.3 1.5H13A1.25 1.25 0 0 1 14.25 5.75v5.5A1.25 1.25 0 0 1 13 12.5H3a1.25 1.25 0 0 1-1.25-1.25v-7Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
       </div>
+      ${field("path", "NAS 远端路径", "远端相对路径，如 docs/backup", { required: true })}
+    </div>
       <div class="sync-tree-block">
         <div class="sync-tree-head"><span>源目录勾选树${req(true)}（白名单，未勾中的不同步）</span>
           <button class="btn" data-act="sync-tree-load" ${form.busy ? "disabled" : ""}>加载源目录</button>
@@ -611,10 +617,10 @@ function syncStepError(form, step) {
     if (!String(v.username || "").trim()) return "请填写用户名";
     const pass = String(v.password || "");
     if (!form.hasSavedCredential && (!pass || pass === PASSWORD_MASK)) return "请填写密码";
-    if (!String(v.path || "").trim()) return "请填写目标路径";
   }
   if (step === 2) {
-    if (!String(v.source || "").trim()) return "请填写源目录";
+    if (!String(v.source || "").trim()) return "请填写电脑端路径";
+    if (!String(v.path || "").trim()) return "请填写 NAS 远端路径";
     if (!(form.tree || []).some((entry) => entry.included)) return "勾选树至少要选中一项";
   }
   if (step === 3 && v.trigger === "interval") {
@@ -655,6 +661,21 @@ async function handleSyncAction(action, id) {
     sync.form.error = "";
     sync.form.step = Math.max(1, (sync.form.step || 1) - 1);
     render();
+    return true;
+  }
+  if (action === "sync-pick-folder") {
+    if (!sync.form.open || sync.form.busy) return true;
+    try {
+      const picked = await bridge.pickSyncSourceFolder(String(sync.form.values.source || "").trim());
+      if (picked) {
+        sync.form.values.source = picked;
+        sync.form.browse = { rel: "", items: [], error: "", loading: false };
+        render();
+      }
+    } catch (err) {
+      sync.form.error = String(err);
+      render();
+    }
     return true;
   }
   if (action === "sync-edit") {

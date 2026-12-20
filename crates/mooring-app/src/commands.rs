@@ -126,6 +126,16 @@ pub fn sync_credential_hint(
     host.sync_credential_hint(&host_name)
 }
 
+/// 弹系统文件夹选择框，给电脑端路径挑一个目录；取消返回空。
+#[tauri::command]
+pub async fn pick_sync_source_folder(initial: Option<String>) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::folder_picker::pick_folder(initial.as_deref())
+    })
+    .await
+    .map_err(|err| format!("打开文件夹选择框失败：{err}"))?
+}
+
 // 自动分配位置的判据必须被外部测试文件锁住：判错一边就会悄悄改掉别人的路径。
 #[cfg(all(test, target_os = "macos"))]
 #[path = "commands_tests.rs"]

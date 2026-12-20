@@ -11,6 +11,7 @@ mod console;
 mod diagnose;
 mod dto;
 mod feedback;
+mod folder_picker;
 mod host;
 mod host_sessions;
 mod host_util;
@@ -323,7 +324,8 @@ fn main() {
             commands::sync_scan_host_keys,
             commands::sync_confirm_host_keys,
             commands::sync_browse_dir,
-            commands::sync_credential_hint
+            commands::sync_credential_hint,
+            commands::pick_sync_source_folder
         ])
         .setup(move |app| {
             // 只在菜单栏里待着，不进 Dock / 任务栏：挂载工具常驻，不该占一个图标位。
