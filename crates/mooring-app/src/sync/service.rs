@@ -806,6 +806,8 @@ fn task_view(task: &SyncTask, state_dir: &Path, progress: Option<&SyncProgress>)
         bytes: item.bytes,
         total_bytes: item.total_bytes,
         speed: item.speed,
+        speed_samples: item.speed_samples.clone(),
+        elapsed_ms: item.elapsed_ms,
         transfers: item.transfers,
         total_transfers: item.total_transfers,
         errors: item.errors,

@@ -8,7 +8,7 @@ function syncState() {
       detail: null,
       detailId: null,
       detailLoading: null,
-      form: { open: false, editingId: null, step: 1, values: null, tree: [], browse: { rel: "", items: [], error: "", loading: false }, error: "", busy: false },
+      form: { open: false, editingId: null, step: 1, values: null, tree: [], treeView: null, error: "", busy: false },
       preview: null,
       hostKey: null,
       webdavCert: null,
@@ -139,11 +139,168 @@ function syncSelectHTML(field, options, current) {
   </div>`;
 }
 
-function syncCheckHTML(path, checked) {
-  return `<label class="sync-check">
-    <input type="checkbox" data-sync-tree-check="${esc(path)}" ${checked ? "checked" : ""}>
-    <span class="sync-check-box" aria-hidden="true"><svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.4l2.4 2.4 4.6-5.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-  </label>`;
+const SYNC_SPEED_SLOTS = 60;
+const SYNC_SPEED_PLOT_WIDTH = 100;
+
+function fmtSyncRateParts(bytesPerSec) {
+  const n = Number(bytesPerSec) || 0;
+  if (n >= 1024 ** 4) return [(n / 1024 ** 4).toFixed(2), "TB/s"];
+  if (n >= 1024 ** 3) return [(n / 1024 ** 3).toFixed(2), "GB/s"];
+  if (n >= 1024 ** 2) return [(n / 1024 ** 2).toFixed(1), "MB/s"];
+  if (n >= 1024) return [String(Math.round(n / 1024)), "KB/s"];
+  return [String(Math.round(n)), "B/s"];
+}
+
+function fmtSyncRate(bytesPerSec) {
+  return fmtSyncRateParts(bytesPerSec).join(" ");
+}
+
+/* 两遍五抽头二项平滑：单点毛刺削成波浪，宽峰不被抹平。 */
+function syncSmoothSeries(values) {
+  let current = values.slice();
+  for (let pass = 0; pass < 2; pass++) {
+    const next = current.slice();
+    for (let i = 0; i < current.length; i++) {
+      const l2 = current[Math.max(0, i - 2)];
+      const l1 = current[Math.max(0, i - 1)];
+      const r1 = current[Math.min(current.length - 1, i + 1)];
+      const r2 = current[Math.min(current.length - 1, i + 2)];
+      next[i] = (l2 + 4 * l1 + 6 * current[i] + 4 * r1 + r2) / 16;
+    }
+    current = next;
+  }
+  return current;
+}
+
+/* Fritsch–Carlson 切线：极值处水平，同号斜率取加权调和平均，不出假尖峰。 */
+function syncMonotoneTangents(points) {
+  const count = points.length;
+  const tangents = new Array(count).fill(0);
+  if (count < 2) return tangents;
+  const secants = new Array(count - 1);
+  const widths = new Array(count - 1);
+  for (let i = 0; i < count - 1; i++) {
+    widths[i] = points[i + 1].x - points[i].x;
+    secants[i] = widths[i] === 0 ? 0 : (points[i + 1].y - points[i].y) / widths[i];
+  }
+  tangents[0] = secants[0];
+  tangents[count - 1] = secants[count - 2];
+  for (let i = 1; i < count - 1; i++) {
+    const before = secants[i - 1];
+    const after = secants[i];
+    if (before * after <= 0) {
+      tangents[i] = 0;
+      continue;
+    }
+    const w1 = 2 * widths[i] + widths[i - 1];
+    const w2 = widths[i] + 2 * widths[i - 1];
+    tangents[i] = (w1 + w2) / (w1 / before + w2 / after);
+  }
+  return tangents;
+}
+
+/* 固定 60 槽从左往右长，和进度条同方向往前跑；线性刻度、0 贴底；顶按稳健峰值，尖峰裁顶不压扁其余起伏。 */
+function syncSpeedCurveModel(samples) {
+  const raw = (samples || []).map((value) => Math.max(0, Number(value) || 0));
+  const count = raw.length;
+  if (!count) return null;
+  const values = count >= 2 ? syncSmoothSeries(raw) : raw.slice();
+  let max = 0;
+  for (const value of values) if (value > max) max = value;
+  if (count >= 20) {
+    const sorted = values.slice().sort((a, b) => a - b);
+    const p85 = sorted[Math.floor((sorted.length - 1) * 0.85)];
+    if (p85 > 0 && max > p85 * 4) max = p85;
+  }
+  max *= 1.1;
+  const minScale = 8 * 1024;
+  if (max < minScale) max = minScale;
+  /* 第 1 点贴左缘、新点向右长，和上方进度条同一方向；满 60 点后铺满内容宽，
+     右端与右对齐文字同一条竖线。基线抬到 56，底部 6px 让进度条压住色块。 */
+  const plotWidth = SYNC_SPEED_PLOT_WIDTH;
+  const top = 6;
+  const bottom = 56;
+  const stepX = plotWidth / (SYNC_SPEED_SLOTS - 1);
+  const points = values.map((value, index) => {
+    let normalized = value / max;
+    if (normalized < 0) normalized = 0;
+    if (normalized > 1) normalized = 1;
+    return { x: index * stepX, y: bottom - normalized * (bottom - top) };
+  });
+  return { raw, points, max };
+}
+
+function syncCurvePaths(points) {
+  const tangents = syncMonotoneTangents(points);
+  const first = points[0];
+  let line = `M ${first.x.toFixed(2)} ${first.y.toFixed(2)}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const h = (p2.x - p1.x) / 3;
+    const c1x = p1.x + h;
+    const c1y = p1.y + h * tangents[i];
+    const c2x = p2.x - h;
+    const c2y = p2.y - h * tangents[i + 1];
+    line += ` C ${c1x.toFixed(2)} ${c1y.toFixed(2)}, ${c2x.toFixed(2)} ${c2y.toFixed(2)}, ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
+  }
+  const last = points[points.length - 1];
+  const area = `${line} L ${last.x.toFixed(2)} 64 L ${first.x.toFixed(2)} 64 Z`;
+  return { line, area };
+}
+
+function syncSpeedReadoutHTML(p) {
+  if (!p || p.state === "dry_run") return "";
+  const samples = Array.isArray(p.speed_samples) ? p.speed_samples : [];
+  if (!samples.length) return "";
+  const active = p.state === "running" || p.state === "retrying";
+  let rate = active ? Number(p.speed) || 0 : 0;
+  if (!active) {
+    rate =
+      p.elapsed_ms > 0
+        ? ((Number(p.bytes) || 0) * 1000) / p.elapsed_ms
+        : Number(p.speed) || 0;
+  }
+  const [value, unit] = fmtSyncRateParts(rate);
+  return `<div class="sync-speed-readout" aria-label="${active ? "实时速度" : "平均速度"} ${esc(value)} ${esc(unit)}"><b class="sync-speed-value">${esc(value)}</b><span class="sync-speed-unit">${esc(unit)}</span></div>`;
+}
+
+function syncSpeedBlockHTML(p) {
+  if (!p || p.state === "dry_run") return "";
+  const samples = Array.isArray(p.speed_samples) ? p.speed_samples : [];
+  if (!samples.length) return "";
+  const model = syncSpeedCurveModel(samples);
+  if (!model) return "";
+  const paths = model.points.length >= 2 ? syncCurvePaths(model.points) : null;
+  const first = model.points[0];
+  const last = model.points[model.points.length - 1];
+  const lastLeft = last.x.toFixed(2);
+  const lastTop = ((last.y / 64) * 100).toFixed(2);
+  const data = model.raw.map((v) => Math.round(v)).join(",");
+  return `<div class="sync-speed-chart" data-sync-speed-chart data-samples="${data}" data-max="${model.max}">
+      <svg class="sync-speed-svg" viewBox="0 0 100 64" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="syncSpeedFill" x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stop-color="var(--accent-green)" stop-opacity="0.28"></stop>
+            <stop offset="100%" stop-color="var(--accent-green)" stop-opacity="0"></stop>
+          </linearGradient>
+          <linearGradient id="syncSpeedFade" gradientUnits="userSpaceOnUse" x1="${first.x.toFixed(2)}" y1="0" x2="${last.x.toFixed(2)}" y2="0">
+            <stop offset="0%" stop-color="white" stop-opacity="0"></stop>
+            <stop offset="12%" stop-color="white" stop-opacity="1"></stop>
+            <stop offset="88%" stop-color="white" stop-opacity="1"></stop>
+            <stop offset="100%" stop-color="white" stop-opacity="0"></stop>
+          </linearGradient>
+          <mask id="syncSpeedMask" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="64">
+            <rect x="0" y="0" width="100" height="64" fill="url(#syncSpeedFade)"></rect>
+          </mask>
+        </defs>
+        ${paths ? `<g mask="url(#syncSpeedMask)"><path class="sync-speed-area" d="${paths.area}" fill="url(#syncSpeedFill)"></path><path class="sync-speed-line" d="${paths.line}"></path></g>` : ""}
+      </svg>
+      <span class="sync-speed-dot" style="left:${lastLeft}%;top:${lastTop}%"></span>
+      <i class="sync-speed-guide" aria-hidden="true"></i>
+      <span class="sync-speed-hit" aria-hidden="true"></span>
+      <span class="sync-speed-tip" role="tooltip"></span>
+    </div>`;
 }
 
 function syncProgressText(task) {
@@ -155,7 +312,7 @@ function syncProgressText(task) {
     const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
     return `${pct}% · ${fmtSyncBytes(p.bytes)}${p.total_bytes ? ` / ${fmtSyncBytes(p.total_bytes)}` : ""}`;
   }
-  return p.message || SYNC_STATE_TEXT[p.state]?.[0] || p.state;
+  return SYNC_STATE_TEXT[p.state]?.[0] || p.state;
 }
 
 function syncRowHTML(task, card) {
@@ -163,7 +320,6 @@ function syncRowHTML(task, card) {
   const alert = task.realtime_unavailable;
   const stateText = alert ? "实时不可用" : SYNC_STATE_TEXT[p && p.state] ? SYNC_STATE_TEXT[p.state][0] : "未运行";
   const cls = alert ? "s-snagged" : SYNC_STATE_TEXT[p && p.state] ? SYNC_STATE_TEXT[p.state][1] : "s-unmoored";
-  const percent = p && p.total_bytes > 0 ? Math.min(100, Math.round((p.bytes / p.total_bytes) * 100)) : 0;
   return rowHTML(
     {
       id: task.id,
@@ -176,7 +332,6 @@ function syncRowHTML(task, card) {
         SYNC_TRIGGER[task.trigger] || task.trigger,
         SYNC_MODE_TEXT[task.mode] || task.mode
       ],
-      meter: percent,
       rowState: { text: stateText, cls, act: null, actText: "" }
     },
     card,
@@ -194,7 +349,6 @@ function syncDetailHTML(task, detail) {
   const p = task.progress;
   const failures = (p && p.failures) || [];
   const history = (detail && detail.history) || [];
-  const logs = (detail && detail.logs) || [];
   const groups = (detail && detail.conflict_groups) || [];
   const skipped = (detail && detail.skipped_dirs) || [];
   const stateText = SYNC_STATE_TEXT[p && p.state] ? SYNC_STATE_TEXT[p.state][0] : "未运行";
@@ -209,7 +363,6 @@ function syncDetailHTML(task, detail) {
       </div>
 
       <div class="detail-meta">
-        <div><span>触发</span><b>${esc(SYNC_TRIGGER[task.trigger] || task.trigger)}${task.interval ? ` · ${task.interval} 秒` : ""}</b></div>
         <div><span>${syncHostLabel(task.credential_host || task.host)}</span><b>${esc(task.credential_host || task.host)}</b></div>
         <div><span>状态</span><b>${esc(stateText)}</b></div>
         <div><span>原路径</span><b>${esc(task.source)}</b></div>
@@ -218,10 +371,11 @@ function syncDetailHTML(task, detail) {
 
       ${realtime ? `<div class="detail-note s-snagged">实时监听已停用：${esc(realtime)}。可改回定时或手动触发。</div>` : ""}
       ${!task.host_keys_ready ? `<div class="detail-note s-snagged">SFTP 主机指纹尚未确认，运行前需要先扫描并确认。</div>` : ""}
-      ${p && p.message ? `<div class="detail-note">${esc(p.message)}</div>` : ""}
+      ${p && p.state === "skipped" && p.message ? `<div class="detail-note">${esc(p.message)}</div>` : ""}
 
       <div class="sync-progress-card">
-        <div class="sync-progress-head"><span>${esc(syncProgressText(task))}</span><span class="mono">${esc(p ? fmtSyncAt(p.at_ms) : "")}</span></div>
+        <div class="sync-progress-head">${syncSpeedReadoutHTML(p)}<span class="sync-progress-count">${esc(syncProgressText(task))}</span></div>
+        ${syncSpeedBlockHTML(p)}
         <div class="sync-bar"><i style="width:${p && p.total_bytes > 0 ? Math.min(100, Math.round((p.bytes / p.total_bytes) * 100)) : 0}%"></i></div>
         <div class="sync-stats">
           <span>已传 ${fmtSyncBytes(p ? p.bytes : 0)}</span>
@@ -235,7 +389,6 @@ function syncDetailHTML(task, detail) {
         <button class="btn primary" data-act="sync-run" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>立即同步</button>
         ${canConfirm ? `<button class="btn primary" data-act="sync-confirm" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>确认并同步</button>` : ""}
         <button class="btn" data-act="sync-preview" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>重新预览</button>
-        <button class="btn" data-act="sync-recheck" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>重新检测冲突</button>
         <button class="btn" data-act="sync-edit" data-id="${esc(task.id)}">编辑任务</button>
         <button class="btn" data-act="sync-delete" data-id="${esc(task.id)}">${state.sync.pendingDelete === task.id ? "确认删除" : "删除任务"}</button>
       </div>
@@ -247,16 +400,11 @@ function syncDetailHTML(task, detail) {
         ${skipped.length ? `<div class="detail-note">以下目录条目超过上限，已跳过检测：${esc(skipped.join("、"))}</div>` : ""}
       </div>` : ""}
 
-      <div class="events sync-block">
+      <div class="events sync-block sync-history-block">
         <div class="events-head"><span>历史记录（${history.length}）</span></div>
         ${history.length ? `<table class="tl sync-table"><thead><tr><th>时刻</th><th>结果</th><th class="right">传输</th><th class="right">文件</th><th class="right">失败</th></tr></thead><tbody>
           ${history.slice(0, 50).map((row) => `<tr><td class="mono">${esc(fmtSyncAt(row.at_ms))}</td><td>${esc(row.result)}</td><td class="right mono">${esc(fmtSyncBytes(row.bytes))}</td><td class="right mono">${row.files}</td><td class="right mono">${row.failures}</td></tr>`).join("")}
         </tbody></table>` : '<div class="event empty-row">还没有同步历史</div>'}
-      </div>
-
-      <div class="events sync-block">
-        <div class="events-head"><span>同步日志（${logs.length}）</span></div>
-        ${logs.length ? `<div class="event-log">${logs.slice(0, 100).map((row) => `<div class="event-line k-${row.kind === "failure" ? "warn" : "other"}"><span class="event-at">${esc(fmtSyncAt(row.at_ms))}</span><span class="event-kind">${esc(row.kind === "failure" ? "失败" : "记录")}</span><span class="event-text">${esc(row.path || "")}${row.reason ? ` · ${esc(row.reason)}` : ""}</span></div>`).join("")}</div>` : '<div class="event empty-row">还没有同步日志</div>'}
       </div>
     </div>`;
 }
@@ -286,15 +434,253 @@ function syncView(model) {
   </div>`;
 }
 
-function syncTreeRows(task, entries, includedMap) {
-  const tree = (task && task.tree) || [];
-  return tree.map((entry) => {
-    const on = includedMap ? includedMap(entry.path) : entry.included;
-    return `<div class="sync-tree-row" data-sync-tree="${esc(entry.path)}" data-dir="${entry.dir ? 1 : 0}">
-      ${syncCheckHTML(entry.path, on)}
-      <span>${esc(entry.path)}</span>
+/* 同步范围树：文件夹有三种状态——勾上（同步）、不勾（排除）、横杠（里面只选了一部分）。
+   勾选结果仍存成扁平 tree 条目，规则翻译不变；这里只负责三态计算与规范化。 */
+function syncTreeKey(path) {
+  return String(path == null ? "" : path).replace(/^\/+|\/+$/g, "");
+}
+
+function syncTreeState(tree, path) {
+  const clean = syncTreeKey(path);
+  const entries = tree || [];
+  const self = entries.find((entry) => syncTreeKey(entry.path) === clean);
+  const parent = clean.includes("/") ? clean.slice(0, clean.lastIndexOf("/")) : "";
+  const inherited = clean ? syncPathIncluded(entries, parent || "/") : false;
+  const own = self ? !!self.included : inherited;
+  const below = entries.filter((entry) => {
+    const key = syncTreeKey(entry.path);
+    return key !== clean && (clean === "" ? key !== "" : key.startsWith(clean + "/"));
+  });
+  if (own) return below.some((entry) => !entry.included) ? "mixed" : "on";
+  return below.some((entry) => entry.included) ? "mixed" : "off";
+}
+
+/* 显式排除的文件夹整棵子树都不参与同步，取消勾选后里面的子项不能再单独勾。 */
+function syncTreeBlocked(tree, path) {
+  const clean = syncTreeKey(path);
+  if (!clean) return false;
+  return (tree || []).some((entry) => {
+    const key = syncTreeKey(entry.path);
+    return key !== "" && !entry.included && clean.startsWith(key + "/");
+  });
+}
+
+function syncTreeToggle(tree, path) {
+  const clean = syncTreeKey(path);
+  const stored = clean || "/";
+  const entries = tree || [];
+  if (syncTreeState(entries, clean) === "on") {
+    const next = entries.filter((entry) => {
+      const key = syncTreeKey(entry.path);
+      return !(key === clean || (clean === "" ? true : key.startsWith(clean + "/")));
+    });
+    next.push({ path: stored, included: false, dir: true });
+    return next;
+  }
+  const next = entries.filter((entry) => {
+    const key = syncTreeKey(entry.path);
+    const ancestorExcluded = !entry.included && (key === "" ? clean !== "" : clean.startsWith(key + "/"));
+    if (ancestorExcluded) return false;
+    const covered = key === clean || (clean === "" ? true : key.startsWith(clean + "/"));
+    return !covered;
+  });
+  next.push({ path: stored, included: true, dir: true });
+  return next;
+}
+
+function syncTreeSummary(tree) {
+  const entries = tree || [];
+  const rootOn = entries.some((entry) => syncTreeKey(entry.path) === "" && entry.included);
+  if (rootOn) {
+    const excluded = entries.filter((entry) => !entry.included && syncTreeKey(entry.path) !== "");
+    return excluded.length ? `整个源目录，已排除 ${excluded.length} 个文件夹` : "整个源目录（全部同步）";
+  }
+  const included = entries.filter((entry) => entry.included);
+  if (!included.length) return "未选择任何文件夹";
+  if (included.length === 1) return `只同步：${syncTreeKey(included[0].path) || "/"}`;
+  return `已选择 ${included.length} 个文件夹`;
+}
+
+let syncTreePopover = null;
+
+function syncTreeViewState(source) {
+  const form = syncState().form;
+  const text = String(source || "").trim();
+  if (!form.treeView || form.treeView.source !== text) {
+    form.treeView = { source: text, open: false, expanded: {}, children: {}, loading: {}, error: {} };
+  }
+  return form.treeView;
+}
+
+function syncTreeCheckMarkup(key, state, blocked) {
+  const icon =
+    state === "on"
+      ? '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.4l2.4 2.4 4.6-5.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+      : state === "mixed"
+        ? '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 6h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
+        : "";
+  const checked = state === "mixed" ? "mixed" : state === "on" ? "true" : "false";
+  return `<button type="button" class="sync-tree-check" role="checkbox" aria-checked="${checked}" data-state="${state}" data-act="sync-tree-check" data-id="${esc(key || "/")}" ${blocked ? 'disabled title="先勾上它的父文件夹"' : ""}>${icon}</button>`;
+}
+
+function syncTreeArrowMarkup(key, expanded) {
+  return `<button type="button" class="sync-tree-arrow" data-act="sync-tree-expand" data-id="${esc(key || "/")}" aria-expanded="${expanded ? "true" : "false"}" aria-label="展开或收起">${expanded ? "▾" : "▸"}</button>`;
+}
+
+function syncTreeChildrenHTML(tree, tv, rel, depth) {
+  const items = tv.children[rel];
+  const pad = 8 + depth * 18;
+  if (tv.loading[rel]) return `<div class="sync-tree-note" style="padding-left:${pad + 22}px">正在读取…</div>`;
+  if (tv.error[rel]) return `<div class="sync-tree-note is-error" style="padding-left:${pad + 22}px">${esc(tv.error[rel])}</div>`;
+  if (!items) return "";
+  const dirs = items.filter((item) => item.dir);
+  if (!dirs.length) return `<div class="sync-tree-note" style="padding-left:${pad + 22}px">没有子文件夹</div>`;
+  return dirs
+    .map((item) => {
+      const key = item.path;
+      const state = syncTreeState(tree, key);
+      const blocked = syncTreeBlocked(tree, key);
+      const expanded = !!tv.expanded[key];
+      const row = `<div class="sync-tree-row" style="padding-left:${pad}px">
+        ${syncTreeArrowMarkup(key, expanded)}
+        ${syncTreeCheckMarkup(key, state, blocked)}
+        <span class="sync-tree-name" title="${esc(item.name)}">${esc(item.name)}</span>
+      </div>`;
+      const kids = expanded ? syncTreeChildrenHTML(tree, tv, key, depth + 1) : "";
+      return `<div class="sync-tree-branch" data-tree-branch="${esc(key)}">${row}${kids}</div>`;
+    })
+    .join("");
+}
+
+function syncTreeBodyHTML() {
+  const form = syncState().form;
+  const tree = form.tree || [];
+  const tv = form.treeView || syncTreeViewState(form.values.source);
+  const expanded = !!tv.expanded[""];
+  const root = `<div class="sync-tree-row is-root" style="padding-left:8px">
+      ${syncTreeArrowMarkup("", expanded)}
+      ${syncTreeCheckMarkup("", syncTreeState(tree, ""), false)}
+      <span class="sync-tree-name">整个源目录（全部内容）</span>
     </div>`;
-  }).join("");
+  const kids = expanded ? syncTreeChildrenHTML(tree, tv, "", 1) : "";
+  return root + kids;
+}
+
+function syncTreePopoverMarkup() {
+  const form = syncState().form;
+  const source = String(form.values.source || "").trim();
+  const summary = syncTreeSummary(form.tree);
+  return `<div class="sync-tree-pop-head">
+      <div class="sync-tree-pop-titles">
+        <b>选择要同步的文件夹</b>
+        <span class="sync-tree-source" title="${esc(source)}">${esc(source)}</span>
+      </div>
+      <button type="button" class="sync-tree-close" data-act="sync-tree-close" aria-label="关闭">×</button>
+    </div>
+    <div class="sync-tree-body">${syncTreeBodyHTML()}</div>
+    <div class="sync-tree-foot">
+      <span class="sync-tree-summary" data-sync-tree-pop-summary>${esc(summary)}</span>
+      <button type="button" class="btn primary" data-act="sync-tree-close">完成</button>
+    </div>`;
+}
+
+function syncTreeRenderPopover() {
+  if (!syncTreePopover) return;
+  syncTreePopover.innerHTML = syncTreePopoverMarkup();
+}
+
+/* 浮层挂到 body 上、固定定位：不参与弹窗布局，展开与滚动都不会挤压或抖动弹窗。 */
+function syncTreePositionPopover() {
+  if (!syncTreePopover) return;
+  const trigger = document.querySelector("[data-act='sync-tree-open']");
+  if (!trigger) return;
+  const rect = trigger.getBoundingClientRect();
+  const margin = 8;
+  const gap = 6;
+  const width = Math.min(Math.max(rect.width, 360), window.innerWidth - margin * 2);
+  let left = rect.left;
+  if (left + width > window.innerWidth - margin) left = window.innerWidth - margin - width;
+  if (left < margin) left = margin;
+  const below = window.innerHeight - rect.bottom - gap - margin;
+  const above = rect.top - gap - margin;
+  const preferBelow = below >= 240 || below >= above;
+  const maxHeight = Math.min(380, Math.max(160, preferBelow ? below : above));
+  const rawTop = preferBelow ? rect.bottom + gap : rect.top - gap - maxHeight;
+  const top = Math.max(margin, Math.min(rawTop, window.innerHeight - margin - maxHeight));
+  syncTreePopover.style.width = `${Math.round(width)}px`;
+  syncTreePopover.style.left = `${Math.round(left)}px`;
+  syncTreePopover.style.top = `${Math.round(top)}px`;
+  syncTreePopover.style.maxHeight = `${Math.round(maxHeight)}px`;
+}
+
+function syncTreeClosePopover() {
+  if (syncTreePopover && syncTreePopover.parentNode) syncTreePopover.parentNode.removeChild(syncTreePopover);
+  syncTreePopover = null;
+  const sync = state.sync;
+  if (sync && sync.form && sync.form.treeView) sync.form.treeView.open = false;
+  const trigger = document.querySelector("[data-act='sync-tree-open']");
+  if (trigger) trigger.setAttribute("aria-expanded", "false");
+}
+
+async function syncTreeLoad(rel) {
+  const sync = syncState();
+  const form = sync.form;
+  const tv = form.treeView;
+  if (!tv || tv.loading[rel]) return;
+  const source = tv.source;
+  tv.loading[rel] = true;
+  tv.error[rel] = "";
+  syncTreeRenderPopover();
+  try {
+    const items = await bridge.syncBrowseDir(source, rel);
+    if (!state.sync || !state.sync.form || state.sync.form.treeView !== tv || tv.source !== source) return;
+    tv.children[rel] = Array.isArray(items) ? items : [];
+  } catch (err) {
+    if (!state.sync || !state.sync.form || state.sync.form.treeView !== tv || tv.source !== source) return;
+    tv.error[rel] = String(err && err.message ? err.message : err);
+  } finally {
+    if (state.sync && state.sync.form && state.sync.form.treeView === tv) {
+      tv.loading[rel] = false;
+      syncTreeRenderPopover();
+    }
+  }
+}
+
+function syncTreeRefreshSummary() {
+  const form = state.sync && state.sync.form;
+  if (!form) return;
+  const label = document.querySelector("[data-sync-tree-summary]");
+  if (label) label.textContent = syncTreeSummary(form.tree);
+  syncTreeRenderPopover();
+}
+
+function syncTreeOpenPopover() {
+  const sync = syncState();
+  const form = sync.form;
+  if (!form.open || form.busy) return;
+  if (syncTreePopover) {
+    syncTreeClosePopover();
+    return;
+  }
+  const source = String(form.values.source || "").trim();
+  if (!source) {
+    form.error = "先填电脑端路径，再选择同步范围";
+    render();
+    return;
+  }
+  const tv = syncTreeViewState(source);
+  tv.open = true;
+  tv.expanded[""] = true;
+  syncTreePopover = document.createElement("div");
+  syncTreePopover.className = "sync-tree-popover";
+  syncTreePopover.setAttribute("role", "dialog");
+  syncTreePopover.setAttribute("aria-label", "选择要同步的文件夹");
+  document.body.appendChild(syncTreePopover);
+  syncTreeRenderPopover();
+  syncTreePositionPopover();
+  const trigger = document.querySelector("[data-act='sync-tree-open']");
+  if (trigger) trigger.setAttribute("aria-expanded", "true");
+  if (tv.children[""] === undefined) syncTreeLoad("");
 }
 
 const SYNC_FORM_STEPS = ["连接目标", "路径与内容", "策略与调度", "过滤规则"];
@@ -306,17 +692,6 @@ function syncFormOverlayHTML() {
   const step = form.step || 1;
   const v = form.values;
   const tree = form.tree || [];
-  const browse = form.browse || { rel: "", items: [], error: "", loading: false };
-  const treeRows = tree.map((entry) => `<div class="sync-tree-row">
-      ${syncCheckHTML(entry.path, entry.included)}
-      <span>${esc(entry.path)}</span><em>${entry.dir ? "目录" : "文件"}</em>
-    </div>`).join("");
-  const browseRows = (browse.items || []).map((item) => `<div class="sync-browse-item">
-      <button class="sync-browse-pick" data-act="sync-tree-toggle" data-id="${esc(item.path)}" data-dir="${item.dir ? 1 : 0}" title="加入/取消勾选">
-        <span>${item.dir ? "▸" : "·"} ${esc(item.name)}</span><em>${item.dir ? "目录" : "文件"}</em>
-      </button>
-      ${item.dir ? `<button class="sync-browse-enter" data-act="sync-browse-enter" data-id="${esc(item.path)}">进入</button>` : ""}
-    </div>`).join("");
   const req = (on) => (on ? '<i class="sync-req" aria-hidden="true">*</i>' : "");
   const field = (key, label, placeholder, opts) => {
     const options = opts || {};
@@ -363,26 +738,22 @@ function syncFormOverlayHTML() {
         </div>
       </div>
     </div>
-      <div class="sync-tree-block">
-        <div class="sync-tree-head"><span>源目录勾选树${req(true)}（白名单，未勾中的不同步）</span>
-          <button class="btn" data-act="sync-tree-load" ${form.busy ? "disabled" : ""}>加载源目录</button>
-        </div>
-        ${browse.error ? `<div class="detail-note s-snagged">${esc(browse.error)}</div>` : ""}
-        ${browse.rel ? `<div class="sync-browse-cur">当前：${esc(browse.rel)} <button class="btn" data-act="sync-browse-up">上一级</button></div>` : ""}
-        <div class="sync-tree-cols">
-          <div class="sync-tree-list">${treeRows || '<div class="event empty-row">还没有勾选，先加载源目录或手动添加根 "/"</div>'}</div>
-          <div class="sync-browse-list">${browse.loading ? '<div class="event empty-row">正在读取…</div>' : browseRows || '<div class="event empty-row">加载后点目录/文件加入勾选</div>'}</div>
-        </div>
+      <div class="sync-field">
+        <label>同步范围${req(true)}</label>
+        <button type="button" class="sync-scope-trigger" data-act="sync-tree-open" aria-haspopup="dialog" aria-expanded="false">
+          <span data-sync-tree-summary>${esc(syncTreeSummary(tree))}</span>
+          <i class="sync-caret" aria-hidden="true"></i>
+        </button>
+        <div class="sync-field-hint">勾选的文件夹会同步，未勾选的不会同步</div>
       </div>`;
   const stepThree = `<div class="sync-form-grid">
       <div class="sync-field"><label>同步策略${req(true)}</label>${syncSelectHTML("mode", SYNC_MODE_OPTIONS, v.mode || "copy")}</div>
       <div class="sync-field"><label>触发方式${req(true)}</label>${syncSelectHTML("trigger", SYNC_TRIGGER_OPTIONS, v.trigger)}</div>
-      <div class="sync-field">
-        <label>定时间隔（秒）<i class="sync-req" data-sync-req="interval" ${v.trigger === "interval" ? "" : "hidden"}>*</i></label>
+      <div class="sync-field" data-sync-field-row="interval" ${v.trigger === "interval" ? "" : "hidden"}>
+        <label>定时间隔（秒）<i class="sync-req" aria-hidden="true">*</i></label>
         <input class="sync-input" data-sync-field="interval" type="text" value="${esc(v.interval ?? "")}" placeholder="仅定时需要，如 1800" spellcheck="false" autocomplete="off" inputmode="numeric">
       </div>
       ${field("transfers", "任务内并发（1–16）", "4", { extra: 'inputmode="numeric"' })}
-      ${field("max_parallel_tasks", "同时任务数（1–4）", "1", { extra: 'inputmode="numeric"' })}
       ${field("bandwidth_limit_mb", "全局限速 MB/s（0=不限）", "0", { extra: 'inputmode="numeric"' })}
     </div>`;
   const stepFour = `<div class="sync-field sync-rules">
@@ -819,7 +1190,8 @@ async function openSyncForm(task) {
     if (lastPort) values.port = String(lastPort);
   }
   syncHideSuggest();
-  sync.form = { open: true, editingId: task ? task.id : null, step: 1, values, tree, browse: { rel: "", items: [], error: "", loading: false }, error: "", busy: false, hasSavedCredential: false, autoUser: "" };
+  syncTreeClosePopover();
+  sync.form = { open: true, editingId: task ? task.id : null, step: 1, values, tree, treeView: null, error: "", busy: false, hasSavedCredential: false, autoUser: "" };
   render();
   syncLookupCredential();
 }
@@ -874,6 +1246,7 @@ function closeSyncForm() {
   const sync = syncState();
   if (sync.form.busy) return;
   syncHideSuggest();
+  syncTreeClosePopover();
   sync.form.open = false;
   render();
 }
@@ -953,26 +1326,6 @@ async function loadSyncDetail(id) {
   }
 }
 
-async function syncLoadBrowse() {
-  const sync = syncState();
-  const form = sync.form;
-  const source = String(form.values.source || "").trim();
-  if (!source) {
-    form.browse = { rel: "", items: [], error: "先填源目录", loading: false };
-    render();
-    return;
-  }
-  form.browse.loading = true;
-  render();
-  try {
-    const items = await bridge.syncBrowseDir(source, form.browse.rel);
-    form.browse = { rel: form.browse.rel, items, error: "", loading: false };
-  } catch (err) {
-    form.browse = { rel: form.browse.rel, items: [], error: String(err), loading: false };
-  }
-  render();
-}
-
 function syncStepError(form, step) {
   const v = form.values || {};
   if (step === 1) {
@@ -988,7 +1341,7 @@ function syncStepError(form, step) {
   if (step === 2) {
     if (!String(v.source || "").trim()) return "请填写电脑端路径";
     if (!String(v.path || "").trim()) return "请填写 NAS 远端路径";
-    if (!(form.tree || []).some((entry) => entry.included)) return "勾选树至少要选中一项";
+    if (!(form.tree || []).some((entry) => entry.included)) return "至少勾选一个要同步的文件夹";
   }
   if (step === 3 && v.trigger === "interval") {
     const text = String(v.interval || "").trim();
@@ -1291,6 +1644,7 @@ async function handleSyncAction(action, id) {
       return true;
     }
     sync.form.error = "";
+    syncTreeClosePopover();
     sync.form.step = Math.min(4, (sync.form.step || 1) + 1);
     render();
     return true;
@@ -1298,6 +1652,7 @@ async function handleSyncAction(action, id) {
   if (action === "sync-form-prev") {
     if (!sync.form.open || sync.form.busy) return true;
     sync.form.error = "";
+    syncTreeClosePopover();
     sync.form.step = Math.max(1, (sync.form.step || 1) - 1);
     render();
     return true;
@@ -1392,7 +1747,8 @@ async function handleSyncAction(action, id) {
       const picked = await bridge.pickSyncSourceFolder(String(sync.form.values.source || "").trim());
       if (picked) {
         sync.form.values.source = picked;
-        sync.form.browse = { rel: "", items: [], error: "", loading: false };
+        syncTreeClosePopover();
+        sync.form.treeView = null;
         render();
       }
     } catch (err) {
@@ -1406,22 +1762,40 @@ async function handleSyncAction(action, id) {
     if (task) await openSyncForm(task);
     return true;
   }
-  if (action === "sync-tree-load") {
-    await syncLoadBrowse();
+  if (action === "sync-tree-open") {
+    syncTreeOpenPopover();
     return true;
   }
-  if (action === "sync-browse-up") {
-    const syncObj = syncState();
-    const rel = syncObj.form.browse.rel;
-    const parent = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
-    syncObj.form.browse.rel = parent;
-    await syncLoadBrowse();
+  if (action === "sync-tree-close") {
+    syncTreeClosePopover();
     return true;
   }
-  if (action === "sync-browse-enter") {
+  if (action === "sync-tree-expand") {
     const syncObj = syncState();
-    syncObj.form.browse.rel = id;
-    await syncLoadBrowse();
+    const tv = syncObj.form.treeView;
+    if (!tv) return true;
+    const key = syncTreeKey(id);
+    const next = !tv.expanded[key];
+    tv.expanded[key] = next;
+    if (next && tv.children[key] === undefined && !tv.loading[key]) {
+      syncTreeRenderPopover();
+      await syncTreeLoad(key);
+    } else {
+      syncTreeRenderPopover();
+    }
+    return true;
+  }
+  if (action === "sync-tree-check") {
+    const syncObj = syncState();
+    const tv = syncObj.form.treeView;
+    if (!tv) return true;
+    const key = syncTreeKey(id);
+    if (syncTreeBlocked(syncObj.form.tree, key)) return true;
+    syncObj.form.tree = syncTreeToggle(syncObj.form.tree, key);
+    syncObj.form.error = "";
+    const errorBox = document.querySelector(".sync-form-body .add-error");
+    if (errorBox) errorBox.textContent = "";
+    syncTreeRefreshSummary();
     return true;
   }
   if (action === "sync-form-submit") {
@@ -1631,11 +2005,18 @@ function syncSelectOnClick(target) {
   const sync = syncState();
   const id = row.dataset.syncId;
   if (!id) return false;
+  if (id === sync.selected && sync.detail && sync.detailId === id) {
+    const current = document.querySelector(".detail");
+    if (current) current.scrollTop = 0;
+    return true;
+  }
   sync.selected = id;
   sync.detail = null;
   sync.detailId = null;
+  /* 旧任务的滚动位置留在失败日志深处，换卡后不能带过去。 */
+  const detail = document.querySelector(".detail");
+  if (detail) detail.scrollTop = 0;
   loadSyncDetail(id).then(() => render());
-  render();
   return true;
 }
 
@@ -1658,48 +2039,6 @@ function syncPathIncluded(tree, path) {
   }
   return best ? !!best.included : false;
 }
-
-function syncTogglePath(path, dir) {
-  const sync = syncState();
-  const form = sync.form;
-  const clean = String(path).replace(/^\/+|\/+$/g, "");
-  const key = clean || "/";
-  const now = syncPathIncluded(form.tree, path);
-  const next = form.tree.filter((entry) => entry.path !== key);
-  next.push({ path: key, included: !now, dir: Boolean(dir) });
-  form.tree = next;
-  form.error = "";
-}
-
-document.addEventListener(
-  "click",
-  (event) => {
-    const pick = event.target.closest && event.target.closest("[data-act='sync-tree-toggle']");
-    if (!pick) return;
-    const sync = syncState();
-    if (!sync.form.open) return;
-    event.preventDefault();
-    event.stopPropagation();
-    syncTogglePath(pick.dataset.id, pick.dataset.dir === "1");
-    render();
-  },
-  true
-);
-
-document.addEventListener(
-  "click",
-  (event) => {
-    const enter = event.target.closest && event.target.closest("[data-act='sync-browse-enter']");
-    if (!enter) return;
-    const sync = syncState();
-    if (!sync.form.open) return;
-    event.preventDefault();
-    event.stopPropagation();
-    sync.form.browse.rel = enter.dataset.id;
-    syncLoadBrowse();
-  },
-  true
-);
 
 /* 主机/端口历史建议：浮层挂 body 上，不参与整窗重绘，输入时不会丢焦点。 */
 function syncSuggestItems(field, raw) {
@@ -1875,8 +2214,8 @@ document.addEventListener("click", (event) => {
     const field = option.dataset.syncSelectOption;
     sync.form.values[field] = option.dataset.value || "";
     if (field === "trigger") {
-      const star = document.querySelector("[data-sync-req='interval']");
-      if (star) star.hidden = sync.form.values.trigger !== "interval";
+      const intervalRow = document.querySelector("[data-sync-field-row='interval']");
+      if (intervalRow) intervalRow.hidden = sync.form.values.trigger !== "interval";
     }
     if (field === "backend") {
       const pathInput = document.querySelector("[data-sync-field='path']");
@@ -1954,19 +2293,97 @@ document.addEventListener("change", (event) => {
   const syncField = event.target.closest && event.target.closest("[data-sync-field]");
   if (syncField && syncField.dataset.syncField === "host" && state.sync && state.sync.form.open) {
     syncLookupCredential();
-    return;
   }
-  const box = event.target.closest && event.target.closest("[data-sync-tree-check]");
-  if (!box || !state.sync || !state.sync.form.open) return;
-  const sync = syncState();
-  const entry = sync.form.tree.find((item) => item.path === box.dataset.syncTreeCheck);
-  syncTogglePath(box.dataset.syncTreeCheck, entry ? entry.dir : true);
-  render();
+});
+
+/* 同步范围浮层：点外面或滚动窗体时收起/跟随，浮层自身滚动不受影响。 */
+document.addEventListener(
+  "pointerdown",
+  (event) => {
+    if (!syncTreePopover) return;
+    const target = event.target;
+    if (target && target.closest && target.closest(".sync-tree-popover, [data-act='sync-tree-open']")) return;
+    syncTreeClosePopover();
+  },
+  true
+);
+
+document.addEventListener(
+  "scroll",
+  (event) => {
+    if (!syncTreePopover) return;
+    const target = event.target;
+    if (target && target.closest && target.closest(".sync-tree-popover")) return;
+    syncTreePositionPopover();
+  },
+  true
+);
+
+window.addEventListener("resize", () => {
+  if (syncTreePopover) syncTreePositionPopover();
+});
+
+let syncSpeedHot = null;
+
+function hideSyncSpeedHot() {
+  if (!syncSpeedHot) return;
+  syncSpeedHot.classList.remove("is-hot");
+  syncSpeedHot = null;
+}
+
+function syncSpeedHover(event) {
+  const chart = event.target.closest && event.target.closest("[data-sync-speed-chart]");
+  if (syncSpeedHot && syncSpeedHot !== chart) hideSyncSpeedHot();
+  if (!chart) return;
+  const raw = String(chart.dataset.samples || "")
+    .split(",")
+    .map(Number)
+    .filter((value) => Number.isFinite(value));
+  if (raw.length < 2) return;
+  const model = syncSpeedCurveModel(raw);
+  const rect = chart.getBoundingClientRect();
+  if (!model || !rect.width) return;
+  const xView = ((event.clientX - rect.left) / rect.width) * 100;
+  const stepX = SYNC_SPEED_PLOT_WIDTH / (SYNC_SPEED_SLOTS - 1);
+  let index = Math.round(xView / stepX);
+  if (index < 0) index = 0;
+  if (index >= raw.length) index = raw.length - 1;
+  const point = model.points[index];
+  const guide = chart.querySelector(".sync-speed-guide");
+  const hit = chart.querySelector(".sync-speed-hit");
+  const tip = chart.querySelector(".sync-speed-tip");
+  if (!guide || !hit || !tip) return;
+  guide.style.left = `${point.x}%`;
+  hit.style.left = `${point.x}%`;
+  hit.style.top = `${(point.y / 64) * 100}%`;
+  const ago = raw.length - 1 - index;
+  tip.textContent = `${ago === 0 ? "刚刚" : `${ago} 秒前`} · ${fmtSyncRate(raw[index])}`;
+  chart.classList.add("is-hot");
+  syncSpeedHot = chart;
+  const px = (point.x / 100) * rect.width;
+  const py = (point.y / 64) * rect.height;
+  const tipWidth = tip.offsetWidth || 120;
+  const tipHeight = tip.offsetHeight || 22;
+  const left = Math.max(4, Math.min(px - tipWidth / 2, rect.width - tipWidth - 4));
+  const top = py - tipHeight - 8 >= 0 ? py - tipHeight - 8 : py + 8;
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+document.addEventListener("pointermove", syncSpeedHover);
+document.addEventListener("pointerdown", syncSpeedHover);
+document.addEventListener("mouseout", (event) => {
+  if (!event.relatedTarget) hideSyncSpeedHot();
 });
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   const sync = syncState();
+  if (syncTreePopover) {
+    event.preventDefault();
+    syncTreeClosePopover();
+    return;
+  }
   if (document.getElementById("sync-suggest-menu")) {
     event.preventDefault();
     syncHideSuggest();

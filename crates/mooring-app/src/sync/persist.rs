@@ -18,6 +18,8 @@ pub const LOG_DIR: &str = "sync-logs";
 pub const TIMELINE_FILE: &str = "timeline.jsonl";
 pub const TIMELINE_PREV_FILE: &str = "timeline.1.jsonl";
 pub const RETENTION_LIMIT_RUNS: usize = 50;
+/// 速度曲线固定窗口：每秒一点，共 60 点。
+pub const SPEED_SAMPLES_MAX: usize = 60;
 pub const RETENTION_WINDOW_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const TIMELINE_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -47,6 +49,12 @@ pub struct SyncProgress {
     pub bytes: u64,
     pub total_bytes: u64,
     pub speed: f64,
+    /// 每秒一次的原始速度采样（字节/秒），最近 60 个点。
+    #[serde(default)]
+    pub speed_samples: Vec<u64>,
+    /// 本次尝试已运行毫秒数，完成态用 bytes / elapsed_ms 算平均速度。
+    #[serde(default)]
+    pub elapsed_ms: u64,
     pub transfers: u64,
     pub total_transfers: u64,
     pub errors: u64,
@@ -64,6 +72,8 @@ impl SyncProgress {
             bytes: 0,
             total_bytes: 0,
             speed: 0.0,
+            speed_samples: Vec::new(),
+            elapsed_ms: 0,
             transfers: 0,
             total_transfers: 0,
             errors: 0,
@@ -71,6 +81,20 @@ impl SyncProgress {
             message: String::new(),
             failures: Vec::new(),
         }
+    }
+}
+
+/// 追加一个速度采样：非有限、负数与 0 一律按 0 记；只留最近 60 点。
+pub fn push_speed_sample(samples: &mut Vec<u64>, bytes_per_sec: f64) {
+    let value = if bytes_per_sec.is_finite() && bytes_per_sec > 0.0 {
+        bytes_per_sec.round().min(1e15) as u64
+    } else {
+        0
+    };
+    samples.push(value);
+    if samples.len() > SPEED_SAMPLES_MAX {
+        let excess = samples.len() - SPEED_SAMPLES_MAX;
+        samples.drain(..excess);
     }
 }
 

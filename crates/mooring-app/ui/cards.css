@@ -66,6 +66,12 @@
   margin-top: 5px;
 }
 
+/* 同步任务卡片不画底部容量条，把容量条占的 7px（2px 条 + 5px 间距）
+   补回底边内边距，两张列表的卡片才一样高。 */
+.list .row.sync-row {
+  padding-bottom: 16px;
+}
+
 .list .row-grip {
   /* 手柄现在在卡片里面，left 相对卡片自己的左缘算：8 起排、占 16 宽，
      与正文的 26 之间留 2。以前它挂在卡片外面，靠外层 padding 定位，

@@ -10,10 +10,10 @@ use mooring_cli::{SyncBackend, SyncTask};
 
 use super::launch::RemoteAuth;
 use super::persist::{
-    append_history, append_logs, append_timeline_event, failure_from_log_line, set_progress,
-    SyncFailure, SyncHistoryEntry, SyncLogEntry, SyncProgress,
+    append_history, append_logs, append_timeline_event, failure_from_log_line, push_speed_sample,
+    set_progress, SyncFailure, SyncHistoryEntry, SyncLogEntry, SyncProgress,
 };
-use super::rc::{CopyRequest, JobStatus, RcClient, SyncStats};
+use super::rc::{stats_group, CopyRequest, JobStatus, RcClient, SyncStats};
 use super::reachability::{probe_tcp, HostReachability, PROBE_TIMEOUT};
 use super::retry::{RetryDecision, RetryState, TaskOutcome};
 
@@ -232,11 +232,14 @@ fn progress_from_stats(
     state: &str,
     at_ms: u64,
     stats: &SyncStats,
+    speed_samples: &[u64],
 ) -> SyncProgress {
     let mut progress = SyncProgress::new(task_id, state, at_ms);
     progress.bytes = stats.bytes;
     progress.total_bytes = stats.total_bytes;
     progress.speed = stats.speed;
+    progress.speed_samples = speed_samples.to_vec();
+    progress.elapsed_ms = stats.elapsed_ms;
     progress.transfers = stats.transfers;
     progress.total_transfers = stats.total_transfers;
     progress.errors = stats.errors;
@@ -276,6 +279,7 @@ fn finish(
     status: RunStatus,
     attempts: u32,
     stats: &SyncStats,
+    speed_samples: &[u64],
     failures: &[SyncFailure],
     message: &str,
     result: &str,
@@ -283,7 +287,8 @@ fn finish(
     timeline_event: &str,
 ) -> Result<RunReport, String> {
     let task = request.task;
-    let mut progress = progress_from_stats(&task.id, progress_state, request.now_ms, stats);
+    let mut progress =
+        progress_from_stats(&task.id, progress_state, request.now_ms, stats, speed_samples);
     progress.message = message.to_string();
     progress.failures = failures.to_vec();
     set_progress(request.state_dir, progress)?;
@@ -359,7 +364,7 @@ pub fn run_task(
     let initial_state = if request.dry_run { "dry_run" } else { "running" };
     set_progress(
         request.state_dir,
-        progress_from_stats(&task.id, initial_state, request.now_ms, &SyncStats::default()),
+        progress_from_stats(&task.id, initial_state, request.now_ms, &SyncStats::default(), &[]),
     )?;
     append_timeline_event(
         request.state_dir,
@@ -372,17 +377,22 @@ pub fn run_task(
     let mut retry = RetryState::new();
     let mut attempts = 0u32;
     let mut failures: Vec<SyncFailure> = Vec::new();
+    let mut speed_samples: Vec<u64> = Vec::new();
+    let mut next_sample_ms = 0u64;
     let mut log_tail = LogTail::new(request.engine_log);
 
     loop {
         attempts += 1;
+        next_sample_ms = 0;
+        let group = stats_group(&task.id, request.run_id, attempts);
         let copy = copy_request(
             task,
             request.state_dir,
             request.auth,
             request.dry_run,
             filter_rules.clone(),
-        )?;
+        )?
+        .with_group(group.clone());
         let jobid = client.start_copy(&copy).map_err(|err| err.to_string())?;
         let mut auth_hit = false;
         let mut stats = SyncStats::default();
@@ -393,11 +403,22 @@ pub fn run_task(
             if log_tail.drain(task.backend, request.now_ms, &mut failures) {
                 auth_hit = true;
             }
-            if let Ok(current) = client.stats(&format!("job/{}", task.id)) {
+            if let Ok(current) = client.stats(&group) {
                 stats = current;
+                if !request.dry_run
+                    && (next_sample_ms == 0 || stats.elapsed_ms >= next_sample_ms)
+                {
+                    push_speed_sample(&mut speed_samples, stats.speed);
+                    next_sample_ms = stats.elapsed_ms.saturating_add(1000);
+                }
                 let running_state = if request.dry_run { "dry_run" } else { "running" };
-                let mut progress =
-                    progress_from_stats(&task.id, running_state, request.now_ms, &stats);
+                let mut progress = progress_from_stats(
+                    &task.id,
+                    running_state,
+                    request.now_ms,
+                    &stats,
+                    &speed_samples,
+                );
                 progress.failures = failures.clone();
                 set_progress(request.state_dir, progress)?;
             }
@@ -411,6 +432,7 @@ pub fn run_task(
                     RunStatus::Failed,
                     attempts,
                     &stats,
+                    &speed_samples,
                     &failures,
                     "等待同步任务结束超时",
                     "failed",
@@ -438,6 +460,7 @@ pub fn run_task(
                     status_kind,
                     attempts,
                     &stats,
+                    &speed_samples,
                     &failures,
                     "",
                     result,
@@ -451,6 +474,7 @@ pub fn run_task(
                     RunStatus::AuthRejected,
                     attempts,
                     &stats,
+                    &speed_samples,
                     &failures,
                     &status.error,
                     "snagged",
@@ -466,6 +490,7 @@ pub fn run_task(
                             "retrying",
                             request.now_ms,
                             &stats,
+                            &speed_samples,
                         );
                         progress.message = status.error.clone();
                         progress.failures = failures.clone();
@@ -479,6 +504,7 @@ pub fn run_task(
                             RunStatus::AuthRejected,
                             attempts,
                             &stats,
+                            &speed_samples,
                             &failures,
                             &status.error,
                             "snagged",
@@ -492,6 +518,7 @@ pub fn run_task(
                             RunStatus::Failed,
                             attempts,
                             &stats,
+                            &speed_samples,
                             &failures,
                             &status.error,
                             "failed",

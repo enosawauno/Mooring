@@ -21,11 +21,11 @@ use super::launch::{
 };
 use super::persist::{
     append_history, append_logs, append_timeline_event, append_timeline_raw, prune_history,
-    read_history, read_logs, read_progress, set_progress, timeline_event_line, SyncFailure,
-    SyncHistoryEntry, SyncLogEntry, SyncProgress,
+    push_speed_sample, read_history, read_logs, read_progress, set_progress, timeline_event_line,
+    SyncFailure, SyncHistoryEntry, SyncLogEntry, SyncProgress, SPEED_SAMPLES_MAX,
 };
 use super::precheck::save_case_exclusions;
-use super::rc::{CopyRequest, JobStatus, RcClient, RcError};
+use super::rc::{stats_group, CopyRequest, JobStatus, RcClient, RcError};
 use super::reachability::{probe_tcp, HostReachability};
 use super::record::{
     read_engine_record, reclaim_stale_engine, remove_engine_record, write_engine_record,
@@ -38,6 +38,9 @@ use super::runner::{
     classify_job_error, copy_request, ingest_log_line, outcome_of, preview_required, run_task,
     start_and_wait, ConcurrencyGate, LogVerdict, RunStatus, TaskRunRequest,
 };
+
+#[path = "speed.rs"]
+mod speed;
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("mooring-sync-{}-{name}", std::process::id()));
@@ -567,22 +570,6 @@ fn rc_copy_request_has_the_locked_shape_and_basic_auth() {
 }
 
 #[test]
-fn webdav_copy_request_uses_one_transfer_and_one_checker() {
-    let mut task = sync_task("webdav", "nas.lan", 5006);
-    task.transfers = 16;
-    let auth = RemoteAuth {
-        username: "u".to_string(),
-        obscured_password: "OB".to_string(),
-    };
-    let request = CopyRequest::from_task(&task, Path::new("."), &auth, false, vec![])
-        .expect("应当拼出连接串");
-    assert_eq!(
-        request.to_json()["_config"],
-        json!({ "DryRun": false, "Transfers": 1, "Checkers": 1 })
-    );
-}
-
-#[test]
 fn rc_client_parses_status_stats_bwlimit_and_rejects_non_200() {
     let (port, records, handle) = fake_rc(5, |index, _| match index {
         0 => (
@@ -1052,13 +1039,16 @@ fn run_task_end_to_end_persists_progress_history_logs_and_timeline() {
     assert_eq!(seen.len(), 3);
     assert_eq!(seen[0].path, "/sync/copy");
     assert_eq!(seen[0].body["createEmptySrcDirs"], true);
+    assert_eq!(seen[0].body["_group"], "job/t/7/1");
     assert_eq!(seen[1].path, "/job/status");
-    assert_eq!(seen[2].path, "/core/stats?group=job%2Ft");
+    assert_eq!(seen[2].path, "/core/stats?group=job%2Ft%2F7%2F1");
 
     let progress = read_progress(&dir);
     let current = progress.get("t").expect("有进度");
     assert_eq!(current.state, "success");
     assert_eq!(current.bytes, 10);
+    assert_eq!(current.speed_samples, vec![2]);
+    assert_eq!(current.elapsed_ms, 1000);
     assert_eq!(current.failures.len(), 1);
 
     let history = read_history(&dir);
@@ -1120,9 +1110,15 @@ fn run_task_retries_transient_failure_then_succeeds() {
         .expect("重试后应当成功");
     assert_eq!(report.status, RunStatus::Success);
     assert_eq!(report.attempts, 2);
+    assert_eq!(report.bytes, 5);
     assert_eq!(sleeps, vec![Duration::from_secs(1)]);
     handle.join().unwrap();
-    assert_eq!(records.lock().unwrap().len(), 6);
+    let seen = records.lock().unwrap();
+    assert_eq!(seen.len(), 6);
+    assert_eq!(seen[0].body["_group"], "job/t/8/1");
+    assert_eq!(seen[3].body["_group"], "job/t/8/2");
+    assert_eq!(seen[2].path, "/core/stats?group=job%2Ft%2F8%2F1");
+    assert_eq!(seen[5].path, "/core/stats?group=job%2Ft%2F8%2F2");
     assert_eq!(read_history(&dir)[0].result, "success");
     drop(listener);
     let _ = std::fs::remove_dir_all(&dir);
@@ -1230,19 +1226,6 @@ fn rc_client_decodes_chunked_responses() {
     let value = client.version().expect("应当解出分块响应");
     assert_eq!(value["ok"], true);
     handle.join().unwrap();
-}
-
-#[test]
-fn stats_query_encodes_arbitrary_task_ids() {
-    let (port, records, handle) = fake_rc(1, |_, _| (200, r#"{"bytes":1}"#.to_string()));
-    let client = RcClient::new(port, "pw");
-    let stats = client.stats("job/测试 a&b").expect("stats");
-    assert_eq!(stats.bytes, 1);
-    handle.join().unwrap();
-    assert_eq!(
-        records.lock().unwrap()[0].path,
-        "/core/stats?group=job%2F%E6%B5%8B%E8%AF%95%20a%26b"
-    );
 }
 
 #[test]

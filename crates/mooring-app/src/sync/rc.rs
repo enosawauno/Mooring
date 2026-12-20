@@ -20,6 +20,12 @@ pub const RC_TIMEOUT: Duration = Duration::from_secs(10);
 /// rclone job 状态里保留最近一次进度，只给这一层解析用；更久的状态由 Mooring 落盘。
 pub const GROUP_PREFIX: &str = "job/";
 
+/// 每次尝试独立一个统计分组：rclone 按分组名累积计数，重名会让上一轮（如预演）的数字
+/// 叠进本轮，历史里就会出现两倍的文件数与字节数。
+pub fn stats_group(task_id: &str, run_id: u64, attempt: u32) -> String {
+    format!("{GROUP_PREFIX}{task_id}/{run_id}/{attempt}")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RcError {
     Io(String),
@@ -208,6 +214,7 @@ pub struct CopyRequest {
     pub dry_run: bool,
     pub transfers: u8,
     pub filter_rules: Vec<String>,
+    pub group: String,
 }
 
 impl CopyRequest {
@@ -227,7 +234,13 @@ impl CopyRequest {
             dry_run,
             transfers: task.transfers,
             filter_rules,
+            group: format!("{GROUP_PREFIX}{}", task.id),
         })
+    }
+
+    pub fn with_group(mut self, group: impl Into<String>) -> Self {
+        self.group = group.into();
+        self
     }
 
     pub fn to_json(&self) -> Value {
@@ -238,17 +251,23 @@ impl CopyRequest {
         } else {
             (self.transfers, 8)
         };
+        let mut config = json!({
+            "DryRun": self.dry_run,
+            "Transfers": transfers,
+            "Checkers": checkers
+        });
+        // SMB 写 .partial 再改名，会在目标被索引/杀毒等句柄短暂占用时被服务端判成共享冲突；
+        // 直接写正式文件名，跳过这次改名。
+        if self.backend == SyncBackend::Smb && !self.dry_run {
+            config["Inplace"] = json!(true);
+        }
         json!({
             "srcFs": self.src_fs,
             "dstFs": self.dst_fs,
             "_async": true,
-            "_group": format!("{GROUP_PREFIX}{}", self.task_id),
+            "_group": self.group,
             "createEmptySrcDirs": true,
-            "_config": {
-                "DryRun": self.dry_run,
-                "Transfers": transfers,
-                "Checkers": checkers
-            },
+            "_config": config,
             "_filter": { "FilterRule": self.filter_rules }
         })
     }

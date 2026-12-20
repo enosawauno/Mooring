@@ -354,6 +354,10 @@ pub struct SyncProgressView {
     pub bytes: u64,
     pub total_bytes: u64,
     pub speed: f64,
+    /// 每秒一次的原始速度采样（字节/秒），最近 60 个点。
+    pub speed_samples: Vec<u64>,
+    /// 本次尝试已运行毫秒数。
+    pub elapsed_ms: u64,
     pub transfers: u64,
     pub total_transfers: u64,
     pub errors: u64,

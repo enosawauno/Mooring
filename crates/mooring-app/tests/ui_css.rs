@@ -428,3 +428,544 @@ fn sync_form_body_reserves_the_scrollbar_so_textarea_resize_does_not_shift_layou
         "右侧内边距要扣掉 9px 滚动条宽度，保持内容左右对称：{body}"
     );
 }
+
+#[test]
+fn interval_field_is_only_shown_when_trigger_is_interval() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
+    let css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
+    let step = js
+        .split("const stepThree =")
+        .nth(1)
+        .expect("应当有第三步表单")
+        .split("const stepFour =")
+        .next()
+        .expect("第三步表单应当完整");
+    let row = step
+        .split("<div class=\"sync-field\" data-sync-field-row=\"interval\"")
+        .nth(1)
+        .expect("定时间隔字段要带可切换显示的行标记")
+        .split("</div>")
+        .next()
+        .expect("字段行应当完整");
+    assert!(
+        row.contains("${v.trigger === \"interval\" ? \"\" : \"hidden\"}"),
+        "定时间隔字段只在触发方式为定时时渲染，手动与实时下整行隐藏：{row}"
+    );
+    let option = js
+        .split("if (field === \"trigger\")")
+        .nth(1)
+        .expect("触发方式切换要处理联动")
+        .split("if (field === \"backend\")")
+        .next()
+        .expect("联动分支应当完整");
+    assert!(
+        option.contains("[data-sync-field-row='interval']")
+            && option.contains("hidden = sync.form.values.trigger !== \"interval\""),
+        "切换触发方式时要就地切换定时间隔字段行的 hidden：{option}"
+    );
+    assert!(
+        css.contains(".sync-field[hidden]"),
+        ".sync-field 声明了 display:flex，必须显式让 hidden 生效，否则隐藏不了"
+    );
+}
+
+#[test]
+fn sync_form_has_no_max_parallel_tasks_field() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
+    let step = js
+        .split("const stepThree =")
+        .nth(1)
+        .expect("应当有第三步表单")
+        .split("const stepFour =")
+        .next()
+        .expect("第三步表单应当完整");
+    assert!(
+        !step.contains("max_parallel_tasks") && !step.contains("同时任务数"),
+        "策略与调度里不再渲染「同时任务数」字段：{step}"
+    );
+    assert!(
+        js.contains("max_parallel_tasks: num(v.max_parallel_tasks)"),
+        "删除字段后保存草稿仍要沿用默认并发数，不能让保存链路失效"
+    );
+}
+
+#[test]
+fn sync_task_cards_have_no_bottom_meter_line() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let views = std::fs::read_to_string(root.join("ui/views.js")).expect("应当读到 views.js");
+    let sync = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
+    let row = views
+        .split("function rowHTML(t, card = false, grip = false)")
+        .nth(1)
+        .expect("应当有卡片行渲染函数")
+        .split("function meterSegments")
+        .next()
+        .expect("卡片行渲染函数应当完整");
+    let meter_line = row
+        .lines()
+        .find(|line| line.contains("class=\"meter\""))
+        .expect("挂载卡片仍要保留底部容量/计时条");
+    assert!(
+        meter_line.contains("t.sync") && meter_line.contains("\"\""),
+        "同步任务卡片不渲染底部横线（那是挂载探测的计时器）：{meter_line}"
+    );
+    let sync_row = sync
+        .split("function syncRowHTML(task, card)")
+        .nth(1)
+        .expect("应当有同步任务卡片渲染函数")
+        .split("\nfunction ")
+        .next()
+        .expect("同步任务卡片渲染函数应当完整");
+    assert!(
+        !sync_row.contains("meter"),
+        "同步任务卡片不应再传进度条数据：{sync_row}"
+    );
+}
+
+#[test]
+fn switching_to_sync_waits_for_the_first_snapshot_before_rendering() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let app = std::fs::read_to_string(root.join("ui/app.js")).expect("应当读到 app.js");
+    let nav = app
+        .split("const nav = event.target.closest(\"[data-view]\")")
+        .nth(1)
+        .expect("应当有侧栏导航点击处理")
+        .split("const kindBtn")
+        .next()
+        .expect("导航点击处理应当完整");
+    let branch = nav
+        .split("if (state.view === \"sync\" && state.live)")
+        .nth(1)
+        .expect("应当有切到同步页的分支")
+        .split("return;")
+        .next()
+        .expect("分支应当完整");
+    let first_render = branch.find("render()").expect("分支内应当有渲染");
+    let waiting = branch.find("if (state.model.sync) render();");
+    assert!(
+        waiting.map(|at| at <= first_render).unwrap_or(false),
+        "首次进入同步页时快照还没到，不能先渲染空态再被任务列表顶掉；只有 model.sync 已就位才先渲染：{branch}"
+    );
+    assert!(
+        !branch[..branch.find("refreshSyncSnapshot").unwrap_or(branch.len())].contains("\n      render();"),
+        "快照请求之前不能无条件渲染：{branch}"
+    );
+}
+
+#[test]
+fn sync_detail_shows_history_without_the_sync_log_block() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
+    let css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
+    let detail = js
+        .split("function syncDetailHTML(task, detail)")
+        .nth(1)
+        .expect("应当有同步详情渲染函数")
+        .split("\nfunction ")
+        .next()
+        .expect("同步详情渲染函数应当完整");
+    assert!(
+        !detail.contains("同步日志") && !detail.contains("logs.slice"),
+        "同步详情不再渲染「同步日志」块：{detail}"
+    );
+    assert!(
+        detail.contains("sync-history-block"),
+        "历史记录块要带占满剩余空间的标记"
+    );
+    let rule = css
+        .split(".sync-detail .events.sync-history-block {")
+        .nth(1)
+        .expect("历史记录块要有占满剩余高度的样式")
+        .split('}')
+        .next()
+        .expect("规则应当完整");
+    assert!(
+        rule.contains("flex: 1 0 auto"),
+        "同步日志移除后，历史记录吃掉剩余高度且内容多时不被压缩：{rule}"
+    );
+}
+
+#[test]
+fn sidebar_sync_entry_is_named_sync_tasks() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let views = std::fs::read_to_string(root.join("ui/views.js")).expect("应当读到 views.js");
+    assert!(
+        views.contains("[\"sync\", \"同步任务\", \"\"]"),
+        "侧栏的同步入口文案要改成「同步任务」"
+    );
+    assert!(
+        !views.contains("[\"sync\", \"同步\", \"\"]"),
+        "旧的侧栏文案「同步」不应保留"
+    );
+}
+
+#[test]
+fn sync_detail_drops_the_trigger_meta_row() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
+    let meta = js
+        .split("class=\"detail-meta\"")
+        .nth(1)
+        .expect("同步详情应有基本信息区")
+        .split("</div>\\n\\n")
+        .next()
+        .expect("基本信息区应当完整");
+    assert!(
+        !meta.contains("<span>触发</span>"),
+        "同步详情基本信息里不再显示「触发」行：{meta}"
+    );
+    for keep in ["<span>状态</span>", "<span>原路径</span>", "<span>目标路径</span>"] {
+        assert!(meta.contains(keep), "其余基本信息行应保留 {keep}：{meta}");
+    }
+}
+
+#[test]
+fn clicking_a_sync_card_renders_once_and_returns_to_the_top() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sync = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
+    let app = std::fs::read_to_string(root.join("ui/app.js")).expect("应当读到 app.js");
+    let select = sync
+        .split("function syncSelectOnClick(target) {")
+        .nth(1)
+        .expect("应当有同步卡片点击处理")
+        .split("\nfunction ")
+        .next()
+        .expect("点击处理应当完整");
+    assert!(
+        select.contains("detail.scrollTop = 0"),
+        "点击卡片要把详情滚回顶部，不能沿用上一个任务留在失败日志处的滚动位置：{select}"
+    );
+    assert!(
+        !select.contains("\n  render();\n"),
+        "点击卡片只应在详情取回后渲染一次，先渲染再加载会造成闪烁抖动：{select}"
+    );
+    assert!(
+        select.contains("loadSyncDetail(id).then(() => render())"),
+        "等详情取回再渲染：{select}"
+    );
+    let nav = app
+        .split("const nav = event.target.closest(\"[data-view]\")")
+        .nth(1)
+        .expect("应当有侧栏导航点击处理")
+        .split("const kindBtn")
+        .next()
+        .expect("导航点击处理应当完整");
+    assert!(
+        nav.contains(".detail") && nav.contains("scrollTop = 0"),
+        "切换主视图时旧详情的滚动位置不能带进新视图：{nav}"
+    );
+}
+
+#[test]
+fn sync_task_card_is_as_tall_as_a_share_card_without_the_meter() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cards = std::fs::read_to_string(root.join("ui/cards.css")).expect("应当读到 cards.css");
+    let ui = std::fs::read_to_string(root.join("ui/ui.css")).expect("应当读到 ui.css");
+    let share = cards
+        .split(".list .row {")
+        .nth(1)
+        .expect("应当有共享卡片基础样式")
+        .split('}')
+        .next()
+        .expect("规则应当完整");
+    assert!(
+        share.contains("padding: 10px 12px 9px 26px"),
+        "共享卡片基线内边距是 10/9：{share}"
+    );
+    let meter_margin = cards
+        .split(".list .row .meter {")
+        .nth(1)
+        .expect("共享卡片的容量条有单独间距")
+        .split('}')
+        .next()
+        .expect("规则应当完整");
+    assert!(meter_margin.contains("margin-top: 5px"), "容量条间距按 5px 计：{meter_margin}");
+    let meter_height = ui
+        .split("\n.meter {")
+        .nth(1)
+        .expect("应当有容量条高度定义")
+        .split('}')
+        .next()
+        .expect("规则应当完整");
+    assert!(meter_height.contains("height: 2px"), "容量条高度按 2px 计：{meter_height}");
+    let sync = cards
+        .split(".list .row.sync-row {")
+        .nth(1)
+        .expect("同步任务卡片要有补齐高度的规则")
+        .split('}')
+        .next()
+        .expect("规则应当完整");
+    assert!(
+        sync.contains("padding-bottom: 16px"),
+        "同步卡片去掉了容量条，底边内边距要由 9 加到 16，才能和共享卡片同高：{sync}"
+    );
+}
+
+#[test]
+fn sync_progress_card_puts_the_speed_curve_above_the_progress_bar() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
+    let css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
+    let card = js
+        .split("class=\"sync-progress-card\"")
+        .nth(1)
+        .expect("应当有同步进度卡")
+        .split("<div class=\"sync-stats\"")
+        .next()
+        .expect("进度卡应当完整");
+    let curve_at = card.find("${syncSpeedBlockHTML(p)}").expect("进度卡里要有速度曲线块");
+    let bar_at = card.find("class=\"sync-bar\"").expect("进度条仍在");
+    assert!(curve_at < bar_at, "速度曲线放在进度条上方，进度条沉底：{card}");
+    for helper in [
+        "function syncSpeedCurveModel(",
+        "function syncSmoothSeries(",
+        "function syncMonotoneTangents(",
+        "function syncSpeedHover(",
+    ] {
+        assert!(js.contains(helper), "缺速度曲线实现 {helper}");
+    }
+    let head = card
+        .split("class=\"sync-progress-head\"")
+        .nth(1)
+        .expect("进度卡要有标题行")
+        .split("</div>")
+        .next()
+        .expect("标题行应当完整");
+    assert!(
+        head.contains("${syncSpeedReadoutHTML(p)}") && head.contains("sync-progress-count"),
+        "读数搬到标题行左侧、计数百分比靠右，都不再压进曲线区：{head}"
+    );
+    assert!(
+        head.find("${syncSpeedReadoutHTML(p)}") < head.find("sync-progress-count"),
+        "读数在左、计数百分比在右：{head}"
+    );
+    assert!(
+        !card.contains("fmtSyncAt(p.at_ms)"),
+        "进度卡右上角的日期已删除：{card}"
+    );
+    let readout = js
+        .split("function syncSpeedReadoutHTML(p)")
+        .nth(1)
+        .expect("应当有速度读数渲染函数")
+        .split("\nfunction ")
+        .next()
+        .expect("读数函数应当完整");
+    assert!(
+        readout.contains("p.elapsed_ms > 0") && readout.contains("p.bytes"),
+        "完成态读数用平均速度（bytes / elapsed_ms）：{readout}"
+    );
+    assert!(
+        !js.contains("sync-speed-peak") && !css.contains("sync-speed-peak"),
+        "曲线上不画峰值黑点"
+    );
+    let block = js
+        .split("function syncSpeedBlockHTML(p)")
+        .nth(1)
+        .expect("应当有速度曲线块渲染函数")
+        .split("\nfunction ")
+        .next()
+        .expect("速度曲线块函数应当完整");
+    assert!(
+        block.contains("p.state === \"dry_run\"") && block.contains("return \"\""),
+        "预演不记也不画速度曲线：{block}"
+    );
+    assert!(
+        js.contains("const SYNC_SPEED_PLOT_WIDTH = 100;"),
+        "曲线铺满内容宽，右端与右对齐文字同一条竖线"
+    );
+    assert!(
+        block.contains("mask=\"url(#syncSpeedMask)\"")
+            && block.contains("offset=\"12%\"")
+            && block.contains("offset=\"88%\""),
+        "曲线与色块左右两端都按数据范围羽化，不留硬切边：{block}"
+    );
+    assert!(
+        js.contains("const bottom = 56;"),
+        "曲线基线抬到 56，色块底部 6px 留给进度条盖住"
+    );
+    let model = js
+        .split("function syncSpeedCurveModel(samples)")
+        .nth(1)
+        .expect("应当有曲线取点函数")
+        .split("\nfunction ")
+        .next()
+        .expect("取点函数应当完整");
+    assert!(
+        model.contains("x: index * stepX") && !model.contains("SYNC_SPEED_SLOTS - count"),
+        "曲线第 1 点贴左缘、新点向右长，和进度条同方向往前跑：{model}"
+    );
+    assert!(
+        !js.contains("SYNC_SPEED_SLOTS - raw.length"),
+        "悬停取点也要按左起坐标，不能还按靠右对齐算"
+    );
+    let chart = css
+        .split(".sync-speed-chart {")
+        .nth(1)
+        .expect("应当有速度曲线容器样式")
+        .split('}')
+        .next()
+        .expect("规则应当完整");
+    assert!(chart.contains("height: 64px"), "曲线区高度 64px：{chart}");
+    assert!(
+        chart.contains("margin: 0 0 -6px"),
+        "曲线区底边让出 6px 给进度条压住色块：{chart}"
+    );
+    let bar = css
+        .split(".sync-bar {")
+        .nth(1)
+        .expect("应当有进度条样式")
+        .split('}')
+        .next()
+        .expect("规则应当完整");
+    assert!(
+        bar.contains("z-index: 1"),
+        "进度条要压在曲线色块底部之上：{bar}"
+    );
+    let readout_css = css
+        .split(".sync-speed-readout {")
+        .nth(1)
+        .expect("应当有读数样式")
+        .split('}')
+        .next()
+        .expect("规则应当完整");
+    assert!(
+        !readout_css.contains("position: absolute") && !readout_css.contains("linear-gradient"),
+        "读数不再叠在曲线上，也不需要同底色渐隐垫底：{readout_css}"
+    );
+    assert!(
+        css.contains(".sync-speed-value") && css.contains("font-size: 22px"),
+        "速度读数用 22px 数值档：只有曲线配一个数字"
+    );
+    assert!(
+        css.contains("vector-effect: non-scaling-stroke"),
+        "曲线描边不随横向拉伸变形"
+    );
+}
+
+#[test]
+fn sync_raw_failure_text_is_not_repeated_in_detail_note_or_progress_head() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
+    let text = js
+        .split("function syncProgressText(task)")
+        .nth(1)
+        .expect("应当有进度文案函数")
+        .split("\nfunction ")
+        .next()
+        .expect("进度文案函数应当完整");
+    assert!(
+        !text.contains("p.message") && text.contains("SYNC_STATE_TEXT[p.state]?.[0]"),
+        "失败时标题行只显示短状态（失败/已完成等），不能把原始报错塞进去：{text}"
+    );
+    assert!(
+        !js.contains("${p && p.message ? `<div class=\"detail-note\">"),
+        "卡上方的提示条不再无条件渲染整段 rclone 原始报错"
+    );
+    assert!(
+        js.contains("p && p.state === \"skipped\" && p.message"),
+        "只有跳过原因这类短中文提示保留在提示条，原始失败信息留在失败列表"
+    );
+}
+
+#[test]
+fn sync_detail_actions_have_no_recheck_conflicts_button() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
+    let actions = js
+        .split("class=\"detail-actions sync-actions\"")
+        .nth(1)
+        .expect("应当有同步详情操作栏")
+        .split("</div>")
+        .next()
+        .expect("操作栏应当完整");
+    assert!(
+        !actions.contains("重新检测冲突") && !actions.contains("data-act=\"sync-recheck\""),
+        "同步详情操作栏不再显示「重新检测冲突」按钮：{actions}"
+    );
+    for keep in ["立即同步", "重新预览", "编辑任务", "删除任务"] {
+        assert!(actions.contains(keep), "其余操作按钮应保留 {keep}：{actions}");
+    }
+}
+
+#[test]
+fn sync_scope_tree_is_a_collapsed_floating_layer_with_tri_state_folders() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
+    let css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
+    let step_two = js
+        .split("const stepTwo = `")
+        .nth(1)
+        .expect("应当有第二步模板")
+        .split("const stepThree = `")
+        .next()
+        .expect("第二步模板应当完整");
+    assert!(
+        step_two.contains("data-act=\"sync-tree-open\"") && step_two.contains("data-sync-tree-summary"),
+        "同步范围默认只显示一个收起的选择条，点击才展开目录树：{step_two}"
+    );
+    assert!(
+        step_two.contains("勾选的文件夹会同步，未勾选的不会同步"),
+        "第二步用一句人话说明勾选与排除的关系：{step_two}"
+    );
+    for gone in ["源目录勾选树", "加载源目录", "sync-tree-cols", "sync-tree-load", "sync-browse-enter"] {
+        assert!(!js.contains(gone), "旧的两栏勾选树界面与文案应全部移除：{gone}");
+    }
+    for helper in [
+        "function syncTreeState(",
+        "function syncTreeBlocked(",
+        "function syncTreeToggle(",
+        "function syncTreeSummary(",
+        "function syncTreeOpenPopover(",
+        "function syncTreePositionPopover(",
+    ] {
+        assert!(js.contains(helper), "缺目录树实现 {helper}");
+    }
+    assert!(
+        js.contains("document.body.appendChild(syncTreePopover)"),
+        "目录树浮层挂在 body 下，不参与弹窗布局，展开不会挤压或抖动窗口"
+    );
+    assert!(
+        js.contains("if (syncTreePopover) {") && js.contains("syncTreeClosePopover();"),
+        "再次点击选择条可收起浮层，默认收起"
+    );
+    let pop = css
+        .split(".sync-tree-popover {")
+        .nth(1)
+        .expect("应当有目录树浮层样式")
+        .split('}')
+        .next()
+        .expect("规则应当完整");
+    assert!(
+        pop.contains("position: fixed") && pop.contains("z-index:"),
+        "目录树浮层固定定位且盖在弹窗之上，可超出弹窗范围：{pop}"
+    );
+    let trigger = css
+        .split(".sync-scope-trigger {")
+        .nth(1)
+        .expect("应当有选择条样式")
+        .split('}')
+        .next()
+        .expect("规则应当完整");
+    assert!(
+        trigger.contains("height: 32px"),
+        "收起时选择条与其它输入框同宽同高：{trigger}"
+    );
+    let check = css
+        .split(".sync-tree-check {")
+        .nth(1)
+        .expect("应当有树勾选框样式")
+        .split('}')
+        .next()
+        .expect("规则应当完整");
+    assert!(check.contains("width: 16px") && check.contains("height: 16px"), "勾选框尺寸：{check}");
+    assert!(
+        css.contains(".sync-tree-check[data-state=\"mixed\"]"),
+        "半选（横杠）状态与全选同样有明确样式"
+    );
+    assert!(
+        css.contains(".sync-form-panel {") && css.contains("height: min(470px"),
+        "弹窗尺寸保持不变，展开浮层不改变窗口高度"
+    );
+}

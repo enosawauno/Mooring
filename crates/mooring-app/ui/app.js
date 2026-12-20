@@ -2057,6 +2057,9 @@ document.addEventListener("click", (event) => {
   const nav = event.target.closest("[data-view]");
   if (nav) {
     state.view = nav.dataset.view;
+    /* 上一个视图的详情可能停在日志深处，滚动位置不能带进新视图。 */
+    const oldDetail = document.querySelector(".detail");
+    if (oldDetail) oldDetail.scrollTop = 0;
     if (state.view === "doctor" && state.live && !state.doctors[state.selected]) {
       dispatch("diagnose", state.selected);
     }
@@ -2066,7 +2069,8 @@ document.addEventListener("click", (event) => {
       return;
     }
     if (state.view === "sync" && state.live) {
-      render();
+      /* 快照没到位前不渲染：否则先画一帧「还没有同步任务」的空态，任务列表回来再顶掉，就是闪屏。 */
+      if (state.model.sync) render();
       refreshSyncSnapshot().then(() => render());
       return;
     }

@@ -19,6 +19,7 @@
 
 .sync-progress-head {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
   gap: 12px;
   font-size: var(--text-small);
@@ -26,7 +27,119 @@
   margin-bottom: 8px;
 }
 
+/* 读数让位给曲线：固定在标题行左侧，计数与百分比靠右，曲线区里不再压字。 */
+.sync-progress-count {
+  margin-left: auto;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 速度曲线：曲线区在进度条上方；底部 6px 被进度条压住，色块像从条下长出来。 */
+.sync-speed-chart {
+  position: relative;
+  height: 64px;
+  margin: 0 0 -6px;
+}
+
+.sync-speed-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.sync-speed-line {
+  fill: none;
+  stroke: var(--accent-green);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.sync-speed-dot {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-green);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent-green) 22%, transparent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.sync-speed-readout {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.sync-speed-value {
+  font-family: var(--font-numeric);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sync-speed-unit {
+  font-family: var(--font-numeric);
+  font-size: var(--text-small);
+  color: var(--text-tertiary);
+}
+
+.sync-speed-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--text-primary) 30%, transparent);
+  display: none;
+  pointer-events: none;
+}
+
+.sync-speed-hit {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-green);
+  transform: translate(-50%, -50%);
+  display: none;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.sync-speed-tip {
+  position: absolute;
+  display: none;
+  padding: 3px 8px;
+  border-radius: var(--radius-control);
+  border: var(--hairline) solid var(--border-strong);
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-numeric);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.sync-speed-chart.is-hot .sync-speed-guide,
+.sync-speed-chart.is-hot .sync-speed-hit,
+.sync-speed-chart.is-hot .sync-speed-tip {
+  display: block;
+}
+
 .sync-bar {
+  position: relative;
+  z-index: 1;
   height: 6px;
   border-radius: 999px;
   background: var(--track-grey);
@@ -54,10 +167,15 @@
   margin-top: 16px;
 }
 
-/* 同步详情同时放失败、冲突、历史、日志多个事件块。基础 .events 是给单块吃满
+/* 同步详情同时放失败、冲突、历史多个事件块。基础 .events 是给单块吃满
    剩余高度设计的，原样套用会让多块一起收缩、内容溢出压在下一块上。 */
 .sync-detail .events {
   flex: 0 0 auto;
+}
+
+/* 同步日志块已移除，历史记录吃掉剩余高度；内容多时不被压缩，交给详情卡自己滚。 */
+.sync-detail .events.sync-history-block {
+  flex: 1 0 auto;
 }
 
 .sync-block .events-head {
@@ -271,6 +389,10 @@
   color: var(--text-secondary);
 }
 
+.sync-field[hidden] {
+  display: none;
+}
+
 .sync-field input,
 .sync-field textarea {
   width: 100%;
@@ -477,151 +599,210 @@
   opacity: 1;
 }
 
-.sync-check {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  cursor: pointer;
-}
-
-.sync-check input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.sync-check-box {
-  width: 16px;
-  height: 16px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  background: var(--ui-inset);
-  color: var(--btn-solid-fg);
-  transition: background var(--motion-fade) var(--ease),
-    border-color var(--motion-fade) var(--ease);
-}
-
-.sync-check-box svg {
-  opacity: 0;
-  transition: opacity var(--motion-fade) var(--ease);
-}
-
-.sync-check input:checked + .sync-check-box {
-  background: var(--accent-green);
-  border-color: var(--accent-green);
-}
-
-.sync-check input:checked + .sync-check-box svg {
-  opacity: 1;
-}
-
-.sync-check input:focus-visible + .sync-check-box {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--border-glow) 15%, transparent);
-}
-
-.sync-tree-block {
-  border: var(--hairline) solid var(--border-subtle);
-  border-radius: var(--radius-control);
-  padding: 10px;
-  background: var(--surface-raised);
-}
-
-.sync-tree-head {
+.sync-scope-trigger {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  font-size: var(--text-small);
-  color: var(--text-secondary);
-  margin-bottom: 6px;
-}
-
-.sync-browse-cur {
-  display: flex;
-  align-items: center;
   gap: 10px;
-  font-size: var(--text-small);
-  color: var(--text-tertiary);
-  margin-bottom: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: var(--text-body);
+  color: var(--text-primary);
+  background: var(--surface-hover);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  text-align: left;
+  outline: none;
 }
 
-.sync-tree-cols {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  max-height: 100px;
-  overflow: auto;
+.sync-scope-trigger:hover,
+.sync-scope-trigger[aria-expanded="true"] {
+  border-color: var(--border-glow);
 }
 
-.sync-tree-list,
-.sync-browse-list {
+.sync-scope-trigger > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 同步范围浮层固定定位并挂在 body 下：不参与弹窗布局，展开不挤压、不抖动。 */
+.sync-tree-popover {
+  position: fixed;
+  z-index: 120;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  min-width: 0;
+  background: var(--surface-raised);
+  border: var(--hairline) solid var(--border-strong);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-menu);
+  overflow: hidden;
+}
+
+.sync-tree-pop-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px 8px;
+  border-bottom: var(--hairline) solid var(--border-subtle);
+}
+
+.sync-tree-pop-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sync-tree-pop-titles b {
+  font-size: var(--text-small);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sync-tree-source {
+  font-size: var(--text-micro);
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-tree-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sync-tree-close:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.sync-tree-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
 }
 
 .sync-tree-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 6px;
-  border-radius: var(--radius-control);
-  font-size: var(--text-small);
-  color: var(--text-secondary);
-}
-
-.sync-tree-row em,
-.sync-browse-pick em {
-  margin-left: auto;
-  font-style: normal;
-  color: var(--text-faint);
-  font-size: var(--text-micro);
-}
-
-.sync-browse-item {
-  display: flex;
-  align-items: center;
   gap: 4px;
-}
-
-.sync-browse-pick {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: none;
-  border: none;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--text-small);
-  padding: 4px 6px;
+  min-height: 28px;
+  padding-right: 6px;
   border-radius: var(--radius-control);
-  text-align: left;
-  cursor: pointer;
+  font-size: var(--text-small);
+  color: var(--text-secondary);
 }
 
-.sync-browse-pick:hover {
+.sync-tree-row:hover {
   background: var(--surface-hover);
 }
 
-.sync-browse-enter {
-  background: none;
-  border: var(--hairline) solid var(--border-subtle);
-  border-radius: var(--radius-control);
+.sync-tree-row.is-root .sync-tree-name {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.sync-tree-arrow {
+  flex: none;
+  width: 18px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text-tertiary);
-  font-size: var(--text-micro);
-  padding: 2px 6px;
+  font-size: 11px;
   cursor: pointer;
 }
 
-.sync-browse-enter:hover {
-  border-color: var(--border-strong);
+.sync-tree-arrow:hover {
   color: var(--text-primary);
+}
+
+.sync-tree-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--ui-inset);
+  color: var(--btn-solid-fg);
+  cursor: pointer;
+  transition: background var(--motion-fade) var(--ease),
+    border-color var(--motion-fade) var(--ease);
+}
+
+.sync-tree-check[data-state="on"],
+.sync-tree-check[data-state="mixed"] {
+  background: var(--accent-green);
+  border-color: var(--accent-green);
+}
+
+.sync-tree-check:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--border-glow) 15%, transparent);
+}
+
+.sync-tree-check:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.sync-tree-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-tree-note {
+  padding: 4px 6px;
+  font-size: var(--text-micro);
+  color: var(--text-faint);
+}
+
+.sync-tree-note.is-error {
+  color: var(--accent-orange);
+}
+
+.sync-tree-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-top: var(--hairline) solid var(--border-subtle);
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.sync-tree-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sync-form-foot {
@@ -775,7 +956,7 @@
 /* 滚动条：与列表/详情同一条细轨道，深色底上不露出系统亮槽。 */
 
 .sync-form-body::-webkit-scrollbar,
-.sync-tree-cols::-webkit-scrollbar,
+.sync-tree-body::-webkit-scrollbar,
 .sync-preview-body::-webkit-scrollbar,
 .sync-select-menu::-webkit-scrollbar,
 .sync-suggest-menu::-webkit-scrollbar,
@@ -784,7 +965,7 @@
 }
 
 .sync-form-body::-webkit-scrollbar-track,
-.sync-tree-cols::-webkit-scrollbar-track,
+.sync-tree-body::-webkit-scrollbar-track,
 .sync-preview-body::-webkit-scrollbar-track,
 .sync-select-menu::-webkit-scrollbar-track,
 .sync-suggest-menu::-webkit-scrollbar-track,
@@ -793,7 +974,7 @@
 }
 
 .sync-form-body::-webkit-scrollbar-thumb,
-.sync-tree-cols::-webkit-scrollbar-thumb,
+.sync-tree-body::-webkit-scrollbar-thumb,
 .sync-preview-body::-webkit-scrollbar-thumb,
 .sync-select-menu::-webkit-scrollbar-thumb,
 .sync-suggest-menu::-webkit-scrollbar-thumb,
@@ -805,7 +986,7 @@
 }
 
 .sync-form-body::-webkit-scrollbar-thumb:hover,
-.sync-tree-cols::-webkit-scrollbar-thumb:hover,
+.sync-tree-body::-webkit-scrollbar-thumb:hover,
 .sync-preview-body::-webkit-scrollbar-thumb:hover,
 .sync-select-menu::-webkit-scrollbar-thumb:hover,
 .sync-suggest-menu::-webkit-scrollbar-thumb:hover,

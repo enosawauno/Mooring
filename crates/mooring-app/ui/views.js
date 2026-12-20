@@ -119,7 +119,7 @@ function rowHTML(t, card = false, grip = false) {
           ${card ? "" : `<span class="row-addr">${esc(t.host)}/${esc(t.share)}</span>`}
         </div>
         <div class="row-sub${card ? " row-sub-meta" : ""}">${card ? rowMetaHTML(t) : esc(t.sub)}</div>
-        <div class="meter" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, t.meter))}%"></i></div>
+        ${t.sync ? "" : `<div class="meter" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, t.meter))}%"></i></div>`}
       </div>
       <div class="row-side">
         ${stateChip}
@@ -1187,7 +1187,7 @@ function windowHTML(model, view) {
      只是把文字往右推一截。字数放得开，名字也就敢写全——四个字比两个字少猜。 */
   const nav = [
     ["shares", "共享挂载", needs || ""],
-    ["sync", "同步", ""],
+    ["sync", "同步任务", ""],
     ["doctor", "连接诊断", ""],
     ["settings", "设置", ""],
     ["about", "关于", ""]
