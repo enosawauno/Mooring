@@ -137,6 +137,12 @@ function syncRowHTML(task, card) {
   );
 }
 
+function syncHostLabel(host) {
+  const value = String(host || "").trim();
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(value) || value.includes(":")) return "IP";
+  return "域名";
+}
+
 function syncDetailHTML(task, detail) {
   const p = task.progress;
   const failures = (p && p.failures) || [];
@@ -157,7 +163,7 @@ function syncDetailHTML(task, detail) {
 
       <div class="detail-meta">
         <div><span>触发</span><b>${esc(SYNC_TRIGGER[task.trigger] || task.trigger)}${task.interval ? ` · ${task.interval} 秒` : ""}</b></div>
-        <div><span>凭据 host</span><b>${esc(task.credential_host || task.host)}</b></div>
+        <div><span>${syncHostLabel(task.credential_host || task.host)}</span><b>${esc(task.credential_host || task.host)}</b></div>
         <div><span>状态</span><b>${esc(stateText)}</b></div>
         <div><span>原路径</span><b>${esc(task.source)}</b></div>
         <div><span>目标路径</span><b>${esc(task.path)}</b></div>
