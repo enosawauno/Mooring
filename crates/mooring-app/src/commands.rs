@@ -9,9 +9,9 @@ use tauri::State;
 
 use crate::dto::{
     DoctorView, FeedbackDraftInput, FeedbackLoaded, FeedbackOutcomeView, FeedbackPreviewView,
-    HostSession, ShareLogRow, SnapshotView, Step, SyncDetailView, SyncDirEntryView,
-    SyncHostKeyView, SyncRunReportView, SyncSaveResult, SyncSnapshotView, SyncTaskDraft,
-    TimelineView,
+    HostSession, ShareLogRow, SnapshotView, Step, SyncCredentialHintView, SyncDetailView,
+    SyncDirEntryView, SyncHostKeyView, SyncRunReportView, SyncSaveResult, SyncSnapshotView,
+    SyncTaskDraft, TimelineView,
 };
 use crate::host::Host;
 use crate::lock::Session;
@@ -115,6 +115,15 @@ pub fn sync_browse_dir(
     rel: Option<String>,
 ) -> Result<Vec<SyncDirEntryView>, String> {
     host.sync_browse_dir(&source, &rel.unwrap_or_default())
+}
+
+/// 同步表单回填用：这台主机存过凭据时给出用户名与“已有密码”标记，明文密码从不下发。
+#[tauri::command]
+pub fn sync_credential_hint(
+    host: State<'_, Arc<Host>>,
+    host_name: String,
+) -> Option<SyncCredentialHintView> {
+    host.sync_credential_hint(&host_name)
 }
 
 // 自动分配位置的判据必须被外部测试文件锁住：判错一边就会悄悄改掉别人的路径。

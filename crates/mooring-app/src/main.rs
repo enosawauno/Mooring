@@ -322,7 +322,8 @@ fn main() {
             commands::sync_recheck,
             commands::sync_scan_host_keys,
             commands::sync_confirm_host_keys,
-            commands::sync_browse_dir
+            commands::sync_browse_dir,
+            commands::sync_credential_hint
         ])
         .setup(move |app| {
             // 只在菜单栏里待着，不进 Dock / 任务栏：挂载工具常驻，不该占一个图标位。

@@ -279,13 +279,17 @@ function syncFormOverlayHTML() {
       }).join("")}
     </div>`;
   const stepOne = `<div class="sync-form-grid">
-      ${field("name", "显示名称", "留空就用任务 ID")}
-      ${field("id", "任务 ID", "留空自动生成（保存后不可改）", { extra: form.editingId ? "disabled" : "" })}
-      <div class="sync-field"><label>协议${req(true)}</label>${syncSelectHTML("backend", SYNC_BACKEND_OPTIONS, v.backend)}</div>
       ${field("host", "主机地址", "IP 或主机名", { required: true })}
       ${field("port", "端口", "留空用默认（445/443/22）", { extra: 'inputmode="numeric"' })}
+      ${field("username", "用户名", "登录账号", { required: true })}
+      <div class="sync-field">
+        <label>密码${req(true)}</label>
+        <input class="sync-input" data-sync-field="password" type="password" value="${esc(v.password ?? "")}" placeholder="${form.hasSavedCredential ? "已保存，留空表示不改" : "该账号的服务器密码"}" spellcheck="false" autocomplete="new-password">
+      </div>
+      <div class="sync-field"><label>协议${req(true)}</label>${syncSelectHTML("backend", SYNC_BACKEND_OPTIONS, v.backend)}</div>
       ${field("path", "目标路径", "远端相对路径，如 docs/backup", { required: true })}
-      ${field("credential_host", "凭据 host", "留空同主机")}
+      ${field("name", "显示名称", "留空就用任务 ID")}
+      ${field("id", "任务 ID", "留空自动生成（保存后不可改）", { extra: form.editingId ? "disabled" : "" })}
     </div>`;
   const stepTwo = `
       <div class="sync-field sync-span">
@@ -410,6 +414,8 @@ function emptySyncDraft() {
     port: "",
     path: "",
     credential_host: "",
+    username: "",
+    password: "",
     source: "",
     trigger: "manual",
     interval: "",
@@ -432,7 +438,9 @@ function openSyncForm(task) {
     values.host = task.host;
     values.port = String(task.port || "");
     values.path = task.path;
-    values.credential_host = task.credential_host || "";
+    values.credential_host = "";
+    values.username = "";
+    values.password = "";
     values.source = task.source;
     values.trigger = task.trigger;
     values.interval = task.interval != null ? String(task.interval) : "";
@@ -443,8 +451,55 @@ function openSyncForm(task) {
   } else {
     tree = [{ path: "/", included: true, dir: true }];
   }
-  sync.form = { open: true, editingId: task ? task.id : null, step: 1, values, tree, browse: { rel: "", items: [], error: "", loading: false }, error: "", busy: false };
+  sync.form = { open: true, editingId: task ? task.id : null, step: 1, values, tree, browse: { rel: "", items: [], error: "", loading: false }, error: "", busy: false, hasSavedCredential: false, autoUser: "" };
   render();
+  syncLookupCredential();
+}
+
+/* 主机填过就用凭据库回填：有存过的账号就带出用户名、密码填掩码；没有就留空手填。
+   明文密码不下发到界面，掩码只是「已保存」占位，提交时按留空处理。 */
+let syncCredentialSeq = 0;
+async function syncLookupCredential() {
+  const sync = syncState();
+  const form = sync.form;
+  if (!form.open || !state.live) return;
+  const host = String(form.values.host || "").trim();
+  const seq = ++syncCredentialSeq;
+  let hint = null;
+  if (host) {
+    try {
+      hint = await bridge.syncCredentialHint(host);
+    } catch (err) {
+      hint = null;
+    }
+  }
+  if (seq !== syncCredentialSeq || !sync.form.open) return;
+  if (String(sync.form.values.host || "").trim() !== host) return;
+  const values = sync.form.values;
+  const auto = sync.form.autoUser || "";
+  const currentUser = String(values.username || "").trim();
+  if (hint && hint.user) {
+    if (!currentUser || currentUser === auto) values.username = hint.user;
+    sync.form.autoUser = hint.user;
+  } else if (auto && currentUser === auto) {
+    values.username = "";
+    sync.form.autoUser = "";
+  }
+  const hasPwd = Boolean(hint && hint.has_password);
+  sync.form.hasSavedCredential = hasPwd;
+  const currentPass = String(values.password || "");
+  if (hasPwd) {
+    if (!currentPass || currentPass === PASSWORD_MASK) values.password = PASSWORD_MASK;
+  } else if (currentPass === PASSWORD_MASK) {
+    values.password = "";
+  }
+  const userInput = document.querySelector("[data-sync-field='username']");
+  if (userInput && userInput.value !== values.username) userInput.value = values.username;
+  const passInput = document.querySelector("[data-sync-field='password']");
+  if (passInput) {
+    if (passInput.value !== values.password) passInput.value = values.password;
+    passInput.placeholder = hasPwd ? "已保存，留空表示不改" : "该账号的服务器密码";
+  }
 }
 
 function closeSyncForm() {
@@ -481,6 +536,8 @@ function draftFromSyncForm() {
     port: num(v.port),
     path: String(v.path || "").trim(),
     credential_host: String(v.credential_host || "").trim(),
+    username: String(v.username || "").trim(),
+    password: v.password === PASSWORD_MASK ? "" : String(v.password || ""),
     trigger: String(v.trigger || "manual"),
     interval: num(v.interval),
     tree: (sync.form.tree || []).filter((e) => e.path).map((e) => ({ path: e.path, included: !!e.included, dir: !!e.dir })),
@@ -551,6 +608,9 @@ function syncStepError(form, step) {
   const v = form.values || {};
   if (step === 1) {
     if (!String(v.host || "").trim()) return "请填写主机地址";
+    if (!String(v.username || "").trim()) return "请填写用户名";
+    const pass = String(v.password || "");
+    if (!form.hasSavedCredential && (!pass || pass === PASSWORD_MASK)) return "请填写密码";
     if (!String(v.path || "").trim()) return "请填写目标路径";
   }
   if (step === 2) {
@@ -577,7 +637,9 @@ async function handleSyncAction(action, id) {
   }
   if (action === "sync-form-next") {
     if (!sync.form.open || sync.form.busy) return true;
-    const err = syncStepError(sync.form, sync.form.step || 1);
+    const step = sync.form.step || 1;
+    if (step === 1) await syncLookupCredential();
+    const err = syncStepError(sync.form, step);
     if (err) {
       sync.form.error = err;
       render();
@@ -922,10 +984,40 @@ document.addEventListener("click", (event) => {
 document.addEventListener("input", (event) => {
   const field = event.target.closest && event.target.closest("[data-sync-field]");
   if (!field || !state.sync || !state.sync.form.open) return;
-  state.sync.form.values[field.dataset.syncField] = field.value;
+  const key = field.dataset.syncField;
+  let value = field.value;
+  if (key === "password" && value.length > PASSWORD_MASK.length && value.startsWith(PASSWORD_MASK)) {
+    value = value.slice(PASSWORD_MASK.length);
+    field.value = value;
+  }
+  state.sync.form.values[key] = value;
+});
+
+document.addEventListener("focusin", (event) => {
+  const field = event.target.closest && event.target.closest("[data-sync-field='password']");
+  if (field && field.value === PASSWORD_MASK && field.select) field.select();
+});
+
+document.addEventListener("click", (event) => {
+  const field = event.target.closest && event.target.closest("[data-sync-field='password']");
+  if (field && field.value === PASSWORD_MASK && field.select) field.select();
+});
+
+document.addEventListener("focusout", (event) => {
+  const field = event.target.closest && event.target.closest("[data-sync-field='password']");
+  if (!field || !state.sync || !state.sync.form.open) return;
+  if (!field.value && state.sync.form.hasSavedCredential) {
+    field.value = PASSWORD_MASK;
+    state.sync.form.values.password = PASSWORD_MASK;
+  }
 });
 
 document.addEventListener("change", (event) => {
+  const syncField = event.target.closest && event.target.closest("[data-sync-field]");
+  if (syncField && syncField.dataset.syncField === "host" && state.sync && state.sync.form.open) {
+    syncLookupCredential();
+    return;
+  }
   const box = event.target.closest && event.target.closest("[data-sync-tree-check]");
   if (!box || !state.sync || !state.sync.form.open) return;
   const sync = syncState();

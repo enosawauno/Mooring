@@ -9,8 +9,8 @@ use mooring_core::Platform;
 use super::platform::platform_with;
 use super::{Host, VaultRef};
 use crate::dto::{
-    SyncDetailView, SyncDirEntryView, SyncHostKeyView, SyncRunReportView, SyncSaveResult,
-    SyncSnapshotView, SyncTaskDraft,
+    SyncCredentialHintView, SyncDetailView, SyncDirEntryView, SyncHostKeyView,
+    SyncRunReportView, SyncSaveResult, SyncSnapshotView, SyncTaskDraft,
 };
 use crate::sync::service::{CredentialLookup, SyncService};
 use crate::sync::trigger::WatchFn;
@@ -74,7 +74,18 @@ impl Host {
     }
 
     pub fn sync_save(&self, draft: &SyncTaskDraft) -> Result<SyncSaveResult, String> {
+        apply_sync_credentials(self, draft)?;
         self.sync.save_task(draft)
+    }
+
+    /// 同步表单回填：只给用户名与是否已有密码，不把明文密码带回界面。
+    pub fn sync_credential_hint(&self, host: &str) -> Option<SyncCredentialHintView> {
+        let vault = self.vault.get()?;
+        let secret = vault.get(host).ok().flatten()?;
+        Some(SyncCredentialHintView {
+            user: secret.user,
+            has_password: !secret.password.is_empty(),
+        })
     }
 
     pub fn sync_remove(&self, task_id: &str) -> Result<(), String> {
@@ -113,3 +124,40 @@ impl Host {
         self.sync.browse_dir(source, rel)
     }
 }
+
+/// 保存同步任务前先把界面填的账号密码落到凭据库（不写进配置文件）。
+///
+/// 密码留空表示沿用这台主机已保存的密码；只改了用户名时对齐凭据里的用户名，
+/// 与挂载连接的编辑行为一致。没有已存密码又没填密码时直接拒绝。
+fn apply_sync_credentials(host: &Host, draft: &SyncTaskDraft) -> Result<(), String> {
+    let credential_host = if draft.credential_host.trim().is_empty() {
+        draft.host.trim()
+    } else {
+        draft.credential_host.trim()
+    };
+    if credential_host.is_empty() {
+        return Err("主机不能为空".to_string());
+    }
+    let username = draft.username.trim();
+    if username.is_empty() {
+        return Err("请填写用户名".to_string());
+    }
+    let has_stored = host
+        .vault
+        .get()
+        .and_then(|vault| vault.get(credential_host).ok().flatten())
+        .map(|secret| !secret.password.is_empty())
+        .unwrap_or(false);
+    if !draft.password.is_empty() {
+        host.save_password(credential_host, username, &draft.password)?;
+    } else if has_stored {
+        host.align_credential_user(credential_host, username)?;
+    } else {
+        return Err("这台服务器还没有保存密码，请填写密码".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "sync_bridge_tests.rs"]
+mod tests;

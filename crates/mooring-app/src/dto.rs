@@ -299,6 +299,10 @@ pub struct SyncTaskDraft {
     #[serde(default)]
     pub credential_host: String,
     #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
     pub trigger: String,
     #[serde(default)]
     pub interval: Option<u64>,
@@ -444,4 +448,10 @@ pub struct SyncDirEntryView {
     pub name: String,
     pub path: String,
     pub dir: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncCredentialHintView {
+    pub user: String,
+    pub has_password: bool,
 }

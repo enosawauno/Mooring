@@ -31,6 +31,8 @@ fn draft() -> SyncTaskDraft {
         port: None,
         path: "docs".to_string(),
         credential_host: String::new(),
+        username: String::new(),
+        password: String::new(),
         trigger: "manual".to_string(),
         interval: None,
         tree: vec![crate::dto::SyncTreeDraft {
