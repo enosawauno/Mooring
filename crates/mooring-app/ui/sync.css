@@ -409,6 +409,18 @@
   font-weight: 600;
 }
 
+.sync-select-option:disabled,
+.sync-select-option.is-disabled {
+  color: var(--text-faint);
+  opacity: 0.55;
+  cursor: default;
+}
+
+.sync-select-option:disabled:hover,
+.sync-select-option.is-disabled:hover {
+  background: transparent;
+}
+
 .sync-opt-check {
   flex: none;
   opacity: 0;

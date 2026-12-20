@@ -72,6 +72,11 @@ const SYNC_TRIGGER_OPTIONS = [
   ["interval", "定时"],
   ["realtime", "实时（目录变化）"]
 ];
+const SYNC_MODE_OPTIONS = [
+  ["copy", "仅上传"],
+  ["download", "仅下载", true],
+  ["bisync", "双向同步", true]
+];
 
 /* 自绘下拉：原生 select 在深色 WKWebView 里仍按系统浅色控件绘制。 */
 function syncSelectHTML(field, options, current) {
@@ -81,7 +86,7 @@ function syncSelectHTML(field, options, current) {
       <span class="sync-select-label">${esc(active[1])}</span><i class="sync-caret" aria-hidden="true"></i>
     </button>
     <div class="sync-select-menu" role="listbox">
-      ${options.map(([value, label]) => `<button type="button" class="sync-select-option ${value === current ? "on" : ""}" role="option" aria-selected="${value === current}" data-sync-select-option="${field}" data-value="${esc(value)}"><span>${esc(label)}</span><svg class="sync-opt-check" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.4l2.4 2.4 4.6-5.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`).join("")}
+      ${options.map(([value, label, disabled]) => `<button type="button" class="sync-select-option ${value === current ? "on" : ""} ${disabled ? "is-disabled" : ""}" role="option" aria-selected="${value === current}" data-sync-select-option="${field}" data-value="${esc(value)}" ${disabled ? 'disabled aria-disabled="true"' : ""}><span>${esc(label)}</span><svg class="sync-opt-check" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.4l2.4 2.4 4.6-5.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`).join("")}
     </div>
   </div>`;
 }
@@ -237,7 +242,7 @@ function syncTreeRows(task, entries, includedMap) {
   }).join("");
 }
 
-const SYNC_FORM_STEPS = ["连接目标", "路径与内容", "触发与调度", "过滤规则"];
+const SYNC_FORM_STEPS = ["连接目标", "路径与内容", "策略与调度", "过滤规则"];
 
 function syncFormOverlayHTML() {
   const sync = syncState();
@@ -307,6 +312,7 @@ function syncFormOverlayHTML() {
         </div>
       </div>`;
   const stepThree = `<div class="sync-form-grid">
+      <div class="sync-field"><label>同步策略${req(true)}</label>${syncSelectHTML("mode", SYNC_MODE_OPTIONS, v.mode || "copy")}</div>
       <div class="sync-field"><label>触发方式${req(true)}</label>${syncSelectHTML("trigger", SYNC_TRIGGER_OPTIONS, v.trigger)}</div>
       <div class="sync-field">
         <label>定时间隔（秒）<i class="sync-req" data-sync-req="interval" ${v.trigger === "interval" ? "" : "hidden"}>*</i></label>
@@ -422,6 +428,7 @@ function emptySyncDraft() {
     id: "",
     name: "",
     backend: "smb",
+    mode: "copy",
     host: "",
     port: "",
     path: "",
@@ -447,6 +454,7 @@ function openSyncForm(task) {
     values.id = task.id;
     values.name = task.name || "";
     values.backend = task.backend;
+    values.mode = task.mode || "copy";
     values.host = task.host;
     values.port = String(task.port || "");
     values.path = task.path;
