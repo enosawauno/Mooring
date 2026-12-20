@@ -51,7 +51,7 @@ function fmtSyncAt(ms) {
 
 const SYNC_STATE_TEXT = {
   running: ["同步中", "s-hauling"],
-  dry_run: ["预演完成，待确认", "s-hauling"],
+  dry_run: ["预览完成，待确认", "s-hauling"],
   snagged: ["凭据被拒", "s-snagged"],
   failed: ["失败", "s-adrift"],
   skipped: ["已跳过", "s-unmoored"],
@@ -173,7 +173,7 @@ function syncDetailHTML(task, detail) {
       <div class="detail-actions sync-actions">
         <button class="btn primary" data-act="sync-run" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>立即同步</button>
         ${canConfirm ? `<button class="btn primary" data-act="sync-confirm" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>确认并同步</button>` : ""}
-        <button class="btn" data-act="sync-preview" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>重新预演</button>
+        <button class="btn" data-act="sync-preview" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>重新预览</button>
         <button class="btn" data-act="sync-recheck" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>重新检测冲突</button>
         <button class="btn" data-act="sync-edit" data-id="${esc(task.id)}">编辑任务</button>
         ${task.backend === "sftp" ? `<button class="btn" data-act="sync-scan-keys" data-id="${esc(task.id)}">${task.host_keys_ready ? "重新确认指纹" : "确认主机指纹"}</button>` : ""}
@@ -208,10 +208,10 @@ function syncView(model) {
   const selected = syncSelectedTask();
   if (!selected) {
     return `<div class="page">
-      <div class="page-head"><h1>同步</h1><p>从本地目录到远端存储的单向同步，支持预演确认后执行。</p></div>
+      <div class="page-head"><h1>同步</h1><p>从本地目录到远端存储的单向同步，执行前可预览确认。</p></div>
       <div class="empty">
         <div class="empty-title">还没有同步任务</div>
-        <p class="empty-text">创建同步任务，配置连接、路径与触发方式。首次执行前需预演确认。</p>
+        <p class="empty-text">创建同步任务，配置连接、路径与触发方式。首次执行前需预览确认。</p>
         <button class="btn primary wide" data-act="sync-new">新建同步任务</button>
       </div>
     </div>`;
@@ -351,7 +351,7 @@ function syncFormOverlayHTML() {
           </div>
           <div class="sync-foot-end">
             <button class="btn" data-act="sync-form-close" ${form.busy ? "disabled" : ""}>取消</button>
-            <button class="btn primary" data-act="${isLast ? "sync-form-submit" : "sync-form-next"}" ${form.busy ? "disabled" : ""}>${form.busy ? "正在保存" : isLast ? "保存并预检" : "下一步"}</button>
+            <button class="btn primary" data-act="${isLast ? "sync-form-submit" : "sync-form-next"}" ${form.busy ? "disabled" : ""}>${form.busy ? "正在保存" : isLast ? "保存并预览" : "下一步"}</button>
           </div>
         </div>
       </div>
@@ -363,22 +363,35 @@ function syncPreviewOverlayHTML() {
   const preview = sync.preview;
   if (!preview) return "";
   const r = preview.report || {};
-  return `<div class="overlay">
-    <div class="add-panel sync-preview-panel" role="dialog" aria-modal="true" aria-label="首次同步预演">
-      <div class="add-head"><span class="add-title">首次同步预演</span>
-        <button class="fb-close" data-act="sync-preview-cancel" aria-label="关闭"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
-      <div class="sync-preview-body">
-        <p class="sync-preview-lead">${esc(preview.taskName || preview.taskId)} 首次运行先预演。下面是将会传输/覆盖的统计数字，尚未写入目标端。</p>
+  const loading = !!preview.loading;
+  const error = preview.error || "";
+  const conflicts = preview.conflicts || [];
+  const skipped = preview.skippedDirs || [];
+  const canRun = !loading && !error;
+  const body = loading
+    ? `<p class="sync-preview-lead">正在检查连接、冲突与将执行的操作，不会改动源目录或远端文件…</p>`
+    : error
+      ? `<p class="sync-preview-lead">预览未完成：${esc(error)}</p><div class="detail-note">任务已保存，可稍后在详情里重新预览。</div>`
+      : `<p class="sync-preview-lead">${esc(preview.taskName || preview.taskId)}：以下为预览结果，仅检查将执行的操作，不会改动源目录或远端文件；确认后才会开始同步。</p>
         <div class="sync-preview-stats">
           <div><span>将传输文件</span><b>${r.files ?? 0}</b></div>
           <div><span>将传输字节</span><b>${esc(fmtSyncBytes(r.bytes ?? 0))}</b></div>
           <div><span>失败/跳过</span><b>${(r.failures && r.failures.length) || 0}</b></div>
         </div>
-        ${r.message ? `<div class="detail-note">${esc(r.message)}</div>` : ""}
+        ${conflicts.length ? `<div class="sync-preview-note"><b>发现 ${conflicts.length} 组大小写冲突，已加入排除</b>${conflicts.slice(0, 6).map((group) => `<span>${esc(group.join(" / "))}</span>`).join("")}</div>` : ""}
+        ${skipped.length ? `<div class="detail-note">以下目录条目超过上限，已跳过冲突检测：${esc(skipped.join("、"))}</div>` : ""}
+        ${preview.warning ? `<div class="detail-note">${esc(preview.warning)}</div>` : ""}
+        ${r.message ? `<div class="detail-note">${esc(r.message)}</div>` : ""}`;
+  return `<div class="overlay">
+    <div class="add-panel sync-preview-panel" role="dialog" aria-modal="true" aria-label="任务预览">
+      <div class="add-head"><span class="add-title">任务预览</span>
+        <button class="fb-close" data-act="sync-preview-cancel" aria-label="关闭"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+      <div class="sync-preview-body">
+        ${body}
       </div>
       <div class="add-foot">
-        <button class="btn" data-act="sync-preview-cancel">取消</button>
-        <button class="btn primary" data-act="sync-preview-confirm" data-id="${esc(preview.taskId)}" ${sync.busy ? "disabled" : ""}>确认并开始同步</button>
+        <button class="btn" data-act="sync-preview-cancel">${canRun ? "暂不执行" : "关闭"}</button>
+        ${canRun ? `<button class="btn primary" data-act="sync-preview-confirm" data-id="${esc(preview.taskId)}" ${sync.busy ? "disabled" : ""}>执行同步</button>` : ""}
       </div>
     </div>
   </div>`;
@@ -704,24 +717,47 @@ async function handleSyncAction(action, id) {
     sync.form.busy = true;
     sync.form.error = "";
     render();
+    let saved = null;
     try {
-      const result = await bridge.syncSave(draftFromSyncForm());
-      sync.form.open = false;
-      sync.form.busy = false;
-      if (result.task_id) sync.selected = result.task_id;
-      sync.detail = null;
-      sync.detailId = null;
-      await refreshSyncSnapshot();
-      await loadSyncDetail(result.task_id || sync.selected);
-      if (result.warning) toast(result.warning);
-      else if ((result.conflict_groups || []).length) toast(`已保存并预检：发现 ${result.conflict_groups.length} 组大小写冲突，已加入排除`);
-      else toast("已保存并预检");
-      render();
+      saved = await bridge.syncSave(draftFromSyncForm());
     } catch (err) {
       sync.form.busy = false;
       sync.form.error = String(err);
       render();
+      return true;
     }
+    const taskId = saved.task_id || sync.selected;
+    sync.form.open = false;
+    sync.form.busy = false;
+    if (taskId) sync.selected = taskId;
+    sync.detail = null;
+    sync.detailId = null;
+    await refreshSyncSnapshot();
+    await loadSyncDetail(taskId);
+    sync.preview = {
+      taskId,
+      taskName: (syncTaskOf(taskId) || {}).name || taskId || "",
+      loading: true,
+      report: null,
+      conflicts: saved.conflict_groups || [],
+      skippedDirs: saved.skipped_dirs || [],
+      warning: saved.warning || "",
+      error: ""
+    };
+    render();
+    try {
+      const report = await bridge.syncTrigger(taskId, true);
+      if (sync.preview && sync.preview.taskId === taskId) {
+        sync.preview = { ...sync.preview, loading: false, report };
+      }
+      await refreshSyncSnapshot();
+      await loadSyncDetail(taskId);
+    } catch (err) {
+      if (sync.preview && sync.preview.taskId === taskId) {
+        sync.preview = { ...sync.preview, loading: false, error: String(err) };
+      }
+    }
+    render();
     return true;
   }
   if (action === "sync-delete") {
@@ -757,7 +793,16 @@ async function handleSyncAction(action, id) {
       const report = await bridge.syncTrigger(taskId, action === "sync-preview");
       sync.busy = false;
       if (report.preview_required) {
-        sync.preview = { taskId, taskName: task.name || taskId, report };
+        sync.preview = {
+          taskId,
+          taskName: task.name || taskId,
+          loading: false,
+          report,
+          conflicts: (sync.detail && sync.detail.conflict_groups) || [],
+          skippedDirs: (sync.detail && sync.detail.skipped_dirs) || [],
+          warning: "",
+          error: ""
+        };
       } else {
         toast(report.status === "success" ? "同步完成" : report.message || `同步结束：${report.status}`);
       }

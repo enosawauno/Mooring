@@ -628,6 +628,22 @@
   font-family: var(--font-numeric);
 }
 
+.sync-preview-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.sync-preview-note b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
 .sync-key-list {
   display: flex;
   flex-direction: column;

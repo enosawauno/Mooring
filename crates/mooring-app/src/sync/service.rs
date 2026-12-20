@@ -276,7 +276,7 @@ impl SyncService {
                 result.skipped_dirs = scan.skipped_dirs;
             }
             Err(err) => {
-                result.warning = Some(format!("任务已保存，但大小写预检未完成：{err}"));
+                result.warning = Some(format!("任务已保存，但大小写冲突检测未完成：{err}"));
             }
         }
         Ok(result)
@@ -572,7 +572,7 @@ impl SyncService {
                 &self.state_dir,
                 "preview_waiting",
                 Some(task_id),
-                Some("首次同步先预演，确认后才会真正传输"),
+                Some("首次同步先预览，确认后才会开始同步"),
                 now_ms(),
             );
             return Ok(());
