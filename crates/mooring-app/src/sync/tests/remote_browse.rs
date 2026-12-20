@@ -4,7 +4,7 @@ use std::sync::Arc;
 use mooring_cli::SyncBackend;
 
 use super::remote_browse::{
-    join_path, normalize_current, parent_path, parse_dir_listing,
+    clean_rclone_error, join_path, normalize_current, parent_path, parse_dir_listing,
 };
 use super::service::{CredentialLookup, SyncService};
 use super::trigger::WatchFn;
@@ -58,6 +58,59 @@ fn remote_paths_follow_each_backend_grammar() {
 }
 
 #[test]
+fn rclone_errors_are_cleaned_to_one_readable_reason() {
+    let smb = "2026/12/20 18:59:37 NOTICE: Config file \"/Users/me/.config/rclone/rclone.conf\" not found - using defaults\n2026/12/20 18:59:42 CRITICAL: Failed to create file system for \":smb,host=x,port=445,user=u,pass=SECRET,encoding=\"Slash\":vol1/a\": couldn't initialize SMB: response error: {Network Name Not Found} The specified share name cannot be found on the remote server.\n";
+    let cleaned = clean_rclone_error(smb, "fallback");
+    assert_eq!(
+        cleaned,
+        "couldn't initialize SMB: response error: {Network Name Not Found} The specified share name cannot be found on the remote server."
+    );
+    assert!(!cleaned.contains("SECRET"), "错误里不能带连接串与密码：{cleaned}");
+    assert!(!cleaned.contains("NOTICE"), "{cleaned}");
+
+    let dav = "2026/12/20 18:59:37 ERROR : error listing: couldn't list files: Not Authorized: 401 Unauthorized\n2026/12/20 18:59:37 NOTICE: Failed to lsf with 2 errors: last error was: 401 Unauthorized\n";
+    assert_eq!(
+        clean_rclone_error(dav, "fallback"),
+        "error listing: couldn't list files: Not Authorized: 401 Unauthorized"
+    );
+    assert_eq!(clean_rclone_error("nothing useful\n", "fallback"), "fallback");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_smb_absolute_path_starts_from_the_share_root_with_a_notice() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = scratch("browse-smb-abs");
+    let script = "#!/bin/sh\nif [ \"$1\" = \"obscure\" ]; then cat >/dev/null; echo OBSCURED; exit 0; fi\nprintf '同步目录/\\n'\n";
+    let bin = dir.join("rclone");
+    std::fs::write(&bin, script).expect("写不进假 rclone");
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let watch: WatchFn = Arc::new(|_| Err(mooring_core::WatchError("测试不启动监听".to_string())));
+    let creds: CredentialLookup = Arc::new(|_| None);
+    let svc = SyncService::new(dir.join("mooring.json"), dir.clone(), creds, watch);
+    svc.set_resources(Some(dir.clone()));
+
+    let view = svc
+        .browse_remote(&SyncRemoteBrowseDraft {
+            backend: "smb".to_string(),
+            host: "nas.lan".to_string(),
+            port: None,
+            credential_host: String::new(),
+            username: "u".to_string(),
+            password: TEST_PASSWORD.to_string(),
+            path: "/vol1/1000/同步目录".to_string(),
+        })
+        .expect("应当从共享根目录列出");
+    assert_eq!(view.path, "");
+    assert_eq!(view.parent, None);
+    assert_eq!(view.entries[0].path, "同步目录");
+    let notice = view.notice.unwrap_or_default();
+    assert!(notice.contains("根目录"), "{notice}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn lsf_output_is_trimmed_and_deduplicated() {
     let names = parse_dir_listing("Music/\n同步目录/\n同步目录/\n\n./\n../\n  Spaced /\n");
     assert_eq!(names, vec!["Music", "同步目录", "Spaced"]);
@@ -104,6 +157,7 @@ fn browse_remote_builds_protocol_paths_with_form_or_stored_credentials() {
         .expect("应当列出 SMB 根目录");
     assert_eq!(view.path, "");
     assert_eq!(view.parent, None);
+    assert_eq!(view.notice, None);
     let paths: Vec<&str> = view.entries.iter().map(|entry| entry.path.as_str()).collect();
     assert_eq!(paths, vec!["Docs", "同步目录"]);
     assert_eq!(

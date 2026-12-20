@@ -484,4 +484,6 @@ pub struct SyncRemoteDirsView {
     pub path: String,
     pub parent: Option<String>,
     pub entries: Vec<SyncRemoteEntryView>,
+    /// 起始路径被规整（如 SMB 误填绝对路径）时的提示，界面在列表上方展示。
+    pub notice: Option<String>,
 }

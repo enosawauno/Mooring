@@ -505,7 +505,8 @@ function syncRemoteBrowseOverlayHTML() {
           <button class="btn" data-act="sync-remote-root" ${sync.form.busy ? "disabled" : ""}>根目录</button>
           ${hasParent ? `<button class="btn" data-act="sync-remote-up" ${sync.form.busy ? "disabled" : ""}>上一级</button>` : ""}
         </div>
-        ${browse.error ? `<div class="detail-note s-snagged">${esc(browse.error)}</div>` : ""}
+        ${view && view.notice ? `<div class="detail-note">${esc(view.notice)}</div>` : ""}
+        ${browse.error ? `<div class="detail-note s-snagged sync-remote-error">${esc(browse.error)}</div><div class="sync-field-hint">可点上方「根目录」重试，或关闭后检查连接信息与路径。</div>` : ""}
         ${browse.loading
           ? `<p class="sync-preview-lead">正在读取远端目录…</p>`
           : entries.length
@@ -514,7 +515,7 @@ function syncRemoteBrowseOverlayHTML() {
       </div>
       <div class="add-foot">
         <button class="btn" data-act="sync-remote-cancel">取消</button>
-        <button class="btn primary" data-act="sync-remote-choose" ${canChoose ? "" : "disabled"}>选择此目录</button>
+        <button class="btn primary sync-remote-choose" data-act="sync-remote-choose" ${canChoose ? "" : "disabled"}>选择此目录</button>
       </div>
     </div>
   </div>`;

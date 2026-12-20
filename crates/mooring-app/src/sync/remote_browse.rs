@@ -74,7 +74,20 @@ pub fn browse_remote(
         username,
         obscured_password: obscured,
     };
-    let current = normalize_current(backend, &draft.path);
+    // SMB 的远端路径是共享内相对路径；若用户（或旧任务）填成 /vol1/... 这种绝对路径，
+    // 直接按共享根开始并告知，避免一打开就报 Network Name Not Found。
+    let requested = draft.path.trim();
+    let smb_absolute = backend == SyncBackend::Smb && requested.starts_with('/');
+    let current = if smb_absolute {
+        String::new()
+    } else {
+        normalize_current(backend, requested)
+    };
+    let notice = if smb_absolute {
+        Some("原路径不是 SMB 共享内路径，已从共享根目录开始".to_string())
+    } else {
+        None
+    };
     let connection = connection_string_for(backend, host, port, &current, state_dir, &auth)
         .map_err(|err| {
             if backend == SyncBackend::Sftp && err.contains("指纹") {
@@ -95,6 +108,7 @@ pub fn browse_remote(
         path: current.clone(),
         parent: parent_path(backend, &current),
         entries,
+        notice,
     })
 }
 
@@ -172,6 +186,44 @@ pub fn parse_dir_listing(stdout: &str) -> Vec<String> {
     names
 }
 
+/// 从 rclone 的 stderr 里取一行可读的原因：去掉时间戳/级别前缀、NOTICE 行与含连接串
+/// （带 obscured 密码）的整句；取不到时退回 `fallback`。
+pub fn clean_rclone_error(stderr: &str, fallback: &str) -> String {
+    let mut chosen: Option<String> = None;
+    for line in stderr.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.contains("NOTICE:") {
+            continue;
+        }
+        let detail = if let Some(index) = trimmed.find("CRITICAL:") {
+            Some(trimmed[index + "CRITICAL:".len()..].trim().to_string())
+        } else if let Some(index) = trimmed.find("ERROR :") {
+            Some(trimmed[index + "ERROR :".len()..].trim().to_string())
+        } else {
+            None
+        };
+        if let Some(detail) = detail {
+            if !detail.is_empty() {
+                chosen = Some(detail);
+            }
+        }
+    }
+    let Some(mut message) = chosen else {
+        return fallback.to_string();
+    };
+    if let Some(rest) = message.strip_prefix("Failed to create file system for ") {
+        if let Some((_, reason)) = rest.split_once("\": ") {
+            message = reason.trim().to_string();
+        }
+    }
+    let message = message.trim_start_matches(": ").trim().to_string();
+    if message.is_empty() {
+        fallback.to_string()
+    } else {
+        message
+    }
+}
+
 /// 执行 `rclone lsf --dirs-only --format p <connection>`，硬超时 `timeout`。
 pub fn list_remote_dirs(
     rclone: &Path,
@@ -208,12 +260,8 @@ pub fn list_remote_dirs(
                 let out = stdout_reader.join().unwrap_or_default();
                 let err = stderr_reader.join().unwrap_or_default();
                 if !status.success() {
-                    let detail = err.trim();
-                    return Err(if detail.is_empty() {
-                        "读取远端目录失败".to_string()
-                    } else {
-                        format!("读取远端目录失败：{detail}")
-                    });
+                    let reason = clean_rclone_error(&err, "rclone 返回非零退出码");
+                    return Err(format!("读取远端目录失败：{reason}"));
                 }
                 return Ok(parse_dir_listing(&out));
             }
@@ -225,7 +273,7 @@ pub fn list_remote_dirs(
                 let _ = child.wait();
                 let _ = stdout_reader.join();
                 let _ = stderr_reader.join();
-                return Err("读取远端目录超时".to_string());
+                return Err("读取远端目录失败：超时（10 秒内没有响应）".to_string());
             }
         }
     }

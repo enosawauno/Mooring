@@ -785,3 +785,17 @@
   outline: 2px solid var(--border-glow);
   outline-offset: 1px;
 }
+
+.sync-remote-error {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sync-preview-panel .btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.sync-preview-panel .btn.primary:disabled:hover {
+  background: var(--btn-solid-bg);
+}
