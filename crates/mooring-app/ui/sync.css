@@ -304,6 +304,12 @@
   font-size: var(--text-body);
 }
 
+.sync-field-hint {
+  font-size: var(--text-micro);
+  line-height: 1.35;
+  color: var(--text-faint);
+}
+
 .sync-select {
   position: relative;
   min-width: 0;

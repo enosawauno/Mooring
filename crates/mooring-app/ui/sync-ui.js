@@ -63,6 +63,16 @@ const SYNC_STATE_TEXT = {
 const SYNC_PROTOCOL = { smb: "SMB", webdav: "WebDAV", sftp: "SFTP" };
 const SYNC_TRIGGER = { manual: "手动", interval: "定时", realtime: "实时" };
 const SYNC_MODE_TEXT = { copy: "仅上传", download: "仅下载", bisync: "双向同步" };
+const SYNC_REMOTE_PATH_HINT = {
+  smb: "共享内路径，如 同步目录/Mooring Sync（不写 /vol1/1000 前缀）",
+  webdav: "WebDAV 根下路径，如 /同步目录/Mooring Sync",
+  sftp: "服务器绝对路径，如 /vol1/1000/同步目录/Mooring Sync"
+};
+
+function syncRemotePathHint(backend) {
+  return SYNC_REMOTE_PATH_HINT[backend] || "远端路径";
+}
+
 const SYNC_BACKEND_OPTIONS = [
   ["smb", "SMB"],
   ["webdav", "WebDAV（HTTPS）"],
@@ -307,7 +317,11 @@ function syncFormOverlayHTML() {
           </button>
         </div>
       </div>
-      ${field("path", "NAS 远端路径", "远端相对路径，如 docs/backup", { required: true })}
+      <div class="sync-field">
+        <label>NAS 远端路径${req(true)}</label>
+        <input class="sync-input" data-sync-field="path" type="text" value="${esc(v.path ?? "")}" placeholder="${esc(syncRemotePathHint(v.backend))}" spellcheck="false" autocomplete="off">
+        <span class="sync-field-hint" data-sync-path-hint>${esc(syncRemotePathHint(v.backend))}</span>
+      </div>
     </div>
       <div class="sync-tree-block">
         <div class="sync-tree-head"><span>源目录勾选树${req(true)}（白名单，未勾中的不同步）</span>
@@ -1072,6 +1086,13 @@ document.addEventListener("click", (event) => {
     if (field === "trigger") {
       const star = document.querySelector("[data-sync-req='interval']");
       if (star) star.hidden = sync.form.values.trigger !== "interval";
+    }
+    if (field === "backend") {
+      const hint = syncRemotePathHint(sync.form.values.backend);
+      const hintNode = document.querySelector("[data-sync-path-hint]");
+      if (hintNode) hintNode.textContent = hint;
+      const pathInput = document.querySelector("[data-sync-field='path']");
+      if (pathInput) pathInput.placeholder = hint;
     }
     const text = option.querySelector("span");
     const label = wrap.querySelector(".sync-select-label");
