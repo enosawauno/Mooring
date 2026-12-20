@@ -55,9 +55,16 @@ impl RetryState {
         self.failures
     }
 
+    pub fn reset(&mut self) {
+        self.failures = 0;
+    }
+
     pub fn record(&mut self, outcome: TaskOutcome) -> RetryDecision {
         match outcome {
-            TaskOutcome::Success => RetryDecision::DoneSuccess,
+            TaskOutcome::Success => {
+                self.failures = 0;
+                RetryDecision::DoneSuccess
+            }
             TaskOutcome::AuthRejected => RetryDecision::AuthStop,
             TaskOutcome::Fatal => RetryDecision::GiveUp,
             TaskOutcome::Retryable => {

@@ -87,14 +87,21 @@ impl HostReachability {
 }
 
 /// 真实的 TCP 连接探测，3 秒硬超时。
+///
+/// DNS 解析与连接都放在独立线程里，主调方只等 `timeout`；解析卡住时也不阻塞调用方。
 pub fn probe_tcp(host: &str, port: u16, timeout: Duration) -> bool {
-    let Ok(addresses) = (host, port).to_socket_addrs() else {
-        return false;
-    };
-    for address in addresses {
-        if TcpStream::connect_timeout(&address, timeout).is_ok() {
-            return true;
-        }
-    }
-    false
+    let (tx, rx) = std::sync::mpsc::channel();
+    let target = host.to_string();
+    std::thread::spawn(move || {
+        let reachable = (target.as_str(), port)
+            .to_socket_addrs()
+            .map(|addresses| {
+                addresses
+                    .into_iter()
+                    .any(|address| TcpStream::connect_timeout(&address, timeout).is_ok())
+            })
+            .unwrap_or(false);
+        let _ = tx.send(reachable);
+    });
+    rx.recv_timeout(timeout).unwrap_or(false)
 }

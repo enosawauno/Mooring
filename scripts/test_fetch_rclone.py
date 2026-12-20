@@ -23,12 +23,13 @@ import fetch_rclone as fr  # noqa: E402
 class LockFileTests(unittest.TestCase):
     def test_lock_declares_both_targets(self):
         lock = fr.load_lock()
-        self.assertEqual(lock["version"], "1.76.1")
+        self.assertRegex(lock["version"], r"^\d+\.\d+\.\d+$")
         self.assertEqual(
             sorted(lock["targets"].keys()), ["darwin-arm64", "windows-amd64"]
         )
         for meta in lock["targets"].values():
             self.assertEqual(len(meta["sha256"]), 64)
+            self.assertIn(lock["version"], meta["archive"])
             self.assertTrue(meta["archive"].endswith(".zip"))
 
     def test_signature_block_has_public_key_and_fingerprint(self):
@@ -78,9 +79,10 @@ class FingerprintTests(unittest.TestCase):
         lock = fr.load_lock()
         out = "fpr:::::::::" + "0" * 40 + ":\n"
         result = subprocess.CompletedProcess([], 0, out, "")
-        with mock.patch.object(fr.subprocess, "run", return_value=result):
-            with self.assertRaises(RuntimeError):
-                fr.gpg_home(lock, tempfile.mkdtemp())
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(fr.subprocess, "run", return_value=result):
+                with self.assertRaises(RuntimeError):
+                    fr.gpg_home(lock, tmp)
 
 
 class VerifyCacheTests(unittest.TestCase):

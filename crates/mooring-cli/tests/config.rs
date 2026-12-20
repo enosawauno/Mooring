@@ -422,7 +422,7 @@ fn a_minimal_sync_task_falls_back_to_safe_defaults() {
     let config = parse(
         r#"{"targets":[],"sync":{"tasks":[{
             "id":"a","source":"/tmp/src","backend":"smb","host":"nas","path":"share/x",
-            "tree":[{"path":"/","included":true}]
+            "tree":[{"path":"/","included":true,"dir":true}]
         }]}}"#,
     )
     .expect("应当解析成功");
@@ -445,7 +445,7 @@ fn each_backend_has_its_own_default_port() {
         let text = format!(
             r#"{{"targets":[],"sync":{{"tasks":[{{
                 "id":"a","source":"/tmp/src","backend":"{backend}","host":"nas","path":"p",
-                "tree":[{{"path":"/","included":true}}]
+                "tree":[{{"path":"/","included":true,"dir":true}}]
             }}]}}}}"#
         );
         let config = parse(&text).expect("应当解析成功");
@@ -457,9 +457,9 @@ fn each_backend_has_its_own_default_port() {
 fn unknown_keys_in_the_sync_section_are_rejected() {
     let cases = [
         r#"{"targets":[],"sync":{"bogus":1}}"#,
-        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true}],"bogus":1}]}}"#,
+        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true,"dir":true}],"bogus":1}]}}"#,
         r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true,"bogus":1}]}]}}"#,
-        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true}],"rules":{"bogus":[]}}]}}"#,
+        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true,"dir":true}],"rules":{"bogus":[]}}]}}"#,
     ];
     for text in cases {
         let err = parse(text).expect_err("未知字段应当被拒");
@@ -470,8 +470,8 @@ fn unknown_keys_in_the_sync_section_are_rejected() {
 #[test]
 fn a_sync_task_without_a_source_dir_is_refused() {
     for text in [
-        r#"{"targets":[],"sync":{"tasks":[{"id":"a","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true}]}]}}"#,
-        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"  ","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true}]}]}}"#,
+        r#"{"targets":[],"sync":{"tasks":[{"id":"a","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true,"dir":true}]}]}}"#,
+        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"  ","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true,"dir":true}]}]}}"#,
     ] {
         let err = parse(text).expect_err("缺源目录应当报错");
         assert!(err.contains("source"), "{err}");
@@ -483,7 +483,7 @@ fn a_sync_task_with_an_empty_selection_is_refused() {
     for text in [
         r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p"}]}}"#,
         r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[]}]}}"#,
-        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":false}]}]}}"#,
+        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":false,"dir":true}]}]}}"#,
     ] {
         let err = parse(text).expect_err("空勾选应当报错");
         assert!(err.contains("勾选树") || err.contains("选中"), "{err}");
@@ -496,7 +496,7 @@ fn an_illegal_port_is_refused() {
         let text = format!(
             r#"{{"targets":[],"sync":{{"tasks":[{{
                 "id":"a","source":"/s","backend":"smb","host":"h","port":{bad},"path":"p",
-                "tree":[{{"path":"x","included":true}}]
+                "tree":[{{"path":"x","included":true,"dir":true}}]
             }}]}}}}"#
         );
         let err = parse(&text).expect_err("非法端口应当报错");
@@ -508,19 +508,19 @@ fn an_illegal_port_is_refused() {
 fn illegal_sync_combinations_are_refused() {
     let cases: [(&str, &str); 7] = [
         (
-            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"ftp","host":"h","path":"p","tree":[{"path":"x","included":true}]}]}}"#,
+            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"ftp","host":"h","path":"p","tree":[{"path":"x","included":true,"dir":true}]}]}}"#,
             "backend",
         ),
         (
-            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","trigger":"interval","tree":[{"path":"x","included":true}]}]}}"#,
+            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","trigger":"interval","tree":[{"path":"x","included":true,"dir":true}]}]}}"#,
             "interval",
         ),
         (
-            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","transfers":17,"tree":[{"path":"x","included":true}]}]}}"#,
+            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","transfers":17,"tree":[{"path":"x","included":true,"dir":true}]}]}}"#,
             "transfers",
         ),
         (
-            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","transfers":0,"tree":[{"path":"x","included":true}]}]}}"#,
+            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","transfers":0,"tree":[{"path":"x","included":true,"dir":true}]}]}}"#,
             "transfers",
         ),
         (
@@ -528,11 +528,11 @@ fn illegal_sync_combinations_are_refused() {
             "max_parallel_tasks",
         ),
         (
-            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","mode":"sync","tree":[{"path":"x","included":true}]}]}}"#,
+            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","mode":"sync","tree":[{"path":"x","included":true,"dir":true}]}]}}"#,
             "copy",
         ),
         (
-            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","trigger":"realtime","interval":0,"tree":[{"path":"x","included":true}]}]}}"#,
+            r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","trigger":"realtime","interval":0,"tree":[{"path":"x","included":true,"dir":true}]}]}}"#,
             "interval",
         ),
     ];
@@ -546,10 +546,39 @@ fn illegal_sync_combinations_are_refused() {
 fn duplicate_sync_task_ids_are_rejected() {
     let err = parse(
         r#"{"targets":[],"sync":{"tasks":[
-            {"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true}]},
-            {"id":"a","source":"/t","backend":"smb","host":"h","path":"q","tree":[{"path":"y","included":true}]}
+            {"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true,"dir":true}]},
+            {"id":"a","source":"/t","backend":"smb","host":"h","path":"q","tree":[{"path":"y","included":true,"dir":true}]}
         ]}}"#,
     )
     .expect_err("重复 id 应当报错");
     assert!(err.contains("重复"), "{err}");
+}
+
+#[test]
+fn a_tree_entry_without_dir_is_rejected_instead_of_guessed() {
+    let err = parse(
+        r#"{"targets":[],"sync":{"tasks":[{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true}]}]}}"#,
+    )
+    .expect_err("缺 dir 应当报错");
+    assert!(err.contains("dir"), "{err}");
+}
+
+#[test]
+fn dangerous_or_malformed_custom_rules_are_refused() {
+    let make = |rules: &str| {
+        format!(
+            r#"{{"targets":[],"sync":{{"tasks":[{{"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{{"path":"x","included":true,"dir":true}}],"rules":{rules}}}]}}}}"#
+        )
+    };
+    for (rules, needle) in [
+        (r#"{"exclude":["**"]}"#, "排除全部"),
+        (r#"{"exclude":["*"]}"#, "排除全部"),
+        (r#"{"exclude":["/files/[abc"]}"#, "括号"),
+        (r#"{"include":["a\\"]}"#, "转义"),
+        (r#"{"exclude":["a\nb"]}"#, "控制字符"),
+    ] {
+        let err = parse(&make(rules)).expect_err("非法规则应当报错");
+        assert!(err.contains(needle), "期望提到 `{needle}`，实际：{err}");
+    }
+    assert!(parse(&make(r#"{"include":["*.md"],"exclude":["*.tmp"]}"#)).is_ok());
 }

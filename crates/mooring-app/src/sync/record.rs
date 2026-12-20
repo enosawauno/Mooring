@@ -49,6 +49,106 @@ pub trait ProcessProbe {
     fn identity(&self, pid: u32) -> Option<ProcessIdentity>;
 }
 
+/// 系统进程探针：`pid + 启动时间 + 可执行文件路径`，取不到就返回 `None`（不猜）。
+#[derive(Debug, Default)]
+pub struct SystemProbe;
+
+impl ProcessProbe for SystemProbe {
+    fn identity(&self, pid: u32) -> Option<ProcessIdentity> {
+        process_identity(pid)
+    }
+}
+
+#[cfg(unix)]
+fn process_identity(pid: u32) -> Option<ProcessIdentity> {
+    let output = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "etime=", "-o", "args="])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = text.lines().next()?.trim();
+    let mut parts = line.splitn(2, char::is_whitespace);
+    let elapsed = parts.next()?.trim();
+    let args = parts.next()?.trim();
+    if args.is_empty() {
+        return None;
+    }
+    let secs = parse_etime(elapsed)?;
+    let started_at = now_ms().saturating_sub(secs.saturating_mul(1000));
+    let executable = args.split_whitespace().next()?.to_string();
+    Some(ProcessIdentity {
+        started_at,
+        executable,
+    })
+}
+
+#[cfg(unix)]
+pub(crate) fn parse_etime(text: &str) -> Option<u64> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let (days, clock) = match text.split_once('-') {
+        Some((days, rest)) => (days.parse::<u64>().ok()?, rest),
+        None => (0, text),
+    };
+    let parts: Vec<&str> = clock.split(':').collect();
+    let (hours, minutes, seconds) = match parts.as_slice() {
+        [m, s] => (0u64, m.parse::<u64>().ok()?, s.parse::<u64>().ok()?),
+        [h, m, s] => (
+            h.parse::<u64>().ok()?,
+            m.parse::<u64>().ok()?,
+            s.parse::<u64>().ok()?,
+        ),
+        _ => return None,
+    };
+    Some(days * 86_400 + hours * 3600 + minutes * 60 + seconds)
+}
+
+#[cfg(windows)]
+fn process_identity(pid: u32) -> Option<ProcessIdentity> {
+    let script = format!(
+        "$p=Get-Process -Id {pid} -ErrorAction Stop; [int64](([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds()); $p.Path"
+    );
+    let mut command = std::process::Command::new("powershell");
+    command.args(["-NoProfile", "-Command", &script]);
+    mooring_platform_win::process::quiet(&mut command);
+    let output = command.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut lines = text.lines();
+    let started_at = lines.next()?.trim().parse::<u64>().ok()?;
+    let executable = lines.next()?.trim().to_string();
+    if executable.is_empty() {
+        return None;
+    }
+    Some(ProcessIdentity {
+        started_at,
+        executable,
+    })
+}
+
+/// 结束一个已经核对过身份的进程；只用精确 pid，不做通配。
+#[cfg(unix)]
+pub fn terminate_pid(pid: u32) {
+    let _ = std::process::Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status();
+}
+
+#[cfg(windows)]
+pub fn terminate_pid(pid: u32) {
+    let mut command = std::process::Command::new("taskkill");
+    command.args(["/PID", &pid.to_string(), "/F"]);
+    mooring_platform_win::process::quiet(&mut command);
+    let _ = command.status();
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ReclaimOutcome {
     pub removed_record: bool,

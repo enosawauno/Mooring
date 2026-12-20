@@ -98,3 +98,6 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-cli/tests/config.rs` | 42 例，同步限速键为 `bandwidth_limit_kib` | 42 例，字段名与断言改为 `bandwidth_limit_mb`（MB/s）；用例数不变 | 全局限速单位定为 MB/s，配置键随单位改名；只改键名，无新增或减少用例
 `crates/mooring-cli/tests/config.rs` | 42 例，勾选树项只有 path/included | 42 例不变，补 tree 的 `dir` 字段解析断言（缺省 true、显式 false 保留）；另新增 `tests/sync.rs` 9 例 | S2 过滤规则翻译要区分勾中的是文件还是目录，TreeEntry 增 `dir`；config 既有断言只补新字段检查，未改任何期望值
 `crates/mooring-app/src/sync/sync_tests.rs` | 15 例 | 25 例，新增 10 例：RC 请求形状与 Basic auth、状态/统计/bwlimit 解析与 401、可达性表 TTL 与三次告警、重试退避状态机、预演与并发闸门、历史/日志 50 次 30 天保留、文件滚动与进度往返、时间线追加与滚动、限速边界与唤醒强制重发、job 等待/结果分类/日志判定；既有 15 例未改 | S4 RC 客户端与执行层新增，必须锁住请求形状、退避与落盘滚动；只加用例，不改既有断言
+`crates/mooring-app/src/sync/sync_tests.rs` | 25 例 | 34 例，新增 9 例：probe_tcp 端口检测、并发落盘、SystemProbe/etime、run_task 端到端、重试后成功、认证 snagged、不可达跳过、chunked 响应、stats URL 编码；既有断言按真 rclone 实测修正（rcd 子命令、createEmptySrcDirs 顶层、JobStatus 去掉 exitCode 改报文分类、真实 JSON 失败日志样本、engine-log 留存） | 审计发现协议与实现偏差，必须把实测形状写回测试；新增用例锁住修好的执行循环与并发出错路径
+`crates/mooring-cli/tests/config.rs` | 42 例，勾选树可省略 dir、自定义规则不校验 | 44 例：勾选树必须显式 dir（既有用例补字段），新增缺 dir 拒绝与危险/畸形规则拒绝 2 例；既有断言未改 | 审计修复：dir 不再静默猜默认值、Q10 自定义规则校验落地；只补字段与新用例
+`scripts/test_fetch_rclone.py` | 9 例，版本断言硬编码 1.76.1、指纹用例 mkdtemp 不清理 | 9 例不变：版本断言改 semver 且要求 archive 含版本，指纹用例改用 TemporaryDirectory | 版本升级不再改测试，临时目录不泄漏

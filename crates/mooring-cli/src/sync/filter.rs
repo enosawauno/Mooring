@@ -3,7 +3,7 @@
 //! rclone 首条命中生效，所以顺序就是语义：预设硬排除必须最前，树显式排除先于树勾中，
 //! 自定义规则只作用树未显式决定的条目，兜底排除必须最后。顺序改一位就是放行原来被排除的内容。
 
-use crate::config::SyncTask;
+use crate::config::{SyncRules, SyncTask};
 
 /// 预设排除清单是硬底线，树勾选与自定义规则都不能把它勾回来。
 pub const PRESET_EXCLUDES: &[&str] = &[
@@ -34,6 +34,51 @@ fn clean_relative(path: &str) -> String {
         .replace('\\', "/")
         .trim_matches('/')
         .to_string()
+}
+
+/// 自定义规则基本校验：拒绝排除全部、明显语法错误与换行等控制字符。
+pub fn validate_custom_rules(rules: &SyncRules) -> Result<(), String> {
+    for (kind, list) in [("exclude", &rules.exclude), ("include", &rules.include)] {
+        for expression in list {
+            let trimmed = expression.trim();
+            if trimmed.is_empty() {
+                return Err("规则不能为空".to_string());
+            }
+            if trimmed.chars().any(char::is_control) {
+                return Err(format!("规则 `{trimmed}` 含有控制字符"));
+            }
+            if kind == "exclude" {
+                let normalized = trimmed.trim_matches('/').trim();
+                if matches!(normalized, "**" | "*" | "**/*" | "*.*") {
+                    return Err(format!("规则 `{trimmed}` 会排除全部内容"));
+                }
+            }
+            let mut squares = 0i32;
+            let mut braces = 0i32;
+            let mut escaped = false;
+            for ch in trimmed.chars() {
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                match ch {
+                    '\\' => escaped = true,
+                    '[' => squares += 1,
+                    ']' => squares -= 1,
+                    '{' => braces += 1,
+                    '}' => braces -= 1,
+                    _ => {}
+                }
+                if squares < 0 || braces < 0 {
+                    return Err(format!("规则 `{trimmed}` 括号不匹配"));
+                }
+            }
+            if escaped || squares != 0 || braces != 0 {
+                return Err(format!("规则 `{trimmed}` 括号或转义不完整"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn push_unique(out: &mut Vec<String>, seen: &mut Vec<String>, rule: String) {

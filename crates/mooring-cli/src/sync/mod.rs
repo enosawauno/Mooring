@@ -13,5 +13,7 @@ pub use bwlimit::{
 };
 pub use casefold::{scan_case_collisions, CaseScan, CASE_SCAN_DIR_ENTRY_LIMIT};
 pub use encoding::backend_encoding;
-pub use filter::{build_filter_rules, escape_filter_pattern, PRESET_EXCLUDES};
+pub use filter::{
+    build_filter_rules, escape_filter_pattern, validate_custom_rules, PRESET_EXCLUDES,
+};
 pub use outcome::{is_auth_failure, is_auth_failure_line, SyncExit};

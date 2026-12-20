@@ -14,4 +14,5 @@ pub mod retry;
 pub mod runner;
 
 #[cfg(test)]
-mod sync_tests;
+#[path = "tests/sync.rs"]
+mod sync_test;

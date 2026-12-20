@@ -104,7 +104,16 @@ impl RcClient {
         if status != 200 {
             return Err(RcError::Status(status, response_body.trim().to_string()));
         }
-        serde_json::from_str(response_body.trim())
+        let chunked = head.lines().any(|line| {
+            let lower = line.to_ascii_lowercase();
+            lower.starts_with("transfer-encoding:") && lower.contains("chunked")
+        });
+        let body = if chunked {
+            decode_chunked(response_body)?
+        } else {
+            response_body.to_string()
+        };
+        serde_json::from_str(body.trim())
             .map_err(|err| RcError::Malformed(format!("响应不是 JSON：{err}")))
     }
 
@@ -138,10 +147,53 @@ impl RcClient {
     }
 
     pub fn stats(&self, group: &str) -> Result<SyncStats, RcError> {
-        let endpoint = format!("core/stats?group={group}");
+        let endpoint = format!("core/stats?group={}", percent_encode(group));
         let value = self.call(&endpoint, &json!({}))?;
         Ok(SyncStats::from_value(&value))
     }
+}
+
+/// 解码 `Transfer-Encoding: chunked` 的响应体；Go 的 http 服务端在响应较大时会分块。
+fn decode_chunked(raw: &str) -> Result<String, RcError> {
+    let mut rest = raw;
+    let mut out = String::new();
+    loop {
+        let Some(pos) = rest.find("\r\n") else {
+            return Err(RcError::Malformed("分块响应缺少长度行".to_string()));
+        };
+        let hex = rest[..pos].split(';').next().unwrap_or("").trim();
+        let size = usize::from_str_radix(hex, 16)
+            .map_err(|_| RcError::Malformed("分块响应长度不是十六进制".to_string()))?;
+        rest = &rest[pos + 2..];
+        if size == 0 {
+            break;
+        }
+        if rest.len() < size {
+            return Err(RcError::Malformed("分块响应长度不足".to_string()));
+        }
+        out.push_str(&rest[..size]);
+        rest = &rest[size..];
+        if let Some(stripped) = rest.strip_prefix("\r\n") {
+            rest = stripped;
+        } else {
+            return Err(RcError::Malformed("分块响应缺少分隔".to_string()));
+        }
+    }
+    Ok(out)
+}
+
+/// 查询参数的最小 URL 编码：任务 id 允许任意字符，不能直接拼进请求行。
+fn percent_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        match *byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(*byte as char);
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
 }
 
 /// 一次 `sync/copy` 请求。v1 只做单向 copy。
@@ -173,11 +225,11 @@ impl CopyRequest {
             "dstFs": self.dst_fs,
             "_async": true,
             "_group": format!("{GROUP_PREFIX}{}", self.task_id),
+            "createEmptySrcDirs": true,
             "_config": {
                 "DryRun": self.dry_run,
                 "Transfers": self.transfers,
-                "Checkers": 8,
-                "createEmptySrcDirs": true
+                "Checkers": 8
             },
             "_filter": { "FilterRule": self.filter_rules }
         })
@@ -189,7 +241,6 @@ pub struct JobStatus {
     pub finished: bool,
     pub success: bool,
     pub error: String,
-    pub exit_code: Option<i32>,
 }
 
 impl JobStatus {
@@ -198,10 +249,6 @@ impl JobStatus {
             finished: value.get("finished").and_then(Value::as_bool).unwrap_or(false),
             success: value.get("success").and_then(Value::as_bool).unwrap_or(false),
             error: value.get("error").and_then(Value::as_str).unwrap_or("").to_string(),
-            exit_code: value
-                .get("exitCode")
-                .and_then(Value::as_i64)
-                .map(|code| code as i32),
         }
     }
 }

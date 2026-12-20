@@ -87,10 +87,11 @@ pub fn remote_env(
     out
 }
 
-/// rclone 引擎启动参数：RC 只绑 loopback 随机端口 + htpasswd，不开 rc-serve，不把密码放进 argv。
+/// rclone 引擎启动参数：`rcd` 子命令提供 RC API（`rcd` 不接受 `--rc`），
+/// 只绑 loopback 随机端口 + htpasswd，不开 rc-serve，不把密码放进 argv。
 pub fn engine_args(state_dir: &Path) -> Vec<String> {
     vec![
-        "--rc".to_string(),
+        "rcd".to_string(),
         "--rc-addr".to_string(),
         "127.0.0.1:0".to_string(),
         "--rc-htpasswd".to_string(),

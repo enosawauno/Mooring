@@ -3,21 +3,34 @@
 //! 进度是单文件 JSON，UI 读本地文件；历史与日志是 JSONL，按 50 次 / 30 天滚动清理；
 //! 时间线复用现有 4 MiB 滚动文件，只写关键事件，与挂载事件分字段区分。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 pub const PROGRESS_FILE: &str = "sync-progress.json";
 pub const HISTORY_FILE: &str = "sync-history.jsonl";
-pub const LOG_FILE: &str = "sync-log.jsonl";
+pub const LOG_DIR: &str = "sync-logs";
 pub const TIMELINE_FILE: &str = "timeline.jsonl";
 pub const TIMELINE_PREV_FILE: &str = "timeline.1.jsonl";
 pub const RETENTION_LIMIT_RUNS: usize = 50;
 pub const RETENTION_WINDOW_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const TIMELINE_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+static STATE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn state_lock() -> MutexGuard<'static, ()> {
+    STATE_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncFailure {
@@ -87,9 +100,17 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| format!("建不了目录：{err}"))?;
     }
-    let tmp = path.with_extension("tmp");
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("state");
+    let tmp = path.with_file_name(format!("{file_name}.{}.{seq}.tmp", std::process::id()));
     std::fs::write(&tmp, text).map_err(|err| format!("写不了 {}：{err}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|err| format!("改名失败：{err}"))
+    std::fs::rename(&tmp, path).map_err(|err| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("改名失败：{err}")
+    })
 }
 
 fn read_jsonl<T: for<'de> Deserialize<'de>>(path: &Path) -> Vec<T> {
@@ -129,6 +150,7 @@ pub fn write_progress(
 }
 
 pub fn set_progress(state_dir: &Path, progress: SyncProgress) -> Result<(), String> {
+    let _guard = state_lock();
     let mut map = read_progress(state_dir);
     map.insert(progress.task_id.clone(), progress);
     write_progress(state_dir, &map)
@@ -158,6 +180,7 @@ pub fn prune_history(
 }
 
 pub fn append_history(state_dir: &Path, entry: SyncHistoryEntry) -> Result<(), String> {
+    let _guard = state_lock();
     let path = state_dir.join(HISTORY_FILE);
     let mut entries = read_jsonl::<SyncHistoryEntry>(&path);
     let now_ms = entry.at_ms;
@@ -171,49 +194,119 @@ pub fn read_history(state_dir: &Path) -> Vec<SyncHistoryEntry> {
     read_jsonl(&state_dir.join(HISTORY_FILE))
 }
 
-/// 日志清理：某任务只留最近 50 次触发且不早于 30 天的条目；其它任务原样保留。
-pub fn prune_logs(entries: Vec<SyncLogEntry>, task_id: &str, now_ms: u64) -> Vec<SyncLogEntry> {
-    let cutoff = now_ms.saturating_sub(RETENTION_WINDOW_MS);
-    let mut runs: BTreeMap<u64, u64> = BTreeMap::new();
-    for entry in entries
-        .iter()
-        .filter(|entry| entry.task_id == task_id && entry.at_ms >= cutoff)
-    {
-        let slot = runs.entry(entry.run_id).or_insert(0);
-        *slot = (*slot).max(entry.at_ms);
+fn fnv1a(text: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in text.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    let mut ordered: Vec<(u64, u64)> = runs.into_iter().collect();
-    ordered.sort_by_key(|(_, at)| *at);
-    if ordered.len() > RETENTION_LIMIT_RUNS {
-        let cut = ordered.len() - RETENTION_LIMIT_RUNS;
-        ordered.drain(0..cut);
-    }
-    let keep: Vec<u64> = ordered.into_iter().map(|(run_id, _)| run_id).collect();
-    entries
-        .into_iter()
-        .filter(|entry| entry.task_id != task_id || keep.contains(&entry.run_id))
-        .collect()
+    hash
 }
 
+fn log_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join(LOG_DIR)
+}
+
+fn log_file_path(state_dir: &Path, task_id: &str, run_id: u64) -> PathBuf {
+    log_dir(state_dir).join(format!("{:016x}-{run_id}.jsonl", fnv1a(task_id)))
+}
+
+/// 日志按「一次任务一份」存 `sync-logs/`，每任务保留最近 50 次且不早于 30 天。
 pub fn append_logs(state_dir: &Path, new_entries: &[SyncLogEntry]) -> Result<(), String> {
     if new_entries.is_empty() {
         return Ok(());
     }
-    let path = state_dir.join(LOG_FILE);
-    let mut entries = read_jsonl::<SyncLogEntry>(&path);
-    let now_ms = new_entries
-        .iter()
-        .map(|entry| entry.at_ms)
-        .max()
-        .unwrap_or(0);
-    let task_id = new_entries[0].task_id.clone();
-    entries.extend(new_entries.iter().cloned());
-    let kept = prune_logs(entries, &task_id, now_ms);
-    write_jsonl(&path, &kept)
+    let _guard = state_lock();
+    let dir = log_dir(state_dir);
+    std::fs::create_dir_all(&dir).map_err(|err| format!("建不了日志目录：{err}"))?;
+
+    let mut groups: BTreeMap<(String, u64), Vec<&SyncLogEntry>> = BTreeMap::new();
+    let mut tasks: BTreeSet<String> = BTreeSet::new();
+    let mut now_ms = 0u64;
+    for entry in new_entries {
+        groups
+            .entry((entry.task_id.clone(), entry.run_id))
+            .or_default()
+            .push(entry);
+        tasks.insert(entry.task_id.clone());
+        now_ms = now_ms.max(entry.at_ms);
+    }
+
+    for ((task_id, run_id), entries) in groups {
+        let path = log_file_path(state_dir, &task_id, run_id);
+        let mut text = String::new();
+        for entry in entries {
+            let line = serde_json::to_string(entry).map_err(|err| format!("序列化失败：{err}"))?;
+            text.push_str(&line);
+            text.push('\n');
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|err| format!("写不了 {}：{err}", path.display()))?;
+        file.write_all(text.as_bytes())
+            .map_err(|err| format!("写不了 {}：{err}", path.display()))?;
+    }
+
+    for task_id in tasks {
+        prune_log_files(state_dir, &task_id, now_ms)?;
+    }
+    Ok(())
+}
+
+fn prune_log_files(state_dir: &Path, task_id: &str, now_ms: u64) -> Result<(), String> {
+    let dir = log_dir(state_dir);
+    let Ok(read_dir) = std::fs::read_dir(&dir) else {
+        return Ok(());
+    };
+    let cutoff = now_ms.saturating_sub(RETENTION_WINDOW_MS);
+    let mut runs: Vec<(u64, u64, PathBuf)> = Vec::new();
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let entries: Vec<SyncLogEntry> = read_jsonl(&path);
+        let mine: Vec<&SyncLogEntry> = entries
+            .iter()
+            .filter(|entry| entry.task_id == task_id)
+            .collect();
+        let Some(first) = mine.first() else {
+            continue;
+        };
+        let latest = mine.iter().map(|entry| entry.at_ms).max().unwrap_or(first.at_ms);
+        if latest < cutoff {
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
+        runs.push((latest, first.run_id, path));
+    }
+    runs.sort_by_key(|(at_ms, run_id, _)| (*at_ms, *run_id));
+    if runs.len() > RETENTION_LIMIT_RUNS {
+        let cut = runs.len() - RETENTION_LIMIT_RUNS;
+        for (_, _, path) in runs.drain(0..cut) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    Ok(())
 }
 
 pub fn read_logs(state_dir: &Path) -> Vec<SyncLogEntry> {
-    read_jsonl(&state_dir.join(LOG_FILE))
+    let dir = log_dir(state_dir);
+    let Ok(read_dir) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+            continue;
+        }
+        out.extend(read_jsonl::<SyncLogEntry>(&path));
+    }
+    out.sort_by_key(|entry| (entry.at_ms, entry.run_id));
+    out
 }
 
 /// 从 rclone `--use-json-log` 的逐条错误事件取结构化失败条目。
@@ -277,6 +370,7 @@ fn timeline_path(state_dir: &Path) -> PathBuf {
 
 /// 复用现有时间线文件与滚动策略：超过上限就把当前文件滚成 `timeline.1.jsonl`。
 pub fn append_timeline_raw(state_dir: &Path, line: &str, max_bytes: u64) -> Result<(), String> {
+    let _guard = state_lock();
     std::fs::create_dir_all(state_dir).map_err(|err| format!("建不了状态目录：{err}"))?;
     let path = timeline_path(state_dir);
     if std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0) > max_bytes {

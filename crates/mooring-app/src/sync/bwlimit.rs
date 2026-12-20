@@ -25,10 +25,6 @@ impl BandwidthApplier {
         BandwidthApplier::default()
     }
 
-    pub fn last_sent(&self) -> Option<&str> {
-        self.last_sent.as_deref()
-    }
-
     /// 相同速率默认不重发；`force`（设置变更、任务启动、唤醒后）强制下发。
     pub fn apply(
         &mut self,

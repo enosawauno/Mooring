@@ -500,6 +500,8 @@ fn sync_task(value: &Value) -> Result<SyncTask, String> {
     if !tree.iter().any(|entry| entry.included) {
         return Err(format!("`{id}` 的勾选树至少要选中一项"));
     }
+    crate::sync::filter::validate_custom_rules(&rules)
+        .map_err(|err| format!("`{id}` 的规则非法：{err}"))?;
 
     Ok(SyncTask {
         id,
@@ -597,11 +599,8 @@ fn sync_tree_of(value: &Value) -> Result<Vec<TreeEntry>, String> {
             return Err(format!("第 {index} 项的 `path` 是空的"));
         }
         let included = included.ok_or_else(|| format!("第 {index} 项缺 `included`"))?;
-        entries.push(TreeEntry {
-            path,
-            included,
-            dir: dir.unwrap_or(true),
-        });
+        let dir = dir.ok_or_else(|| format!("第 {index} 项缺 `dir`"))?;
+        entries.push(TreeEntry { path, included, dir });
     }
     Ok(entries)
 }
