@@ -275,7 +275,7 @@ function syncFormOverlayHTML() {
       ${SYNC_FORM_STEPS.map((name, index) => {
         const n = index + 1;
         const cls = n === step ? "on" : n < step ? "done" : "";
-        return `${index ? '<i class="sync-step-sep" aria-hidden="true"></i>' : ""}<span class="sync-step ${cls}"><b>${n}</b>${esc(name)}</span>`;
+        return `<span class="sync-step ${cls}"><b>${n}</b><span>${esc(name)}</span></span>`;
       }).join("")}
     </div>`;
   const stepOne = `<div class="sync-form-grid">
@@ -340,9 +340,11 @@ function syncFormOverlayHTML() {
         <div class="add-foot sync-form-foot">
           <div class="sync-foot-side">
             ${step > 1 ? `<button class="btn" data-act="sync-form-prev" ${form.busy ? "disabled" : ""}>上一步</button>` : ""}
-            <button class="btn" data-act="sync-form-close" ${form.busy ? "disabled" : ""}>取消</button>
           </div>
-          <button class="btn primary" data-act="${isLast ? "sync-form-submit" : "sync-form-next"}" ${form.busy ? "disabled" : ""}>${form.busy ? "正在保存" : isLast ? "保存并预检" : "下一步"}</button>
+          <div class="sync-foot-end">
+            <button class="btn" data-act="sync-form-close" ${form.busy ? "disabled" : ""}>取消</button>
+            <button class="btn primary" data-act="${isLast ? "sync-form-submit" : "sync-form-next"}" ${form.busy ? "disabled" : ""}>${form.busy ? "正在保存" : isLast ? "保存并预检" : "下一步"}</button>
+          </div>
         </div>
       </div>
     </div>`;

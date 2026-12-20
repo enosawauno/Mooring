@@ -134,26 +134,50 @@
 
 .sync-steps {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 0 2px;
-  font-size: var(--text-small);
-  color: var(--text-faint);
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
 }
 
+/* 三段箭头连成的流程条：完成段浅绿、当前段亮起编号圆、未到段保持浮起灰。 */
 .sync-step {
-  display: inline-flex;
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  padding: 0 14px 0 22px;
+  font-size: var(--text-small);
+  color: var(--text-faint);
+  background: var(--surface-raised);
+  clip-path: polygon(
+    0 0,
+    calc(100% - 11px) 0,
+    100% 50%,
+    calc(100% - 11px) 100%,
+    0 100%,
+    11px 50%
+  );
+}
+
+.sync-step:first-child {
+  padding-left: 12px;
+  clip-path: polygon(0 0, calc(100% - 11px) 0, 100% 50%, calc(100% - 11px) 100%, 0 100%);
+}
+
+.sync-step:last-child {
+  padding-right: 18px;
 }
 
 .sync-step b {
   width: 18px;
   height: 18px;
+  flex: none;
   display: grid;
   place-items: center;
-  border: 1px solid var(--border-subtle);
   border-radius: 999px;
+  background: var(--ui-inset);
   font-size: var(--text-micro);
   font-weight: 600;
   color: var(--text-faint);
@@ -161,27 +185,23 @@
 
 .sync-step.on {
   color: var(--text-primary);
+  font-weight: 500;
+  background: color-mix(in srgb, var(--accent-green) 20%, var(--surface-raised));
 }
 
 .sync-step.on b {
-  border-color: var(--accent-green);
-  color: var(--accent-green);
+  background: var(--accent-green);
+  color: var(--btn-solid-fg);
 }
 
 .sync-step.done {
   color: var(--text-secondary);
+  background: color-mix(in srgb, var(--accent-green) 10%, var(--surface-raised));
 }
 
 .sync-step.done b {
-  background: var(--accent-green);
-  border-color: var(--accent-green);
-  color: var(--btn-solid-fg);
-}
-
-.sync-step-sep {
-  width: 24px;
-  height: 1px;
-  background: var(--border-subtle);
+  background: color-mix(in srgb, var(--accent-green) 24%, var(--surface-raised));
+  color: var(--accent-green);
 }
 
 .sync-req {
@@ -196,6 +216,23 @@
   align-items: center;
   gap: 8px;
   margin-right: auto;
+}
+
+.sync-foot-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sync-form-foot .btn:not(.primary) {
+  background: var(--button-grey);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.sync-form-foot .btn:not(.primary):hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .sync-field {
