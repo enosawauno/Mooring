@@ -1217,6 +1217,7 @@ function windowHTML(model, view) {
         .join("")
     : "";
 
+  const addLabel = current === "sync" ? "添加同步" : "添加挂载";
   return `
     <div class="win">
       ${resizeZones}
@@ -1224,12 +1225,10 @@ function windowHTML(model, view) {
       <header class="titlebar" data-tauri-drag-region="deep">
         <div class="tb-left">${lights}</div>
         <div class="tb-right">
-          <!-- 不挂 title（反馈 P · M-0026）：这枚按钮自带「添加挂载」四个字，
-               原生气泡只是把同样的字再说一遍，而它贴着窗口右缘会被切掉一半。 -->
-          <button class="add-pill ${state.add.open ? "on" : ""}" data-act="tb-add" aria-label="添加挂载">
+          <button class="add-pill ${state.add.open ? "on" : ""}" data-act="tb-add" aria-label="${addLabel}">
             <span class="add-pill-fill" aria-hidden="true"></span>
             <span class="add-pill-icon">${ICONS["tb-plus"]}</span>
-            <span class="add-pill-text">添加挂载</span>
+            <span class="add-pill-text">${addLabel}</span>
           </button>
           <button class="tb-tool ${state.feedback.open ? "on" : ""}" data-act="tb-feedback" title="发送反馈" aria-label="发送反馈">
             ${ICONS.feedback}

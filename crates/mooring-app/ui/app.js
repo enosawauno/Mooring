@@ -153,6 +153,13 @@ function shellSignature(model) {
 /* 侧栏的选中态与计数徽标就地改：重建侧栏会让悬停与过渡从零开始。 */
 function patchSideNav(win, model) {
   const needs = needsAttention(model.targets);
+  const addLabel = state.view === "sync" ? "添加同步" : "添加挂载";
+  const pill = win.querySelector(".add-pill");
+  if (pill) {
+    pill.setAttribute("aria-label", addLabel);
+    const text = pill.querySelector(".add-pill-text");
+    if (text && text.textContent !== addLabel) text.textContent = addLabel;
+  }
   win.querySelectorAll(".side-nav .nav").forEach((button) => {
     button.classList.toggle("on", button.dataset.view === state.view);
     if (button.dataset.view !== "shares") return;
@@ -1554,6 +1561,14 @@ async function dispatch(action, id) {
     return;
   }
   if (action === "tb-add") {
+    if (state.view === "sync") {
+      if (!state.live) {
+        toast("演示数据不支持同步操作");
+        return;
+      }
+      if (!(state.sync && state.sync.form.open)) await handleSyncAction("sync-new", null);
+      return;
+    }
     /* 已经在加共享时再点不加一遍：openAdd 会 resetAdd，把这个还没提交的表单清空。 */
     if (!state.add.open) openAdd();
     return;
