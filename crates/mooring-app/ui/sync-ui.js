@@ -242,7 +242,7 @@ function syncTreeRows(task, entries, includedMap) {
   }).join("");
 }
 
-const SYNC_FORM_STEPS = ["连接目标", "路径与内容", "触发与规则"];
+const SYNC_FORM_STEPS = ["连接目标", "路径与内容", "触发与调度", "过滤规则"];
 
 function syncFormOverlayHTML() {
   const sync = syncState();
@@ -320,17 +320,17 @@ function syncFormOverlayHTML() {
       ${field("transfers", "任务内并发（1–16）", "4", { extra: 'inputmode="numeric"' })}
       ${field("max_parallel_tasks", "同时任务数（1–4）", "1", { extra: 'inputmode="numeric"' })}
       ${field("bandwidth_limit_mb", "全局限速 MB/s（0=不限）", "0", { extra: 'inputmode="numeric"' })}
-    </div>
-    <div class="sync-field sync-rules">
+    </div>`;
+  const stepFour = `<div class="sync-field sync-rules">
       <label>自定义排除规则（每行一条）</label>
-      <textarea data-sync-field="exclude" rows="2" placeholder="*.tmp&#10;node_modules/**">${esc(v.excludeText || "")}</textarea>
+      <textarea data-sync-field="exclude" rows="3" placeholder="*.tmp&#10;node_modules/**">${esc(v.excludeText || "")}</textarea>
     </div>
     <div class="sync-field sync-rules">
       <label>自定义包含规则（每行一条）</label>
-      <textarea data-sync-field="include" rows="2" placeholder="*.md&#10;photos/**">${esc(v.includeText || "")}</textarea>
+      <textarea data-sync-field="include" rows="3" placeholder="*.md&#10;photos/**">${esc(v.includeText || "")}</textarea>
     </div>`;
-  const body = step === 1 ? stepOne : step === 2 ? stepTwo : stepThree;
-  const isLast = step >= 3;
+  const body = step === 1 ? stepOne : step === 2 ? stepTwo : step === 3 ? stepThree : stepFour;
+  const isLast = step >= 4;
   return `
     <div class="overlay">
       <div class="add-panel sync-form-panel" role="dialog" aria-modal="true" aria-label="${form.editingId ? "编辑同步任务" : "新建同步任务"}">
@@ -650,7 +650,7 @@ async function handleSyncAction(action, id) {
       return true;
     }
     sync.form.error = "";
-    sync.form.step = Math.min(3, (sync.form.step || 1) + 1);
+    sync.form.step = Math.min(4, (sync.form.step || 1) + 1);
     render();
     return true;
   }
