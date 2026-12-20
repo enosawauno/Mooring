@@ -278,8 +278,8 @@ function syncFormOverlayHTML() {
       }).join("")}
     </div>`;
   const stepOne = `<div class="sync-form-grid">
-      ${field("name", "显示名称", "留空就用任务 ID")}
-      ${field("id", "任务 ID", "留空自动生成（保存后不可改）", { extra: form.editingId ? "disabled" : "" })}
+      ${field("name", "显示名称", "留空自动生成")}
+      <div class="sync-field"><label>协议${req(true)}</label>${syncSelectHTML("backend", SYNC_BACKEND_OPTIONS, v.backend)}</div>
       ${field("host", "主机地址", "IP 或主机名", { required: true })}
       ${field("port", "端口", "留空用默认（445/443/22）", { extra: 'inputmode="numeric"' })}
       ${field("username", "用户名", "登录账号", { required: true })}
@@ -287,7 +287,6 @@ function syncFormOverlayHTML() {
         <label>密码${req(true)}</label>
         <input class="sync-input" data-sync-field="password" type="password" value="${esc(v.password ?? "")}" placeholder="${form.hasSavedCredential ? "已保存，留空表示不改" : "该账号的服务器密码"}" spellcheck="false" autocomplete="new-password">
       </div>
-      <div class="sync-field"><label>协议${req(true)}</label>${syncSelectHTML("backend", SYNC_BACKEND_OPTIONS, v.backend)}</div>
     </div>`;
   const stepTwo = `<div class="sync-form-grid">
       <div class="sync-field">
