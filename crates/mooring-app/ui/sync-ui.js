@@ -961,6 +961,35 @@ function closeSyncSelects(except) {
   });
 }
 
+/* 菜单用 fixed 定位贴到触发器下方/上方，逃出弹窗滚动容器裁剪，也不参与布局不引起抖动。 */
+function positionSyncSelectMenu(wrap) {
+  if (!wrap || !wrap.classList.contains("open")) return;
+  const trigger = wrap.querySelector("[data-sync-select-trigger]");
+  const menu = wrap.querySelector(".sync-select-menu");
+  if (!trigger || !menu) return;
+  const rect = trigger.getBoundingClientRect();
+  const gap = 4;
+  const margin = 8;
+  const width = Math.min(Math.max(rect.width, 120), window.innerWidth - margin * 2);
+  menu.style.maxHeight = "";
+  menu.style.width = `${Math.round(width)}px`;
+  const height = menu.offsetHeight;
+  const spaceBelow = window.innerHeight - rect.bottom - gap - margin;
+  const spaceAbove = rect.top - gap - margin;
+  let top = rect.bottom + gap;
+  if (height > spaceBelow && spaceAbove > spaceBelow) {
+    top = Math.max(margin, rect.top - gap - height);
+  } else if (height > spaceBelow) {
+    menu.style.maxHeight = `${Math.max(80, spaceBelow)}px`;
+  }
+  let left = rect.left;
+  if (left + width > window.innerWidth - margin) {
+    left = Math.max(margin, window.innerWidth - margin - width);
+  }
+  menu.style.top = `${Math.round(top)}px`;
+  menu.style.left = `${Math.round(left)}px`;
+}
+
 document.addEventListener("click", (event) => {
   const trigger = event.target.closest && event.target.closest("[data-sync-select-trigger]");
   const option = event.target.closest && event.target.closest("[data-sync-select-option]");
@@ -976,6 +1005,7 @@ document.addEventListener("click", (event) => {
     closeSyncSelects(wrap);
     wrap.classList.toggle("open", !wasOpen);
     trigger.setAttribute("aria-expanded", String(!wasOpen));
+    if (!wasOpen) positionSyncSelectMenu(wrap);
     return;
   }
   if (option) {
@@ -1000,6 +1030,18 @@ document.addEventListener("click", (event) => {
   }
   closeSyncSelects();
 });
+
+window.addEventListener("resize", () => {
+  document.querySelectorAll(".sync-select.open").forEach(positionSyncSelectMenu);
+});
+
+document.addEventListener(
+  "scroll",
+  () => {
+    document.querySelectorAll(".sync-select.open").forEach(positionSyncSelectMenu);
+  },
+  true
+);
 
 document.addEventListener("input", (event) => {
   const field = event.target.closest && event.target.closest("[data-sync-field]");

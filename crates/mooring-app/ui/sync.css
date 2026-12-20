@@ -376,11 +376,12 @@
 
 .sync-select-menu {
   display: none;
-  position: absolute;
-  top: calc(100% + 4px);
+  position: fixed;
+  top: 0;
   left: 0;
-  right: 0;
-  z-index: 30;
+  z-index: 90;
+  max-height: 260px;
+  overflow-y: auto;
   padding: 4px;
   background: var(--surface-raised);
   border: var(--hairline) solid var(--border-strong);
@@ -654,6 +655,7 @@
 .sync-form-body::-webkit-scrollbar,
 .sync-tree-cols::-webkit-scrollbar,
 .sync-preview-panel::-webkit-scrollbar,
+.sync-select-menu::-webkit-scrollbar,
 .sync-field textarea::-webkit-scrollbar {
   width: 9px;
 }
@@ -661,6 +663,7 @@
 .sync-form-body::-webkit-scrollbar-track,
 .sync-tree-cols::-webkit-scrollbar-track,
 .sync-preview-panel::-webkit-scrollbar-track,
+.sync-select-menu::-webkit-scrollbar-track,
 .sync-field textarea::-webkit-scrollbar-track {
   background: transparent;
 }
@@ -668,6 +671,7 @@
 .sync-form-body::-webkit-scrollbar-thumb,
 .sync-tree-cols::-webkit-scrollbar-thumb,
 .sync-preview-panel::-webkit-scrollbar-thumb,
+.sync-select-menu::-webkit-scrollbar-thumb,
 .sync-field textarea::-webkit-scrollbar-thumb {
   background: var(--ui-track);
   background-clip: content-box;
@@ -678,6 +682,7 @@
 .sync-form-body::-webkit-scrollbar-thumb:hover,
 .sync-tree-cols::-webkit-scrollbar-thumb:hover,
 .sync-preview-panel::-webkit-scrollbar-thumb:hover,
+.sync-select-menu::-webkit-scrollbar-thumb:hover,
 .sync-field textarea::-webkit-scrollbar-thumb:hover {
   background: var(--border-strong);
   background-clip: content-box;
