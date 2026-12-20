@@ -4,7 +4,7 @@
 //! 这里按后端归一化、拼接与求父目录；界面只拿返回的最终 path，不用自己拼前缀。
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -30,7 +30,7 @@ fn backend_of(name: &str) -> Result<SyncBackend, String> {
 pub fn browse_remote(
     draft: &SyncRemoteBrowseDraft,
     state_dir: &Path,
-    rclone: &Path,
+    locate_rclone: &dyn Fn() -> Result<PathBuf, String>,
     lookup: &dyn Fn(&str) -> Option<(String, String)>,
 ) -> Result<SyncRemoteDirsView, String> {
     let backend = backend_of(&draft.backend)?;
@@ -67,7 +67,9 @@ pub fn browse_remote(
     if username.is_empty() || password.is_empty() {
         return Err("请先填写用户名和密码，再浏览远端目录".to_string());
     }
-    let obscured = obscure_password(rclone, &password)?;
+    // 凭据检查通过后才找 rclone：缺凭据时应先提示填账号，不报「找不到 rclone」。
+    let rclone = locate_rclone()?;
+    let obscured = obscure_password(&rclone, &password)?;
     let auth = RemoteAuth {
         username,
         obscured_password: obscured,
@@ -81,7 +83,7 @@ pub fn browse_remote(
                 err
             }
         })?;
-    let names = list_remote_dirs(rclone, &connection, BROWSE_TIMEOUT)?;
+    let names = list_remote_dirs(&rclone, &connection, BROWSE_TIMEOUT)?;
     let entries = names
         .into_iter()
         .map(|name| {

@@ -300,8 +300,12 @@ impl SyncService {
         &self,
         draft: &SyncRemoteBrowseDraft,
     ) -> Result<SyncRemoteDirsView, String> {
-        let rclone = self.rclone_path()?;
-        remote_browse::browse_remote(draft, &self.state_dir, &rclone, &*self.creds)
+        remote_browse::browse_remote(
+            draft,
+            &self.state_dir,
+            &|| self.rclone_path(),
+            &*self.creds,
+        )
     }
 
     fn precheck_task_inner(&self, task: &SyncTask) -> Result<CaseScan, String> {

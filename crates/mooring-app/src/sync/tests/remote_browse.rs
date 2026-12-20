@@ -174,5 +174,9 @@ fn browse_remote_requires_credentials() {
         })
         .expect_err("没有凭据不能浏览");
     assert!(err.contains("用户名"), "{err}");
+    assert!(
+        !err.contains("rclone"),
+        "缺凭据时应先提示填写用户名和密码，不去报 rclone 定位错误：{err}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
