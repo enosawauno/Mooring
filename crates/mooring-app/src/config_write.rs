@@ -280,6 +280,35 @@ pub fn set_notify(path: &Path, on: bool) -> Result<(), String> {
     save(path, &config)
 }
 
+/// 新建或更新一个同步任务，顺带写入两个全局同步设置（任务并发 1–4、全局限速 MB/s）。
+/// 先渲染再按完整配置重新解析一遍：范围、必填、规则校验都由解析器统一判定，
+/// 不通过就一个字都不落盘；手改过的其它段在这里原样保留。
+pub fn sync_upsert(
+    path: &Path,
+    task: mooring_cli::SyncTask,
+    max_parallel_tasks: usize,
+    bandwidth_limit_mb: u64,
+) -> Result<(), String> {
+    let mut config = load(path)?;
+    config.sync.max_parallel_tasks = max_parallel_tasks;
+    config.sync.bandwidth_limit_mb = bandwidth_limit_mb;
+    if let Some(existing) = config.sync.tasks.iter_mut().find(|item| item.id == task.id) {
+        *existing = task;
+    } else {
+        config.sync.tasks.push(task);
+    }
+    let checked = parse(&render(&config)).map_err(|err| format!("同步任务不合法：{err}"))?;
+    save(path, &checked)
+}
+
+/// 删除一个同步任务。不存在视为已删（幂等），配置本身读不懂时拒绝写。
+pub fn sync_remove(path: &Path, id: &str) -> Result<(), String> {
+    let mut config = load(path)?;
+    config.sync.tasks.retain(|task| task.id != id);
+    let checked = parse(&render(&config)).map_err(|err| format!("同步任务不合法：{err}"))?;
+    save(path, &checked)
+}
+
 fn interval_of(secs: u64) -> Result<Interval, String> {
     match secs {
         15 => Ok(Interval::Secs15),

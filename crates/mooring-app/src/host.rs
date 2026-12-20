@@ -19,6 +19,7 @@ mod remove;
 mod retarget;
 mod scan;
 mod sessions;
+mod sync_bridge;
 
 use crate::secrets::Vault;
 use crate::dto::{target_view, SnapshotView, Step, TargetMeta, TimelineView};
@@ -231,6 +232,7 @@ pub struct Host {
     /// 凭据文件。启动时只是个句柄，第一次要用才打开。
     vault: Arc<VaultRef>,
     started: Instant,
+    sync: Arc<crate::sync::service::SyncService>,
     pub config_path: PathBuf,
     pub state_dir: PathBuf,
 }
@@ -252,12 +254,6 @@ impl Host {
     }
 
     /// 打开窗口的一次全面重检；引擎按十秒合并连着的几次触发。
-    pub fn recheck(&self) {
-        if let Some(engine) = lock(&self.live).engine.as_ref() {
-            engine.recheck_all();
-        }
-    }
-
     /// 路径由调用方给：测试里同一进程跑多条用例，环境变量会互相踩。
     pub fn open(config_path: PathBuf, state_dir: PathBuf) -> Host {
         let recorder = Arc::new(FileRecorder::open(&state_dir));
@@ -266,12 +262,14 @@ impl Host {
             Ok(prepared) => start(prepared, recorder.clone(), vault.clone(), &[]),
             Err(reason) => Live::empty(Some(reason)),
         };
+        let sync = sync_bridge::build_service(&config_path, &state_dir, &vault);
 
         Host {
             live: Mutex::new(live),
             recorder,
             vault,
             started: Instant::now(),
+            sync,
             config_path,
             state_dir,
         }
@@ -398,10 +396,6 @@ impl Host {
         let fresh = start(prepared, Arc::clone(&self.recorder), self.vault.clone(), &previous);
         *lock(&self.live) = fresh;
         Ok(())
-    }
-
-    fn now(&self) -> Tick {
-        Tick::from_millis(self.started.elapsed().as_millis() as u64)
     }
 
     pub fn snapshot(&self) -> SnapshotView {
@@ -734,6 +728,7 @@ mod tests {
             recorder: Arc::new(FileRecorder::open(&dir)),
             vault: VaultRef::new(dir.clone()),
             started: Instant::now(),
+            sync: sync_bridge::test_service(dir.clone()),
             config_path: dir.join("mooring.json"),
             state_dir: dir,
         }
@@ -859,6 +854,7 @@ mod tests {
             recorder: Arc::new(FileRecorder::open(&dir)),
             vault: VaultRef::new(dir.clone()),
             started: Instant::now(),
+            sync: sync_bridge::test_service(dir.clone()),
             config_path: path.clone(),
             state_dir: dir.clone(),
         };

@@ -11,7 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::htpasswd::remove_htpasswd;
 use super::launch::parse_rc_port;
@@ -27,7 +27,7 @@ pub const DEFAULT_PORT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const ENGINE_LOG_FILE: &str = "engine-log.jsonl";
 const QUIT_TIMEOUT: Duration = Duration::from_secs(2);
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GuardSpec {
     pub rclone: String,
     #[serde(default)]

@@ -13,6 +13,7 @@ pub mod reachability;
 pub mod record;
 pub mod retry;
 pub mod runner;
+pub mod service;
 pub mod sftp_keys;
 pub mod trigger;
 

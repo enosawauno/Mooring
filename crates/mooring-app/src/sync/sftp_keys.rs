@@ -283,11 +283,3 @@ where
     }
     write_host_keys(state_dir, &task.host, task.port, &keys)
 }
-
-/// 首次连接入口：真跑 `ssh-keyscan`，把取到的公钥与指纹交给回调展示并等确认。
-pub fn confirm_sftp_host_keys<C>(state_dir: &Path, task: &SyncTask, confirm: C) -> Result<PathBuf, String>
-where
-    C: FnOnce(&[HostKey]) -> bool,
-{
-    ensure_host_keys(state_dir, task, scan_host_keys, confirm)
-}

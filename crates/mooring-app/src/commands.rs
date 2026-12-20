@@ -9,10 +9,113 @@ use tauri::State;
 
 use crate::dto::{
     DoctorView, FeedbackDraftInput, FeedbackLoaded, FeedbackOutcomeView, FeedbackPreviewView,
-    HostSession, ShareLogRow, SnapshotView, Step, TimelineView,
+    HostSession, ShareLogRow, SnapshotView, Step, SyncDetailView, SyncDirEntryView,
+    SyncHostKeyView, SyncRunReportView, SyncSaveResult, SyncSnapshotView, SyncTaskDraft,
+    TimelineView,
 };
 use crate::host::Host;
 use crate::lock::Session;
+
+// ── 同步任务 ──────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn sync_snapshot(host: State<'_, Arc<Host>>) -> SyncSnapshotView {
+    host.sync_snapshot()
+}
+
+#[tauri::command]
+pub fn sync_detail(host: State<'_, Arc<Host>>, id: String) -> SyncDetailView {
+    host.sync_detail(&id)
+}
+
+#[tauri::command]
+pub async fn sync_save(
+    host: State<'_, Arc<Host>>,
+    draft: SyncTaskDraft,
+) -> Result<SyncSaveResult, String> {
+    let host = Arc::clone(host.inner());
+    tauri::async_runtime::spawn_blocking(move || host.sync_save(&draft))
+        .await
+        .map_err(|err| format!("保存同步任务失败：{err}"))?
+}
+
+#[tauri::command]
+pub fn sync_remove(host: State<'_, Arc<Host>>, id: String) -> Result<(), String> {
+    host.sync_remove(&id)
+}
+
+#[tauri::command]
+pub async fn sync_trigger(
+    host: State<'_, Arc<Host>>,
+    id: String,
+    preview_only: Option<bool>,
+) -> Result<SyncRunReportView, String> {
+    let host = Arc::clone(host.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        host.sync_trigger(&id, preview_only.unwrap_or(false))
+    })
+    .await
+    .map_err(|err| format!("同步任务执行失败：{err}"))?
+}
+
+#[tauri::command]
+pub async fn sync_confirm(
+    host: State<'_, Arc<Host>>,
+    id: String,
+) -> Result<SyncRunReportView, String> {
+    let host = Arc::clone(host.inner());
+    tauri::async_runtime::spawn_blocking(move || host.sync_confirm(&id))
+        .await
+        .map_err(|err| format!("同步任务执行失败：{err}"))?
+}
+
+#[tauri::command]
+pub async fn sync_recheck(
+    host: State<'_, Arc<Host>>,
+    id: String,
+) -> Result<SyncSaveResult, String> {
+    let host = Arc::clone(host.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let scan = host.sync_recheck(&id)?;
+        Ok(SyncSaveResult {
+            warning: None,
+            conflict_groups: scan.collisions,
+            skipped_dirs: scan.skipped_dirs,
+            task_id: id,
+        })
+    })
+    .await
+    .map_err(|err| format!("重新检测失败：{err}"))?
+}
+
+#[tauri::command]
+pub async fn sync_scan_host_keys(
+    host: State<'_, Arc<Host>>,
+    id: String,
+) -> Result<Vec<SyncHostKeyView>, String> {
+    let host = Arc::clone(host.inner());
+    tauri::async_runtime::spawn_blocking(move || host.sync_scan_host_keys(&id))
+        .await
+        .map_err(|err| format!("扫描主机指纹失败：{err}"))?
+}
+
+#[tauri::command]
+pub fn sync_confirm_host_keys(
+    host: State<'_, Arc<Host>>,
+    id: String,
+    lines: Vec<String>,
+) -> Result<(), String> {
+    host.sync_confirm_host_keys(&id, &lines)
+}
+
+#[tauri::command]
+pub fn sync_browse_dir(
+    host: State<'_, Arc<Host>>,
+    source: String,
+    rel: Option<String>,
+) -> Result<Vec<SyncDirEntryView>, String> {
+    host.sync_browse_dir(&source, &rel.unwrap_or_default())
+}
 
 // 自动分配位置的判据必须被外部测试文件锁住：判错一边就会悄悄改掉别人的路径。
 #[cfg(all(test, target_os = "macos"))]

@@ -1,0 +1,816 @@
+/* 同步任务界面：卡片列表 + 右侧详情、表单浮层、首次预演确认、SFTP 指纹确认。
+   配色只使用 theme.css 的变量，不写任何色值字面量。 */
+
+function syncState() {
+  if (!state.sync) {
+    state.sync = {
+      selected: null,
+      detail: null,
+      detailId: null,
+      detailLoading: null,
+      form: { open: false, editingId: null, values: null, tree: [], browse: { rel: "", items: [], error: "", loading: false }, error: "", busy: false },
+      preview: null,
+      hostKey: null,
+      busy: false,
+      pendingDelete: null
+    };
+  }
+  return state.sync;
+}
+
+function syncTaskOf(id) {
+  const snap = state.model && state.model.sync;
+  return snap && (snap.tasks || []).find((task) => task.id === id);
+}
+
+function syncSelectedTask() {
+  const sync = syncState();
+  const snap = (state.model && state.model.sync) || { tasks: [] };
+  const tasks = snap.tasks || [];
+  const id = sync.selected || (tasks[0] && tasks[0].id) || null;
+  if (!id) return null;
+  sync.selected = id;
+  return tasks.find((task) => task.id === id) || null;
+}
+
+function fmtSyncBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 ** 4) return `${(n / 1024 ** 4).toFixed(2)} TB`;
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`;
+  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+}
+
+function fmtSyncAt(ms) {
+  if (!ms) return "—";
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+const SYNC_STATE_TEXT = {
+  running: ["同步中", "s-hauling"],
+  dry_run: ["预演完成，待确认", "s-hauling"],
+  snagged: ["凭据被拒", "s-snagged"],
+  failed: ["失败", "s-adrift"],
+  skipped: ["已跳过", "s-unmoored"],
+  success: ["已完成", "s-moored"],
+  realtime_unavailable: ["实时不可用", "s-snagged"],
+  retrying: ["重试中", "s-hauling"]
+};
+
+const SYNC_PROTOCOL = { smb: "SMB", webdav: "WebDAV", sftp: "SFTP" };
+const SYNC_TRIGGER = { manual: "手动", interval: "定时", realtime: "实时" };
+
+function syncProgressText(task) {
+  const p = task.progress;
+  if (!p) return "还没有运行记录";
+  if (p.state === "running" || p.state === "retrying" || p.state === "dry_run") {
+    const total = p.total_bytes > 0 ? p.total_bytes : p.total_transfers || 0;
+    const done = p.total_bytes > 0 ? p.bytes : p.transfers || 0;
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    return `${pct}% · ${fmtSyncBytes(p.bytes)}${p.total_bytes ? ` / ${fmtSyncBytes(p.total_bytes)}` : ""}`;
+  }
+  return p.message || SYNC_STATE_TEXT[p.state]?.[0] || p.state;
+}
+
+function syncRowHTML(task, card) {
+  const p = task.progress;
+  const stateText = SYNC_STATE_TEXT[p && p.state] ? SYNC_STATE_TEXT[p.state][0] : "未运行";
+  const cls = SYNC_STATE_TEXT[p && p.state] ? SYNC_STATE_TEXT[p.state][1] : "s-unmoored";
+  const alert = task.realtime_unavailable;
+  return `
+    <div class="row sync-row ${cls} ${card ? "" : ""}" data-sync-id="${esc(task.id)}" tabindex="0" role="button" aria-label="${esc(task.name || task.id)}，${esc(stateText)}">
+      <span class="bar" aria-hidden="true"></span>
+      <div class="row-main">
+        <div class="row-line">
+          <span class="row-title">${esc(task.name || task.id)}</span>
+        </div>
+        <div class="row-sub">
+          <span>${esc(SYNC_PROTOCOL[task.backend] || task.backend)}</span><i class="sep" aria-hidden="true"></i><span>${esc(task.host)}</span><i class="sep" aria-hidden="true"></i><span>${esc(SYNC_TRIGGER[task.trigger] || task.trigger)}</span>
+        </div>
+        <div class="row-sub sync-progress-text">${esc(alert ? `实时不可用：${alert}` : syncProgressText(task))}</div>
+        <div class="meter" aria-hidden="true"><i style="width:${p && p.total_bytes > 0 ? Math.min(100, Math.round((p.bytes / p.total_bytes) * 100)) : 0}%"></i></div>
+      </div>
+      <div class="row-side">
+        <span class="row-state">${esc(stateText)}</span>
+      </div>
+    </div>`;
+}
+
+function syncDetailHTML(task, detail) {
+  const p = task.progress;
+  const failures = (p && p.failures) || [];
+  const history = (detail && detail.history) || [];
+  const logs = (detail && detail.logs) || [];
+  const groups = (detail && detail.conflict_groups) || [];
+  const skipped = (detail && detail.skipped_dirs) || [];
+  const stateText = SYNC_STATE_TEXT[p && p.state] ? SYNC_STATE_TEXT[p.state][0] : "未运行";
+  const canConfirm = p && p.state === "dry_run";
+  const realtime = task.realtime_unavailable;
+  return `
+    <div class="detail sync-detail">
+      <div class="detail-head">
+        <div>
+          <div class="detail-title">${esc(task.name || task.id)}</div>
+          <div class="detail-sub">${esc(task.source)} → ${esc(SYNC_PROTOCOL[task.backend] || task.backend)} ${esc(task.host)}${task.port ? `:${task.port}` : ""}/${esc(task.path)}</div>
+        </div>
+      </div>
+
+      <div class="detail-meta">
+        <div><span>触发</span><b>${esc(SYNC_TRIGGER[task.trigger] || task.trigger)}${task.interval ? ` · ${task.interval} 秒` : ""}</b></div>
+        <div><span>凭据 host</span><b>${esc(task.credential_host || task.host)}</b></div>
+        <div><span>任务内并发</span><b>${task.transfers} 文件</b></div>
+        <div><span>状态</span><b>${esc(stateText)}</b></div>
+      </div>
+
+      ${realtime ? `<div class="detail-note s-snagged">实时监听已停用：${esc(realtime)}。可改回定时或手动触发。</div>` : ""}
+      ${!task.host_keys_ready ? `<div class="detail-note s-snagged">SFTP 主机指纹尚未确认，运行前需要先扫描并确认。</div>` : ""}
+      ${p && p.message ? `<div class="detail-note">${esc(p.message)}</div>` : ""}
+
+      <div class="sync-progress-card">
+        <div class="sync-progress-head"><span>${esc(syncProgressText(task))}</span><span class="mono">${esc(p ? fmtSyncAt(p.at_ms) : "")}</span></div>
+        <div class="sync-bar"><i style="width:${p && p.total_bytes > 0 ? Math.min(100, Math.round((p.bytes / p.total_bytes) * 100)) : 0}%"></i></div>
+        <div class="sync-stats">
+          <span>已传 ${fmtSyncBytes(p ? p.bytes : 0)}</span>
+          <span>文件 ${p ? p.transfers : 0}${p && p.total_transfers ? ` / ${p.total_transfers}` : ""}</span>
+          <span>失败 ${p ? p.errors : 0}</span>
+          <span>${p && p.eta_secs != null ? `剩余约 ${p.eta_secs} 秒` : ""}</span>
+        </div>
+      </div>
+
+      <div class="detail-actions sync-actions">
+        <button class="btn primary" data-act="sync-run" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>立即同步</button>
+        ${canConfirm ? `<button class="btn primary" data-act="sync-confirm" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>确认并同步</button>` : ""}
+        <button class="btn" data-act="sync-preview" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>重新预演</button>
+        <button class="btn" data-act="sync-recheck" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>重新检测冲突</button>
+        <button class="btn" data-act="sync-edit" data-id="${esc(task.id)}">编辑任务</button>
+        ${task.backend === "sftp" ? `<button class="btn" data-act="sync-scan-keys" data-id="${esc(task.id)}">${task.host_keys_ready ? "重新确认指纹" : "确认主机指纹"}</button>` : ""}
+        <button class="btn" data-act="sync-delete" data-id="${esc(task.id)}">${state.sync.pendingDelete === task.id ? "确认删除" : "删除任务"}</button>
+      </div>
+
+      ${failures.length ? `<div class="events sync-block"><div class="events-head"><span>同步失败文件（${failures.length}）</span></div><div class="event-log">${failures.slice(0, 100).map((f) => `<div class="event-line k-warn"><span class="event-at">${esc(fmtSyncAt(f.at_ms))}</span><span class="event-kind">同步失败</span><span class="event-text">${esc(f.path)} · ${esc(f.reason)}</span></div>`).join("")}</div></div>` : ""}
+
+      ${groups.length || skipped.length ? `<div class="events sync-block"><div class="events-head"><span>大小写冲突排除（${groups.length} 组）</span></div>
+        ${groups.map((group) => `<div class="sync-conflict"><b>${esc(group[0])}</b><span>整组跳过：${esc(group.join("、"))}</span></div>`).join("")}
+        ${skipped.length ? `<div class="detail-note">以下目录条目超过上限，已跳过检测：${esc(skipped.join("、"))}</div>` : ""}
+      </div>` : ""}
+
+      <div class="events sync-block">
+        <div class="events-head"><span>历史记录（${history.length}）</span></div>
+        ${history.length ? `<table class="tl sync-table"><thead><tr><th>时刻</th><th>结果</th><th class="right">传输</th><th class="right">文件</th><th class="right">失败</th></tr></thead><tbody>
+          ${history.slice(0, 50).map((row) => `<tr><td class="mono">${esc(fmtSyncAt(row.at_ms))}</td><td>${esc(row.result)}</td><td class="right mono">${esc(fmtSyncBytes(row.bytes))}</td><td class="right mono">${row.files}</td><td class="right mono">${row.failures}</td></tr>`).join("")}
+        </tbody></table>` : '<div class="event empty-row">还没有同步历史</div>'}
+      </div>
+
+      <div class="events sync-block">
+        <div class="events-head"><span>同步日志（${logs.length}）</span></div>
+        ${logs.length ? `<div class="event-log">${logs.slice(0, 100).map((row) => `<div class="event-line k-${row.kind === "failure" ? "warn" : "other"}"><span class="event-at">${esc(fmtSyncAt(row.at_ms))}</span><span class="event-kind">${esc(row.kind === "failure" ? "失败" : "记录")}</span><span class="event-text">${esc(row.path || "")}${row.reason ? ` · ${esc(row.reason)}` : ""}</span></div>`).join("")}</div>` : '<div class="event empty-row">还没有同步日志</div>'}
+      </div>
+    </div>`;
+}
+
+function syncView(model) {
+  const sync = syncState();
+  const snap = model.sync || { tasks: [], max_parallel_tasks: 1, bandwidth_limit_mb: 0 };
+  const tasks = snap.tasks || [];
+  const selected = syncSelectedTask();
+  if (!selected) {
+    return `<div class="page">
+      <div class="page-head"><h1>同步</h1><p>把本地目录单向复制到 SMB / WebDAV / SFTP。首次运行先预演，确认后才真正传输。</p></div>
+      <div class="empty">
+        <div class="empty-mark">${ICONS.anchor}</div>
+        <div class="empty-title">还没有同步任务</div>
+        <p class="empty-text">新建一个任务，选择协议、目标主机与源目录。首跑会先给出将传输的统计数字，确认后才执行。</p>
+        <button class="btn primary wide" data-act="sync-new">新建同步任务</button>
+      </div>
+    </div>`;
+  }
+  return `<div class="page split">
+    <div class="list-col">
+      <div class="sync-head-bar">
+        <span>同步任务 <b>${tasks.length}</b></span>
+        <span class="sync-limits">并发 ${snap.max_parallel_tasks} · 限速 ${snap.bandwidth_limit_mb ? `${snap.bandwidth_limit_mb} MB/s` : "不限"}</span>
+        <button class="btn primary" data-act="sync-new">新建任务</button>
+      </div>
+      <div class="list">
+        ${tasks.map((task) => `<div class="row-wrap ${selected && task.id === selected.id ? "on" : ""}">${syncRowHTML(task, true)}</div>`).join("")}
+      </div>
+    </div>
+    <div class="detail-wrap">${syncDetailHTML(selected, state.sync.detail)}</div>
+  </div>`;
+}
+
+function syncTreeRows(task, entries, includedMap) {
+  const tree = (task && task.tree) || [];
+  return tree.map((entry) => {
+    const on = includedMap ? includedMap(entry.path) : entry.included;
+    return `<div class="sync-tree-row" data-sync-tree="${esc(entry.path)}" data-dir="${entry.dir ? 1 : 0}">
+      <input type="checkbox" data-sync-tree-check="${esc(entry.path)}" ${on ? "checked" : ""}>
+      <span>${esc(entry.path)}</span>
+    </div>`;
+  }).join("");
+}
+
+function syncFormOverlayHTML() {
+  const sync = syncState();
+  const form = sync.form;
+  if (!form.open) return "";
+  const v = form.values;
+  const tree = form.tree || [];
+  const browse = form.browse || { rel: "", items: [], error: "", loading: false };
+  const treeRows = tree.map((entry) => `<div class="sync-tree-row">
+      <input type="checkbox" data-sync-tree-check="${esc(entry.path)}" ${entry.included ? "checked" : ""}>
+      <span>${esc(entry.path)}</span><em>${entry.dir ? "目录" : "文件"}</em>
+    </div>`).join("");
+  const browseRows = (browse.items || []).map((item) => `<div class="sync-browse-item">
+      <button class="sync-browse-pick" data-act="sync-tree-toggle" data-id="${esc(item.path)}" data-dir="${item.dir ? 1 : 0}" title="加入/取消勾选">
+        <span>${item.dir ? "▸" : "·"} ${esc(item.name)}</span><em>${item.dir ? "目录" : "文件"}</em>
+      </button>
+      ${item.dir ? `<button class="sync-browse-enter" data-act="sync-browse-enter" data-id="${esc(item.path)}">进入</button>` : ""}
+    </div>`).join("");
+  const field = (key, label, placeholder, type, extra) => `
+    <div class="sync-field">
+      <label>${label}</label>
+      <input data-sync-field="${key}" type="${type || "text"}" value="${esc(v[key] ?? "")}" placeholder="${placeholder || ""}" spellcheck="false" ${extra || ""}>
+    </div>`;
+  return `
+    <div class="overlay">
+      <div class="add-panel sync-form-panel" role="dialog" aria-modal="true" aria-label="${form.editingId ? "编辑同步任务" : "新建同步任务"}">
+        <div class="add-head">
+          <span class="add-title">${form.editingId ? "编辑同步任务" : "新建同步任务"}</span>
+          <button class="fb-close" data-act="sync-form-close" title="关闭" aria-label="关闭" ${form.busy ? "disabled" : ""}>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+        <div class="sync-form-body">
+          <div class="sync-form-grid">
+            ${field("name", "显示名称", "留空就用任务 ID")}
+            ${field("id", "任务 ID", "留空自动生成（保存后不可改）", "text", form.editingId ? "disabled" : "")}
+            <div class="sync-field"><label>协议</label><select data-sync-field="backend">
+              <option value="smb" ${v.backend === "smb" ? "selected" : ""}>SMB</option>
+              <option value="webdav" ${v.backend === "webdav" ? "selected" : ""}>WebDAV（HTTPS）</option>
+              <option value="sftp" ${v.backend === "sftp" ? "selected" : ""}>SFTP</option>
+            </select></div>
+            ${field("host", "主机地址", "IP 或主机名", "text")}
+            ${field("port", "端口", "留空用默认（445/443/22）", "number")}
+            ${field("path", "目标路径", "远端相对路径，如 docs/backup", "text")}
+            ${field("credential_host", "凭据 host", "留空同主机")}
+            ${field("source", "源目录", "本机目录绝对路径", "text")}
+            <div class="sync-field"><label>触发方式</label><select data-sync-field="trigger">
+              <option value="manual" ${v.trigger === "manual" ? "selected" : ""}>手动</option>
+              <option value="interval" ${v.trigger === "interval" ? "selected" : ""}>定时</option>
+              <option value="realtime" ${v.trigger === "realtime" ? "selected" : ""}>实时（目录变化）</option>
+            </select></div>
+            ${field("interval", "定时间隔（秒）", "仅定时需要，如 1800", "number")}
+            ${field("transfers", "任务内并发（1–16）", "4", "number")}
+            ${field("max_parallel_tasks", "同时任务数（1–4）", "1", "number")}
+            ${field("bandwidth_limit_mb", "全局限速 MB/s（0=不限）", "0", "number")}
+          </div>
+          <div class="sync-field sync-rules">
+            <label>自定义排除规则（每行一条）</label>
+            <textarea data-sync-field="exclude" rows="2" placeholder="*.tmp&#10;node_modules/**">${esc(v.excludeText || "")}</textarea>
+          </div>
+          <div class="sync-field sync-rules">
+            <label>自定义包含规则（每行一条）</label>
+            <textarea data-sync-field="include" rows="2" placeholder="*.md&#10;photos/**">${esc(v.includeText || "")}</textarea>
+          </div>
+          <div class="sync-tree-block">
+            <div class="sync-tree-head"><span>源目录勾选树（白名单，未勾中的不同步）</span>
+              <button class="btn" data-act="sync-tree-load" ${form.busy ? "disabled" : ""}>加载源目录</button>
+            </div>
+            ${browse.error ? `<div class="detail-note s-snagged">${esc(browse.error)}</div>` : ""}
+            ${browse.rel ? `<div class="sync-browse-cur">当前：${esc(browse.rel)} <button class="btn" data-act="sync-browse-up">上一级</button></div>` : ""}
+            <div class="sync-tree-cols">
+              <div class="sync-tree-list">${treeRows || '<div class="event empty-row">还没有勾选，先加载源目录或手动添加根 "/"</div>'}</div>
+              <div class="sync-browse-list">${browse.loading ? '<div class="event empty-row">正在读取…</div>' : browseRows || '<div class="event empty-row">加载后点目录/文件加入勾选</div>'}</div>
+            </div>
+          </div>
+          <div class="add-error">${esc(form.error || "")}</div>
+        </div>
+        <div class="add-foot sync-form-foot">
+          <button class="btn" data-act="sync-form-close" ${form.busy ? "disabled" : ""}>取消</button>
+          <button class="btn primary" data-act="sync-form-submit" ${form.busy ? "disabled" : ""}>${form.busy ? "正在保存" : "保存并预检"}</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function syncPreviewOverlayHTML() {
+  const sync = syncState();
+  const preview = sync.preview;
+  if (!preview) return "";
+  const r = preview.report || {};
+  return `<div class="overlay">
+    <div class="add-panel sync-preview-panel" role="dialog" aria-modal="true" aria-label="首次同步预演">
+      <div class="add-head"><span class="add-title">首次同步预演</span>
+        <button class="fb-close" data-act="sync-preview-cancel" aria-label="关闭"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+      <div class="sync-preview-body">
+        <p class="sync-preview-lead">${esc(preview.taskName || preview.taskId)} 首次运行先预演。下面是将会传输/覆盖的统计数字，尚未写入目标端。</p>
+        <div class="sync-preview-stats">
+          <div><span>将传输文件</span><b>${r.files ?? 0}</b></div>
+          <div><span>将传输字节</span><b>${esc(fmtSyncBytes(r.bytes ?? 0))}</b></div>
+          <div><span>失败/跳过</span><b>${(r.failures && r.failures.length) || 0}</b></div>
+        </div>
+        ${r.message ? `<div class="detail-note">${esc(r.message)}</div>` : ""}
+      </div>
+      <div class="add-foot">
+        <button class="btn" data-act="sync-preview-cancel">取消</button>
+        <button class="btn primary" data-act="sync-preview-confirm" data-id="${esc(preview.taskId)}" ${sync.busy ? "disabled" : ""}>确认并开始同步</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function syncHostKeyOverlayHTML() {
+  const sync = syncState();
+  const hostKey = sync.hostKey;
+  if (!hostKey) return "";
+  const keys = hostKey.keys || [];
+  return `<div class="overlay">
+    <div class="add-panel sync-preview-panel" role="dialog" aria-modal="true" aria-label="确认 SFTP 主机指纹">
+      <div class="add-head"><span class="add-title">${hostKey.scanned ? "确认 SFTP 主机指纹" : "扫描 SFTP 主机指纹"}</span>
+        <button class="fb-close" data-act="sync-hostkey-cancel" aria-label="关闭"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+      <div class="sync-preview-body">
+        ${hostKey.error ? `<div class="detail-note s-snagged">${esc(hostKey.error)}</div>` : ""}
+        ${!hostKey.scanned ? `<p class="sync-preview-lead">需要用 ssh-keyscan 读取 ${esc(hostKey.host)} 的公钥并展示 SHA256 指纹，确认后才会写入并允许连接。</p>` : (keys.length ? `<p class="sync-preview-lead">请核对下面的指纹（与 NAS 上显示的一致）后再确认：</p><div class="sync-key-list">${keys.map((k) => `<div class="sync-key-row"><b>${esc(k.key_type)}</b><code>${esc(k.fingerprint)}</code></div>`).join("")}</div>` : '<div class="detail-note s-snagged">没有取到主机公钥</div>')}
+      </div>
+      <div class="add-foot">
+        <button class="btn" data-act="sync-hostkey-cancel">取消</button>
+        ${!hostKey.scanned ? `<button class="btn primary" data-act="sync-hostkey-scan" data-id="${esc(hostKey.taskId)}" ${sync.busy ? "disabled" : ""}>${sync.busy ? "正在扫描" : "开始扫描"}</button>` : `<button class="btn primary" data-act="sync-hostkey-confirm" data-id="${esc(hostKey.taskId)}" ${sync.busy || !keys.length ? "disabled" : ""}>确认并保存</button>`}
+      </div>
+    </div>
+  </div>`;
+}
+
+function syncOverlayHTML() {
+  return `${syncFormOverlayHTML()}${syncPreviewOverlayHTML()}${syncHostKeyOverlayHTML()}`;
+}
+
+function emptySyncDraft() {
+  return {
+    id: "",
+    name: "",
+    backend: "smb",
+    host: "",
+    port: "",
+    path: "",
+    credential_host: "",
+    source: "",
+    trigger: "manual",
+    interval: "",
+    transfers: "4",
+    max_parallel_tasks: String((state.model && state.model.sync && state.model.sync.max_parallel_tasks) || 1),
+    bandwidth_limit_mb: String((state.model && state.model.sync && state.model.sync.bandwidth_limit_mb) || 0),
+    includeText: "",
+    excludeText: ""
+  };
+}
+
+function openSyncForm(task) {
+  const sync = syncState();
+  const values = emptySyncDraft();
+  let tree = [];
+  if (task) {
+    values.id = task.id;
+    values.name = task.name || "";
+    values.backend = task.backend;
+    values.host = task.host;
+    values.port = String(task.port || "");
+    values.path = task.path;
+    values.credential_host = task.credential_host || "";
+    values.source = task.source;
+    values.trigger = task.trigger;
+    values.interval = task.interval != null ? String(task.interval) : "";
+    values.transfers = String(task.transfers || 4);
+    values.includeText = (task.include || []).join("\n");
+    values.excludeText = (task.exclude || []).join("\n");
+    tree = (task.tree || []).map((e) => ({ path: e.path, included: !!e.included, dir: e.dir !== false }));
+  } else {
+    tree = [{ path: "/", included: true, dir: true }];
+  }
+  sync.form = { open: true, editingId: task ? task.id : null, values, tree, browse: { rel: "", items: [], error: "", loading: false }, error: "", busy: false };
+  render();
+}
+
+function closeSyncForm() {
+  const sync = syncState();
+  if (sync.form.busy) return;
+  sync.form.open = false;
+  render();
+}
+
+function syncTreeSet(tree, path, included, dir) {
+  const clean = String(path).replace(/^\/+|\/+$/g, "");
+  const key = clean || "/";
+  const next = tree.filter((e) => e.path !== key);
+  next.push({ path: key, included, dir: Boolean(dir) });
+  return next;
+}
+
+function draftFromSyncForm() {
+  const sync = syncState();
+  const v = sync.form.values;
+  const lines = (text) => String(text || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  const num = (value) => {
+    const text = String(value ?? "").trim();
+    if (!text) return null;
+    const n = Number(text);
+    return Number.isFinite(n) ? Math.trunc(n) : null;
+  };
+  return {
+    id: String(v.id || "").trim(),
+    name: String(v.name || "").trim(),
+    source: String(v.source || "").trim(),
+    backend: String(v.backend || "smb"),
+    host: String(v.host || "").trim(),
+    port: num(v.port),
+    path: String(v.path || "").trim(),
+    credential_host: String(v.credential_host || "").trim(),
+    trigger: String(v.trigger || "manual"),
+    interval: num(v.interval),
+    tree: (sync.form.tree || []).filter((e) => e.path).map((e) => ({ path: e.path, included: !!e.included, dir: !!e.dir })),
+    include: lines(v.includeText),
+    exclude: lines(v.excludeText),
+    transfers: num(v.transfers),
+    max_parallel_tasks: num(v.max_parallel_tasks),
+    bandwidth_limit_mb: num(v.bandwidth_limit_mb)
+  };
+}
+
+async function refreshSyncSnapshot() {
+  if (!state.live) return;
+  try {
+    const snap = await bridge.syncSnapshot();
+    if (state.model) state.model.sync = snap;
+    const sync = syncState();
+    const tasks = snap.tasks || [];
+    if (!sync.selected || !tasks.some((t) => t.id === sync.selected)) {
+      sync.selected = tasks[0] ? tasks[0].id : null;
+    }
+    if (sync.selected && (!sync.detailId || sync.detailId !== sync.selected)) {
+      await loadSyncDetail(sync.selected);
+    }
+  } catch (err) {
+    /* 同步快照读失败不打断挂载页；下次轮询再试。 */
+  }
+}
+
+async function loadSyncDetail(id) {
+  const sync = syncState();
+  if (!state.live || !id || sync.detailLoading === id) return;
+  sync.detailLoading = id;
+  try {
+    const detail = await bridge.syncDetail(id);
+    if (sync.selected === id) {
+      sync.detail = detail;
+      sync.detailId = id;
+    }
+  } catch (err) {
+    if (sync.selected === id) sync.detail = null;
+  } finally {
+    if (sync.detailLoading === id) sync.detailLoading = null;
+  }
+}
+
+async function syncLoadBrowse() {
+  const sync = syncState();
+  const form = sync.form;
+  const source = String(form.values.source || "").trim();
+  if (!source) {
+    form.browse = { rel: "", items: [], error: "先填源目录", loading: false };
+    render();
+    return;
+  }
+  form.browse.loading = true;
+  render();
+  try {
+    const items = await bridge.syncBrowseDir(source, form.browse.rel);
+    form.browse = { rel: form.browse.rel, items, error: "", loading: false };
+  } catch (err) {
+    form.browse = { rel: form.browse.rel, items: [], error: String(err), loading: false };
+  }
+  render();
+}
+
+async function handleSyncAction(action, id) {
+  const sync = syncState();
+  if (action === "sync-new") {
+    openSyncForm(null);
+    return true;
+  }
+  if (action === "sync-form-close") {
+    closeSyncForm();
+    return true;
+  }
+  if (action === "sync-edit") {
+    const task = syncTaskOf(id || sync.selected);
+    if (task) openSyncForm(task);
+    return true;
+  }
+  if (action === "sync-tree-load") {
+    await syncLoadBrowse();
+    return true;
+  }
+  if (action === "sync-browse-up") {
+    const syncObj = syncState();
+    const rel = syncObj.form.browse.rel;
+    const parent = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+    syncObj.form.browse.rel = parent;
+    await syncLoadBrowse();
+    return true;
+  }
+  if (action === "sync-browse-enter") {
+    const syncObj = syncState();
+    syncObj.form.browse.rel = id;
+    await syncLoadBrowse();
+    return true;
+  }
+  if (action === "sync-form-submit") {
+    if (!sync.form.open || sync.form.busy) return true;
+    sync.form.busy = true;
+    sync.form.error = "";
+    render();
+    try {
+      const result = await bridge.syncSave(draftFromSyncForm());
+      sync.form.open = false;
+      sync.form.busy = false;
+      if (result.task_id) sync.selected = result.task_id;
+      sync.detail = null;
+      sync.detailId = null;
+      await refreshSyncSnapshot();
+      await loadSyncDetail(result.task_id || sync.selected);
+      if (result.warning) toast(result.warning);
+      else if ((result.conflict_groups || []).length) toast(`已保存并预检：发现 ${result.conflict_groups.length} 组大小写冲突，已加入排除`);
+      else toast("已保存并预检");
+      render();
+    } catch (err) {
+      sync.form.busy = false;
+      sync.form.error = String(err);
+      render();
+    }
+    return true;
+  }
+  if (action === "sync-delete") {
+    if (sync.pendingDelete !== id) {
+      sync.pendingDelete = id;
+      render();
+      return true;
+    }
+    sync.pendingDelete = null;
+    try {
+      await bridge.syncRemove(id);
+      sync.selected = null;
+      await refreshSyncSnapshot();
+      toast("同步任务已删除");
+    } catch (err) {
+      toast(String(err));
+    }
+    render();
+    return true;
+  }
+  if (action === "sync-run" || action === "sync-preview") {
+    const taskId = id || sync.selected;
+    const task = syncTaskOf(taskId);
+    if (!task) return true;
+    if (task.backend === "sftp" && !task.host_keys_ready) {
+      sync.hostKey = { taskId, host: task.host, keys: [], scanned: false, error: "" };
+      render();
+      return true;
+    }
+    sync.busy = true;
+    render();
+    try {
+      const report = await bridge.syncTrigger(taskId, action === "sync-preview");
+      sync.busy = false;
+      if (report.preview_required) {
+        sync.preview = { taskId, taskName: task.name || taskId, report };
+      } else {
+        toast(report.status === "success" ? "同步完成" : report.message || `同步结束：${report.status}`);
+      }
+      await refreshSyncSnapshot();
+      await loadSyncDetail(taskId);
+    } catch (err) {
+      sync.busy = false;
+      toast(String(err));
+    }
+    render();
+    return true;
+  }
+  if (action === "sync-preview-cancel") {
+    sync.preview = null;
+    render();
+    return true;
+  }
+  if (action === "sync-preview-confirm") {
+    const taskId = id || (sync.preview && sync.preview.taskId);
+    if (!taskId) return true;
+    sync.busy = true;
+    render();
+    try {
+      const report = await bridge.syncConfirm(taskId);
+      sync.preview = null;
+      sync.busy = false;
+      toast(report.status === "success" ? "同步完成" : report.message || `同步结束：${report.status}`);
+      await refreshSyncSnapshot();
+      await loadSyncDetail(taskId);
+    } catch (err) {
+      sync.busy = false;
+      toast(String(err));
+    }
+    render();
+    return true;
+  }
+  if (action === "sync-confirm") {
+    const taskId = id || sync.selected;
+    sync.busy = true;
+    render();
+    try {
+      const report = await bridge.syncConfirm(taskId);
+      sync.busy = false;
+      toast(report.status === "success" ? "同步完成" : report.message || `同步结束：${report.status}`);
+      await refreshSyncSnapshot();
+      await loadSyncDetail(taskId);
+    } catch (err) {
+      sync.busy = false;
+      toast(String(err));
+    }
+    render();
+    return true;
+  }
+  if (action === "sync-recheck") {
+    const taskId = id || sync.selected;
+    sync.busy = true;
+    render();
+    try {
+      const result = await bridge.syncRecheck(taskId);
+      sync.busy = false;
+      toast((result.conflict_groups || []).length ? `检测完成：${result.conflict_groups.length} 组大小写冲突已排除` : "检测完成：没有大小写冲突");
+      await refreshSyncSnapshot();
+      await loadSyncDetail(taskId);
+    } catch (err) {
+      sync.busy = false;
+      toast(String(err));
+    }
+    render();
+    return true;
+  }
+  if (action === "sync-scan-keys") {
+    const taskId = id || sync.selected;
+    sync.hostKey = { taskId, host: (syncTaskOf(taskId) || {}).host || "", keys: [], scanned: false, error: "" };
+    render();
+    return true;
+  }
+  if (action === "sync-hostkey-cancel") {
+    sync.hostKey = null;
+    render();
+    return true;
+  }
+  if (action === "sync-hostkey-scan") {
+    if (!sync.hostKey) return true;
+    sync.busy = true;
+    sync.hostKey.error = "";
+    render();
+    try {
+      const keys = await bridge.syncScanHostKeys(id || sync.hostKey.taskId);
+      sync.hostKey = { ...sync.hostKey, keys, scanned: true, error: keys.length ? "" : "没有取到主机公钥" };
+    } catch (err) {
+      sync.hostKey.error = String(err);
+    }
+    sync.busy = false;
+    render();
+    return true;
+  }
+  if (action === "sync-hostkey-confirm") {
+    if (!sync.hostKey) return true;
+    sync.busy = true;
+    render();
+    try {
+      const lines = (sync.hostKey.keys || []).map((k) => k.line);
+      await bridge.syncConfirmHostKeys(id || sync.hostKey.taskId, lines);
+      sync.hostKey = null;
+      sync.busy = false;
+      toast("主机指纹已确认");
+      await refreshSyncSnapshot();
+    } catch (err) {
+      sync.busy = false;
+      sync.hostKey.error = String(err);
+    }
+    render();
+    return true;
+  }
+  return false;
+}
+
+function syncSelectOnClick(target) {
+  const row = target.closest && target.closest("[data-sync-id]");
+  if (!row) return false;
+  const sync = syncState();
+  const id = row.dataset.syncId;
+  if (!id) return false;
+  sync.selected = id;
+  sync.detail = null;
+  sync.detailId = null;
+  loadSyncDetail(id).then(() => render());
+  render();
+  return true;
+}
+
+/* 勾选树的白名单语义：最长匹配的祖先/自身条目生效；祖先目录勾中时后代默认纳入，
+   显式取消的子项压过祖先。 */
+function syncPathIncluded(tree, path) {
+  const clean = String(path).replace(/^\/+|\/+$/g, "");
+  let best = null;
+  let bestLen = -1;
+  for (const entry of tree || []) {
+    const entryPath = String(entry.path || "").replace(/^\/+|\/+$/g, "");
+    const exact = entryPath === clean;
+    const ancestor = entryPath === "" ? clean !== "" : clean.startsWith(entryPath + "/");
+    if (!exact && !ancestor) continue;
+    if (!exact && entry.dir === false) continue;
+    if (entryPath.length > bestLen) {
+      bestLen = entryPath.length;
+      best = entry;
+    }
+  }
+  return best ? !!best.included : false;
+}
+
+function syncTogglePath(path, dir) {
+  const sync = syncState();
+  const form = sync.form;
+  const clean = String(path).replace(/^\/+|\/+$/g, "");
+  const key = clean || "/";
+  const now = syncPathIncluded(form.tree, path);
+  const next = form.tree.filter((entry) => entry.path !== key);
+  next.push({ path: key, included: !now, dir: Boolean(dir) });
+  form.tree = next;
+  form.error = "";
+}
+
+document.addEventListener(
+  "click",
+  (event) => {
+    const pick = event.target.closest && event.target.closest("[data-act='sync-tree-toggle']");
+    if (!pick) return;
+    const sync = syncState();
+    if (!sync.form.open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    syncTogglePath(pick.dataset.id, pick.dataset.dir === "1");
+    render();
+  },
+  true
+);
+
+document.addEventListener(
+  "click",
+  (event) => {
+    const enter = event.target.closest && event.target.closest("[data-act='sync-browse-enter']");
+    if (!enter) return;
+    const sync = syncState();
+    if (!sync.form.open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    sync.form.browse.rel = enter.dataset.id;
+    syncLoadBrowse();
+  },
+  true
+);
+
+document.addEventListener("input", (event) => {
+  const field = event.target.closest && event.target.closest("[data-sync-field]");
+  if (!field || !state.sync || !state.sync.form.open) return;
+  state.sync.form.values[field.dataset.syncField] = field.value;
+});
+
+document.addEventListener("change", (event) => {
+  const box = event.target.closest && event.target.closest("[data-sync-tree-check]");
+  if (!box || !state.sync || !state.sync.form.open) return;
+  const sync = syncState();
+  const entry = sync.form.tree.find((item) => item.path === box.dataset.syncTreeCheck);
+  syncTogglePath(box.dataset.syncTreeCheck, entry ? entry.dir : true);
+  render();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  const sync = syncState();
+  if (sync.preview) {
+    event.preventDefault();
+    sync.preview = null;
+    render();
+    return;
+  }
+  if (sync.hostKey) {
+    event.preventDefault();
+    sync.hostKey = null;
+    render();
+    return;
+  }
+  if (sync.form.open) {
+    event.preventDefault();
+    closeSyncForm();
+  }
+});

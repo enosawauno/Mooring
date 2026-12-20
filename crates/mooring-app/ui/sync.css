@@ -1,0 +1,331 @@
+/* 同步任务界面。颜色一律取 theme.css 的变量，不写色值字面量。 */
+
+.sync-head-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 0 12px;
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.sync-head-bar .btn {
+  margin-left: auto;
+}
+
+.sync-limits {
+  color: var(--text-faint);
+  font-size: var(--text-small);
+}
+
+.sync-row .sync-progress-text {
+  margin-top: 2px;
+  color: var(--text-faint);
+}
+
+.sync-detail .detail-title {
+  margin-bottom: 4px;
+}
+
+.sync-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sync-progress-card {
+  margin: 14px 0;
+  padding: 14px;
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  border: var(--hairline) solid var(--border-subtle);
+}
+
+.sync-progress-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.sync-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--track-grey);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.sync-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-green);
+  transition: width var(--motion-fade) var(--ease);
+}
+
+.sync-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: var(--text-small);
+  color: var(--text-tertiary);
+}
+
+.sync-block {
+  margin-top: 16px;
+}
+
+.sync-block .events-head {
+  margin-bottom: 8px;
+}
+
+.sync-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  margin-bottom: 6px;
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.sync-table {
+  width: 100%;
+}
+
+.sync-table th,
+.sync-table td {
+  padding: 6px 8px;
+  font-size: var(--text-small);
+  border-bottom: var(--hairline) solid var(--border-subtle);
+}
+
+.sync-form-panel {
+  width: min(760px, calc(100vw - 80px));
+  max-height: calc(100vh - 80px);
+  display: flex;
+  flex-direction: column;
+}
+
+.sync-form-body {
+  overflow: auto;
+  padding: 0 24px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sync-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 16px;
+}
+
+.sync-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.sync-field input,
+.sync-field select,
+.sync-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--button-grey);
+  color: var(--text-primary);
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  padding: 8px 10px;
+  font: inherit;
+  outline: none;
+}
+
+.sync-field input:focus,
+.sync-field select:focus,
+.sync-field textarea:focus {
+  border-color: var(--border-glow);
+}
+
+.sync-field textarea {
+  resize: vertical;
+  font-family: var(--font-numeric);
+  font-size: var(--text-small);
+}
+
+.sync-tree-block {
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  padding: 12px;
+  background: var(--surface-raised);
+}
+
+.sync-tree-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.sync-browse-cur {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--text-small);
+  color: var(--text-tertiary);
+  margin-bottom: 8px;
+}
+
+.sync-tree-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.sync-tree-list,
+.sync-browse-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sync-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.sync-tree-row em,
+.sync-browse-pick em {
+  margin-left: auto;
+  font-style: normal;
+  color: var(--text-faint);
+  font-size: var(--text-micro);
+}
+
+.sync-browse-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sync-browse-pick {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-small);
+  padding: 4px 6px;
+  border-radius: var(--radius-control);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sync-browse-pick:hover {
+  background: var(--surface-hover);
+}
+
+.sync-browse-enter {
+  background: none;
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  color: var(--text-tertiary);
+  font-size: var(--text-micro);
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.sync-browse-enter:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.sync-form-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 24px 20px;
+}
+
+.sync-preview-panel {
+  width: min(460px, calc(100vw - 80px));
+}
+
+.sync-preview-body {
+  padding: 4px 24px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sync-preview-lead {
+  font-size: var(--text-body);
+  color: var(--text-secondary);
+  line-height: 1.5;
+  margin: 0;
+}
+
+.sync-preview-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.sync-preview-stats > div {
+  padding: 12px;
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-small);
+  color: var(--text-faint);
+}
+
+.sync-preview-stats b {
+  font-size: var(--text-title);
+  color: var(--text-primary);
+  font-family: var(--font-numeric);
+}
+
+.sync-key-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sync-key-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.sync-key-row code {
+  font-family: var(--font-numeric);
+  color: var(--text-primary);
+  word-break: break-all;
+}

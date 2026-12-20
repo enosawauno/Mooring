@@ -282,3 +282,166 @@ pub struct FeedbackDraftInput {
     pub text: String,
     pub include_logs: bool,
 }
+
+/// 界面提交的同步任务表单。`port`/`interval`/`transfers` 为空表示用默认值。
+#[derive(Debug, Clone, Deserialize)]
+pub struct SyncTaskDraft {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    pub source: String,
+    pub backend: String,
+    pub host: String,
+    #[serde(default)]
+    pub port: Option<u16>,
+    pub path: String,
+    #[serde(default)]
+    pub credential_host: String,
+    #[serde(default)]
+    pub trigger: String,
+    #[serde(default)]
+    pub interval: Option<u64>,
+    #[serde(default)]
+    pub tree: Vec<SyncTreeDraft>,
+    #[serde(default)]
+    pub include: Vec<String>,
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    #[serde(default)]
+    pub transfers: Option<u8>,
+    #[serde(default)]
+    pub max_parallel_tasks: Option<usize>,
+    #[serde(default)]
+    pub bandwidth_limit_mb: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SyncTreeDraft {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub included: bool,
+    #[serde(default)]
+    pub dir: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncTreeView {
+    pub path: String,
+    pub included: bool,
+    pub dir: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncFailureView {
+    pub path: String,
+    pub reason: String,
+    pub at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncProgressView {
+    pub state: String,
+    pub message: String,
+    pub at_ms: u64,
+    pub bytes: u64,
+    pub total_bytes: u64,
+    pub speed: f64,
+    pub transfers: u64,
+    pub total_transfers: u64,
+    pub errors: u64,
+    pub eta_secs: Option<u64>,
+    pub failures: Vec<SyncFailureView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncTaskView {
+    pub id: String,
+    pub name: String,
+    pub source: String,
+    pub backend: String,
+    pub host: String,
+    pub port: u16,
+    pub path: String,
+    pub credential_host: String,
+    pub trigger: String,
+    pub interval: Option<u64>,
+    pub tree: Vec<SyncTreeView>,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    pub transfers: u8,
+    pub mode: String,
+    pub host_keys_ready: bool,
+    pub progress: Option<SyncProgressView>,
+    pub realtime_unavailable: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SyncSnapshotView {
+    pub tasks: Vec<SyncTaskView>,
+    pub max_parallel_tasks: usize,
+    pub bandwidth_limit_mb: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncHistoryRow {
+    pub run_id: u64,
+    pub at_ms: u64,
+    pub result: String,
+    pub bytes: u64,
+    pub files: u64,
+    pub failures: u64,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncLogRow {
+    pub run_id: u64,
+    pub at_ms: u64,
+    pub kind: String,
+    pub path: Option<String>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SyncDetailView {
+    pub history: Vec<SyncHistoryRow>,
+    pub logs: Vec<SyncLogRow>,
+    pub conflict_groups: Vec<Vec<String>>,
+    pub skipped_dirs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SyncRunReportView {
+    pub status: String,
+    pub attempts: u32,
+    pub bytes: u64,
+    pub files: u64,
+    pub failures: Vec<SyncFailureView>,
+    pub message: String,
+    pub preview_required: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SyncSaveResult {
+    pub warning: Option<String>,
+    pub conflict_groups: Vec<Vec<String>>,
+    pub skipped_dirs: Vec<String>,
+    pub task_id: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncHostKeyView {
+    pub key_type: String,
+    pub key: String,
+    pub fingerprint: String,
+    pub line: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncDirEntryView {
+    pub name: String,
+    pub path: String,
+    pub dir: bool,
+}

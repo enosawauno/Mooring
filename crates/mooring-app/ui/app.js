@@ -35,6 +35,18 @@ const state = {
   /* 删除是两下：第一下把按钮换成「确认删除」，四秒不动就复位。
      不做成弹窗，是因为这一排已经够长，再盖一层反而挡住要看的信息。 */
   pendingDelete: null,
+  /* 同步任务界面：卡片/详情、表单、首次预演确认与 SFTP 指纹确认的浮层状态。 */
+  sync: {
+    selected: null,
+    detail: null,
+    detailId: null,
+    detailLoading: null,
+    form: { open: false, editingId: null, values: null, tree: [], browse: { rel: "", items: [], error: "", loading: false }, error: "", busy: false },
+    preview: null,
+    hostKey: null,
+    busy: false,
+    pendingDelete: null
+  },
   /* 锁屏。phase: open（已进入）/ setup / confirm / unlock / recover（输恢复码）
      / recovery（展示刚生成的恢复码）。
      saved 与 phase 分开记：saved 是「设过没有、几位」，设置页据它决定显示什么，
@@ -133,7 +145,8 @@ function shellSignature(model) {
     windowControls: state.windowControls,
     lock: state.lock.phase,
     feedback: state.feedback.open,
-    add: state.add.open
+    add: state.add.open,
+    syncOverlay: !!(state.sync && (state.sync.form.open || state.sync.preview || state.sync.hostKey))
   });
 }
 
@@ -161,6 +174,7 @@ function patchSideNav(win, model) {
 function patchContent(el) {
   if (state.stage !== "main" || state.lock.phase !== "open") return false;
   if (state.add.open || state.feedback.open) return false;
+  if (state.sync && (state.sync.form.open || state.sync.preview || state.sync.hostKey)) return false;
   if (state.view === "add" || state.view === "password") return false;
   const win = el.querySelector(".win");
   const section = win && win.querySelector(".content");
@@ -246,7 +260,34 @@ function signatureOf(model) {
       // 不需要重绘；一重绘，0.4s 的过渡就被掐断。
     });
   }
+  if (state.sync && (state.sync.form.open || state.sync.preview || state.sync.hostKey)) {
+    return JSON.stringify({
+      view: state.view,
+      stage: state.stage,
+      syncForm: state.sync.form.open,
+      syncBusy: state.sync.form.busy || state.sync.busy,
+      syncPreview: !!state.sync.preview,
+      syncHostKey: !!state.sync.hostKey,
+      syncHostKeyScanned: state.sync.hostKey ? state.sync.hostKey.scanned : false
+    });
+  }
+  const syncSig =
+    state.view === "sync" && model.sync
+      ? model.sync.tasks.map((t) => [
+          t.id,
+          t.backend,
+          t.host,
+          t.path,
+          t.trigger,
+          t.host_keys_ready,
+          t.realtime_unavailable,
+          t.progress ? [t.progress.state, t.progress.bytes, t.progress.total_bytes, t.progress.at_ms, t.progress.failures.length] : null
+        ])
+      : "";
   return JSON.stringify({
+    sync: syncSig,
+    syncSelected: state.sync ? state.sync.selected : null,
+    syncDetail: state.sync && state.sync.detail ? [state.sync.detail.history.length, state.sync.detail.logs.length, state.sync.detail.conflict_groups.length] : null,
     degraded: model.degraded,
     view: state.view,
     stage: state.stage,
@@ -327,6 +368,10 @@ async function pull() {
   state.model.login = state.login;
   if (!state.live) {
     state.model.notify = state.notify;
+  }
+  if (state.live && state.view === "sync") {
+    await refreshSyncSnapshot();
+    state.model.syncSelected = state.sync.selected;
   }
 
   if (signatureOf(state.model) !== state.signature) render();
@@ -1426,6 +1471,14 @@ document.addEventListener("pointerdown", (event) => {
 });
 
 async function dispatch(action, id) {
+  if (action.startsWith("sync-")) {
+    if (!state.live) {
+      toast("演示数据不支持同步操作");
+      return;
+    }
+    await handleSyncAction(action, id);
+    return;
+  }
   if (action === "lock-edit") {
     state.lock.editing = true;
     state.lock.error = "";
@@ -1962,6 +2015,11 @@ document.addEventListener("click", (event) => {
       loadFeedback();
       return;
     }
+    if (state.view === "sync" && state.live) {
+      render();
+      refreshSyncSnapshot().then(() => render());
+      return;
+    }
     render();
     return;
   }
@@ -1998,6 +2056,12 @@ document.addEventListener("click", (event) => {
   if (rowAct) {
     const box = rowAct.querySelector(".switch input");
     if (box) box.click();
+    return;
+  }
+
+  const syncRow = event.target.closest("[data-sync-id]");
+  if (syncRow) {
+    syncSelectOnClick(event.target);
     return;
   }
 

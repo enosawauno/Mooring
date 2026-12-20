@@ -1162,6 +1162,7 @@ function feedbackOverlayHTML() {
 function viewHTML(view, model) {
   const render = {
     shares: sharesView,
+    sync: syncView,
     doctor: doctorView,
     settings: settingsView,
     about: aboutView
@@ -1176,6 +1177,7 @@ function windowHTML(model, view) {
      只是把文字往右推一截。字数放得开，名字也就敢写全——四个字比两个字少猜。 */
   const nav = [
     ["shares", "共享挂载", needs || ""],
+    ["sync", "同步", ""],
     ["doctor", "连接诊断", ""],
     ["settings", "设置", ""],
     ["about", "关于", ""]
@@ -1260,5 +1262,6 @@ function windowHTML(model, view) {
       </div>
       ${addOverlayHTML()}
       ${feedbackOverlayHTML()}
+      ${typeof syncOverlayHTML === "function" ? syncOverlayHTML() : ""}
     </div>`;
 }

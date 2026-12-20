@@ -312,7 +312,17 @@ fn main() {
             commands::check_screen_lock,
             commands::reset_screen_lock,
             commands::save_recovery_file,
-            commands::clear_screen_lock
+            commands::clear_screen_lock,
+            commands::sync_snapshot,
+            commands::sync_detail,
+            commands::sync_save,
+            commands::sync_remove,
+            commands::sync_trigger,
+            commands::sync_confirm,
+            commands::sync_recheck,
+            commands::sync_scan_host_keys,
+            commands::sync_confirm_host_keys,
+            commands::sync_browse_dir
         ])
         .setup(move |app| {
             // 只在菜单栏里待着，不进 Dock / 任务栏：挂载工具常驻，不该占一个图标位。
@@ -331,6 +341,11 @@ fn main() {
             // 通知在后台线程里看状态：窗口关着也照样报掉线。
             let host = Arc::clone(app.state::<Arc<Host>>().inner());
             notify::spawn(host, app.handle().clone());
+
+            // 同步任务的触发循环：定时/实时/目录监听在后台跑，不依赖窗口打开。
+            let sync_host = Arc::clone(app.state::<Arc<Host>>().inner());
+            sync_host.set_sync_resources(app.path().resource_dir().ok());
+            sync_host.start_sync_worker();
 
             // 上次没送出去的反馈，等界面起来几秒后补传一次。失败就留着，下次启动再试。
             let recover_host = Arc::clone(app.state::<Arc<Host>>().inner());

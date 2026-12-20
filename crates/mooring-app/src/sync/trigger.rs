@@ -135,10 +135,6 @@ impl TriggerScheduler {
         self.tasks = next;
     }
 
-    pub fn trigger_of(&self, task_id: &str) -> Option<SyncTrigger> {
-        self.tasks.get(task_id).map(|state| state.trigger)
-    }
-
     pub fn is_running(&self, task_id: &str) -> bool {
         self.tasks.get(task_id).is_some_and(|state| state.running)
     }

@@ -217,6 +217,46 @@ const bridge = {
 
   async windowResize(direction) {
     return TAURI.core.invoke("window_resize", { direction });
+  },
+
+  async syncSnapshot() {
+    return TAURI.core.invoke("sync_snapshot");
+  },
+
+  async syncDetail(id) {
+    return TAURI.core.invoke("sync_detail", { id });
+  },
+
+  async syncSave(draft) {
+    return TAURI.core.invoke("sync_save", { draft });
+  },
+
+  async syncRemove(id) {
+    return TAURI.core.invoke("sync_remove", { id });
+  },
+
+  async syncTrigger(id, previewOnly) {
+    return TAURI.core.invoke("sync_trigger", { id, previewOnly: Boolean(previewOnly) });
+  },
+
+  async syncConfirm(id) {
+    return TAURI.core.invoke("sync_confirm", { id });
+  },
+
+  async syncRecheck(id) {
+    return TAURI.core.invoke("sync_recheck", { id });
+  },
+
+  async syncScanHostKeys(id) {
+    return TAURI.core.invoke("sync_scan_host_keys", { id });
+  },
+
+  async syncConfirmHostKeys(id, lines) {
+    return TAURI.core.invoke("sync_confirm_host_keys", { id, lines });
+  },
+
+  async syncBrowseDir(source, rel) {
+    return TAURI.core.invoke("sync_browse_dir", { source, rel: rel || "" });
   }
 };
 
