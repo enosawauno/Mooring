@@ -455,3 +455,33 @@ pub struct SyncCredentialHintView {
     pub user: String,
     pub has_password: bool,
 }
+
+/// 远端目录浏览请求：使用表单当前填写但尚未保存的连接信息与凭据。
+#[derive(Debug, Clone, Deserialize)]
+pub struct SyncRemoteBrowseDraft {
+    pub backend: String,
+    pub host: String,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub credential_host: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncRemoteEntryView {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncRemoteDirsView {
+    pub path: String,
+    pub parent: Option<String>,
+    pub entries: Vec<SyncRemoteEntryView>,
+}

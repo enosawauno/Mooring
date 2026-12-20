@@ -326,6 +326,7 @@ fn main() {
             commands::sync_confirm_host_keys,
             commands::sync_browse_dir,
             commands::sync_credential_hint,
+            commands::sync_browse_remote,
             commands::pick_sync_source_folder
         ])
         .setup(move |app| {

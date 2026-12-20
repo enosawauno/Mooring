@@ -199,8 +199,11 @@ pub fn stored_host_keys(state_dir: &Path, task: &SyncTask) -> Option<PathBuf> {
 
 /// 取一条内联公钥条目（`"algo base64"`）给 rclone 的 `host_keys` 参数用。
 /// 优先 ed25519（与实测指纹一致），没有就退回第一条合法条目。
-pub fn confirmed_key_entry(state_dir: &Path, task: &SyncTask) -> Option<String> {
-    let path = stored_host_keys(state_dir, task)?;
+pub fn confirmed_key_entry_for(state_dir: &Path, host: &str, port: u16) -> Option<String> {
+    let path = host_keys_path(state_dir, host, port);
+    if !path.is_file() {
+        return None;
+    }
     let text = std::fs::read_to_string(path).ok()?;
     let mut fallback = None;
     for line in text.lines() {

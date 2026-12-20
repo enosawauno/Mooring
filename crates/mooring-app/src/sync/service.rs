@@ -29,6 +29,7 @@ use super::precheck;
 use super::reachability::HostReachability;
 use super::rc::RcClient;
 use super::record::{now_ms, read_engine_record};
+use super::remote_browse;
 use super::runner::{run_task, RunStatus, TaskRunRequest};
 use super::sftp_keys;
 use super::trigger::{
@@ -38,8 +39,8 @@ use super::trigger::{
 
 use crate::dto::{
     SyncDetailView, SyncDirEntryView, SyncFailureView, SyncHistoryRow, SyncHostKeyView,
-    SyncLogRow, SyncProgressView, SyncRunReportView, SyncSaveResult, SyncSnapshotView,
-    SyncTaskDraft, SyncTaskView, SyncTreeView,
+    SyncLogRow, SyncProgressView, SyncRemoteBrowseDraft, SyncRemoteDirsView, SyncRunReportView,
+    SyncSaveResult, SyncSnapshotView, SyncTaskDraft, SyncTaskView, SyncTreeView,
 };
 
 /// 凭据查表：按主机名取 `(用户名, 明文密码)`。由宿主包进 Vault，同步层不碰加密文件。
@@ -291,6 +292,16 @@ impl SyncService {
     pub fn reorder_tasks(&self, ids: &[String]) -> Result<(), String> {
         crate::config_write::sync_reorder(&self.config_path, ids)?;
         self.refresh_tasks()
+    }
+
+    /// 列出远端目录供表单点选。凭据只在内存里用：优先表单填的值，缺的从 Vault 取；
+    /// 密码先 obscure 再拼连接串，不落盘、不写配置。
+    pub fn browse_remote(
+        &self,
+        draft: &SyncRemoteBrowseDraft,
+    ) -> Result<SyncRemoteDirsView, String> {
+        let rclone = self.rclone_path()?;
+        remote_browse::browse_remote(draft, &self.state_dir, &rclone, &*self.creds)
     }
 
     fn precheck_task_inner(&self, task: &SyncTask) -> Result<CaseScan, String> {

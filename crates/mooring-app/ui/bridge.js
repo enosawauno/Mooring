@@ -263,6 +263,10 @@ const bridge = {
     return TAURI.core.invoke("sync_browse_dir", { source, rel: rel || "" });
   },
 
+  async syncBrowseRemote(draft) {
+    return TAURI.core.invoke("sync_browse_remote", { draft });
+  },
+
   async syncCredentialHint(hostName) {
     return TAURI.core.invoke("sync_credential_hint", { hostName });
   },

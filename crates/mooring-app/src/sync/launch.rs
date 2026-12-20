@@ -142,47 +142,61 @@ pub fn connection_string(
     state_dir: &Path,
     auth: &RemoteAuth,
 ) -> Result<String, String> {
-    if task.path.chars().any(char::is_control) {
+    connection_string_for(
+        task.backend,
+        &task.host,
+        task.port,
+        &task.path,
+        state_dir,
+        auth,
+    )
+}
+
+/// 与 `connection_string` 相同，但不要求构造完整 `SyncTask`；供远端目录浏览等轻量调用使用。
+pub fn connection_string_for(
+    backend: SyncBackend,
+    host: &str,
+    port: u16,
+    path: &str,
+    state_dir: &Path,
+    auth: &RemoteAuth,
+) -> Result<String, String> {
+    if path.chars().any(char::is_control) {
         return Err("同步目标路径含控制字符".to_string());
     }
     let user = quote_field(&auth.username)?;
     let password = quote_field(&auth.obscured_password)?;
-    let encoding = quote_field(mooring_cli::sync::backend_encoding(task.backend))?;
+    let encoding = quote_field(mooring_cli::sync::backend_encoding(backend))?;
 
     let mut params: Vec<String> = Vec::new();
-    match task.backend {
+    match backend {
         SyncBackend::Smb => {
-            params.push(format!("host={}", quote_field(&task.host)?));
-            params.push(format!("port={}", task.port));
+            params.push(format!("host={}", quote_field(host)?));
+            params.push(format!("port={port}"));
         }
         SyncBackend::Webdav => {
             params.push(format!(
                 "url={}",
-                quote_field(&format!("https://{}:{}", task.host, task.port))?
+                quote_field(&format!("https://{host}:{port}"))?
             ));
             params.push("vendor=other".to_string());
         }
         SyncBackend::Sftp => {
-            let keys = super::sftp_keys::confirmed_key_entry(state_dir, task)
+            let keys = super::sftp_keys::confirmed_key_entry_for(state_dir, host, port)
                 .ok_or_else(|| "SFTP 任务还没有确认主机指纹".to_string())?;
-            params.push(format!("host={}", quote_field(&task.host)?));
-            params.push(format!("port={}", task.port));
+            params.push(format!("host={}", quote_field(host)?));
+            params.push(format!("port={port}"));
             params.push(format!("user={user}"));
             params.push(format!("pass={password}"));
             params.push(format!("encoding={encoding}"));
             params.push(format!("host_keys={}", quote_field(&keys)?));
-            return Ok(format!(":sftp,{}:{}", params.join(","), task.path));
+            return Ok(format!(":sftp,{}:{}", params.join(","), path));
         }
     }
     params.push(format!("user={user}"));
     params.push(format!("pass={password}"));
     params.push(format!("encoding={encoding}"));
-    Ok(format!(
-        ":{},{}:{}",
-        task.backend.as_str(),
-        params.join(","),
-        task.path
-    ))
+    Ok(format!(":{},{}:{}", backend.as_str(), params.join(","), path))
 }
 
 /// rclone 引擎启动参数：`rcd` 子命令提供 RC API（`rcd` 不接受 `--rc`），

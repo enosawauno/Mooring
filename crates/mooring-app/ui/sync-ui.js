@@ -11,6 +11,7 @@ function syncState() {
       form: { open: false, editingId: null, step: 1, values: null, tree: [], browse: { rel: "", items: [], error: "", loading: false }, error: "", busy: false },
       preview: null,
       hostKey: null,
+      remoteBrowse: null,
       busy: false,
       pendingDelete: null
     };
@@ -319,7 +320,12 @@ function syncFormOverlayHTML() {
       </div>
       <div class="sync-field">
         <label>NAS 远端路径${req(true)}</label>
-        <input class="sync-input" data-sync-field="path" type="text" value="${esc(v.path ?? "")}" placeholder="${esc(syncRemotePathHint(v.backend))}" spellcheck="false" autocomplete="off">
+        <div class="sync-path-wrap">
+          <input class="sync-input" data-sync-field="path" type="text" value="${esc(v.path ?? "")}" placeholder="${esc(syncRemotePathHint(v.backend))}" spellcheck="false" autocomplete="off">
+          <button type="button" class="sync-path-pick" data-act="sync-browse-remote" title="浏览远端目录" aria-label="浏览远端目录">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M1.75 4.25A1.25 1.25 0 0 1 3 3h3l1.3 1.5H13A1.25 1.25 0 0 1 14.25 5.75v5.5A1.25 1.25 0 0 1 13 12.5H3a1.25 1.25 0 0 1-1.25-1.25v-7Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
         <span class="sync-field-hint" data-sync-path-hint>${esc(syncRemotePathHint(v.backend))}</span>
       </div>
     </div>
@@ -442,8 +448,80 @@ function syncHostKeyOverlayHTML() {
   </div>`;
 }
 
+function syncRemoteDraft() {
+  const d = draftFromSyncForm();
+  return {
+    backend: d.backend,
+    host: d.host,
+    port: d.port,
+    credential_host: d.credential_host,
+    username: d.username,
+    password: d.password,
+    path: d.path
+  };
+}
+
+async function syncLoadRemoteDir(path) {
+  const sync = syncState();
+  const browse = sync.remoteBrowse;
+  if (!browse) return;
+  browse.loading = true;
+  browse.error = "";
+  const draft = { ...browse.draft, path: path || "" };
+  browse.draft = draft;
+  render();
+  try {
+    const view = await bridge.syncBrowseRemote(draft);
+    if (!sync.remoteBrowse) return;
+    sync.remoteBrowse.view = view;
+    sync.remoteBrowse.loading = false;
+  } catch (err) {
+    if (!sync.remoteBrowse) return;
+    sync.remoteBrowse.view = null;
+    sync.remoteBrowse.loading = false;
+    sync.remoteBrowse.error = String(err);
+  }
+  render();
+}
+
+/* 远端目录选择：列表由 rclone 按协议返回，path 是各协议可直接填写的最终形态。 */
+function syncRemoteBrowseOverlayHTML() {
+  const sync = syncState();
+  const browse = sync.remoteBrowse;
+  if (!browse) return "";
+  const view = browse.view;
+  const backend = browse.draft.backend;
+  const current = view ? view.path : String(browse.draft.path || "");
+  const entries = (view && view.entries) || [];
+  const canChoose = Boolean(view) && !browse.loading && !browse.error && !(backend === "smb" && !current);
+  const hasParent = Boolean(view) && view.parent !== null && view.parent !== undefined;
+  return `<div class="overlay">
+    <div class="add-panel sync-preview-panel" role="dialog" aria-modal="true" aria-label="选择远端目录">
+      <div class="add-head"><span class="add-title">选择远端目录</span>
+        <button class="fb-close" data-act="sync-remote-cancel" aria-label="关闭"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+      <div class="sync-preview-body">
+        <div class="sync-remote-bar">
+          <span class="sync-remote-current" title="${esc(current || "共享根目录")}">${esc(current || "共享根目录")}</span>
+          <button class="btn" data-act="sync-remote-root" ${sync.form.busy ? "disabled" : ""}>根目录</button>
+          ${hasParent ? `<button class="btn" data-act="sync-remote-up" ${sync.form.busy ? "disabled" : ""}>上一级</button>` : ""}
+        </div>
+        ${browse.error ? `<div class="detail-note s-snagged">${esc(browse.error)}</div>` : ""}
+        ${browse.loading
+          ? `<p class="sync-preview-lead">正在读取远端目录…</p>`
+          : entries.length
+            ? `<div class="sync-remote-list">${entries.map((item) => `<button class="sync-remote-item" data-act="sync-remote-enter" data-id="${esc(item.path)}"><span>${esc(item.name)}</span><em>进入</em></button>`).join("")}</div>`
+            : browse.error ? "" : `<p class="sync-preview-lead">这个目录下没有子目录</p>`}
+      </div>
+      <div class="add-foot">
+        <button class="btn" data-act="sync-remote-cancel">取消</button>
+        <button class="btn primary" data-act="sync-remote-choose" ${canChoose ? "" : "disabled"}>选择此目录</button>
+      </div>
+    </div>
+  </div>`;
+}
+
 function syncOverlayHTML() {
-  return `${syncFormOverlayHTML()}${syncPreviewOverlayHTML()}${syncHostKeyOverlayHTML()}`;
+  return `${syncFormOverlayHTML()}${syncRemoteBrowseOverlayHTML()}${syncPreviewOverlayHTML()}${syncHostKeyOverlayHTML()}`;
 }
 
 function emptySyncDraft() {
@@ -697,6 +775,46 @@ async function handleSyncAction(action, id) {
     if (!sync.form.open || sync.form.busy) return true;
     sync.form.error = "";
     sync.form.step = Math.max(1, (sync.form.step || 1) - 1);
+    render();
+    return true;
+  }
+  if (action === "sync-browse-remote") {
+    if (!sync.form.open || sync.form.busy) return true;
+    const draft = syncRemoteDraft();
+    sync.remoteBrowse = { draft, view: null, loading: true, error: "" };
+    render();
+    await syncLoadRemoteDir(draft.path);
+    return true;
+  }
+  if (action === "sync-remote-cancel") {
+    sync.remoteBrowse = null;
+    render();
+    return true;
+  }
+  if (action === "sync-remote-root") {
+    if (!sync.remoteBrowse) return true;
+    await syncLoadRemoteDir(sync.remoteBrowse.draft.backend === "smb" ? "" : "/");
+    return true;
+  }
+  if (action === "sync-remote-up") {
+    if (!sync.remoteBrowse || !sync.remoteBrowse.view) return true;
+    const parent = sync.remoteBrowse.view.parent;
+    if (parent === null || parent === undefined) return true;
+    await syncLoadRemoteDir(parent);
+    return true;
+  }
+  if (action === "sync-remote-enter") {
+    if (!sync.remoteBrowse) return true;
+    await syncLoadRemoteDir(id || "");
+    return true;
+  }
+  if (action === "sync-remote-choose") {
+    if (!sync.remoteBrowse || !sync.remoteBrowse.view) return true;
+    const path = sync.remoteBrowse.view.path;
+    if (sync.remoteBrowse.draft.backend === "smb" && !path) return true;
+    sync.form.values.path = path;
+    sync.remoteBrowse = null;
+    sync.form.error = "";
     render();
     return true;
   }
@@ -1171,6 +1289,12 @@ document.addEventListener("keydown", (event) => {
   if (document.querySelector(".sync-select.open")) {
     event.preventDefault();
     closeSyncSelects();
+    return;
+  }
+  if (sync.remoteBrowse) {
+    event.preventDefault();
+    sync.remoteBrowse = null;
+    render();
     return;
   }
   if (sync.preview) {

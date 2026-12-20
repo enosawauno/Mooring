@@ -709,3 +709,79 @@
   background: var(--border-strong);
   background-clip: content-box;
 }
+
+.sync-remote-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sync-remote-current {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  border: var(--hairline) solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-numeric);
+  font-size: var(--text-small);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-remote-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+
+.sync-remote-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sync-remote-item span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-remote-item em {
+  flex: none;
+  font-style: normal;
+  font-size: var(--text-small);
+  color: var(--text-faint);
+}
+
+.sync-remote-item:hover {
+  background: var(--surface-hover);
+}
+
+.sync-remote-item:hover em {
+  color: var(--text-secondary);
+}
+
+.sync-remote-item:focus-visible {
+  outline: 2px solid var(--border-glow);
+  outline-offset: 1px;
+}

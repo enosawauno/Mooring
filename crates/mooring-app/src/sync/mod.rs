@@ -11,6 +11,7 @@ pub mod precheck;
 pub mod rc;
 pub mod reachability;
 pub mod record;
+pub mod remote_browse;
 pub mod retry;
 pub mod runner;
 pub mod service;
@@ -36,3 +37,7 @@ mod sftp_keys_test;
 #[cfg(test)]
 #[path = "tests/launch_cache.rs"]
 mod launch_cache_test;
+
+#[cfg(test)]
+#[path = "tests/remote_browse.rs"]
+mod remote_browse_test;

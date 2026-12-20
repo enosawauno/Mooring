@@ -96,6 +96,13 @@ impl Host {
         self.sync.reorder_tasks(ids)
     }
 
+    pub fn sync_browse_remote(
+        &self,
+        draft: &crate::dto::SyncRemoteBrowseDraft,
+    ) -> Result<crate::dto::SyncRemoteDirsView, String> {
+        self.sync.browse_remote(draft)
+    }
+
     pub fn sync_trigger(
         &self,
         task_id: &str,

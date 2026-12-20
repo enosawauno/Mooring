@@ -49,6 +49,18 @@ pub fn sync_reorder(host: State<'_, Arc<Host>>, ids: Vec<String>) -> Result<(), 
     host.sync_reorder(&ids)
 }
 
+/// 按表单当前连接信息列出远端目录，供点选 NAS 远端路径（凭据只在本次调用内存里使用）。
+#[tauri::command]
+pub async fn sync_browse_remote(
+    host: State<'_, Arc<Host>>,
+    draft: crate::dto::SyncRemoteBrowseDraft,
+) -> Result<crate::dto::SyncRemoteDirsView, String> {
+    let host = Arc::clone(host.inner());
+    tauri::async_runtime::spawn_blocking(move || host.sync_browse_remote(&draft))
+        .await
+        .map_err(|err| format!("读取远端目录失败：{err}"))?
+}
+
 #[tauri::command]
 pub async fn sync_trigger(
     host: State<'_, Arc<Host>>,
