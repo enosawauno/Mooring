@@ -304,7 +304,7 @@ fn reclaim_kills_only_an_engine_with_matching_identity() {
     assert!(outcome.removed_record);
     assert_eq!(outcome.killed_engine, Some(22));
     assert_eq!(*kills.borrow(), vec![22]);
-    assert!(!ht.exists());
+    assert!(ht.exists(), "回收不能删掉本次刚写的 htpasswd");
     assert!(read_engine_record(&dir).is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -360,6 +360,45 @@ fn guard_reaps_engine_and_htpasswd_on_stdin_eof() {
     let engine_log = std::fs::read_to_string(dir.join(super::guard::ENGINE_LOG_FILE))
         .unwrap_or_default();
     assert!(engine_log.contains("Serving remote control"), "引擎原始日志必须留存：{engine_log}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn guard_keeps_fresh_htpasswd_when_reclaiming_a_stale_record() {
+    let dir = scratch("guard-reclaim-htpasswd");
+    write_engine_record(&dir, &sample_record()).expect("写不进旧记录");
+    let ht = dir.join(HTPASSWD_FILE);
+    write_htpasswd(&ht, &htpasswd_line("mooring", "fresh-password")).unwrap();
+    let marker = dir.join("ht-exists.txt");
+    let body = format!(
+        "if [ -f '{}' ]; then echo yes > '{}'; else echo no > '{}'; fi\necho 'NOTICE: Serving remote control on http://127.0.0.1:43211/' >&2\nexec sleep 10",
+        ht.display(),
+        marker.display(),
+        marker.display()
+    );
+    let fake = fake_script(&dir, "rclone", &body);
+    let spec = GuardSpec {
+        rclone: fake.display().to_string(),
+        args: Vec::new(),
+        env: BTreeMap::new(),
+        state_dir: dir.display().to_string(),
+        htpasswd: ht.display().to_string(),
+        rc_password: None,
+    };
+
+    let outcome = run_guard(
+        spec,
+        std::io::Cursor::new(Vec::<u8>::new()),
+        &GuardOptions { port_timeout: Duration::from_secs(3) },
+    )
+    .expect("应当启动并在 EOF 后回收");
+    assert_eq!(outcome.port, 43211);
+    assert_eq!(
+        std::fs::read_to_string(&marker).unwrap_or_default().trim(),
+        "yes",
+        "回收旧记录不能把本次新写的 htpasswd 删掉，否则所有 RC 请求都会 401"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

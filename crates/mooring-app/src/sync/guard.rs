@@ -77,7 +77,16 @@ fn force_terminate(child: &mut Child) -> bool {
     }
 }
 
+/// 只清自己的文件：engine.json 若已被另一个仍在运行的守护接管（dev 重启时旧守护
+/// 晚于新守护退出），它写下的记录与新 htpasswd 属于新引擎，旧守护不能顺手删掉。
 fn cleanup_files(spec: &GuardSpec, state_dir: &Path) {
+    let owned = match super::record::read_engine_record(state_dir) {
+        Some(record) => record.guard_pid == std::process::id(),
+        None => true,
+    };
+    if !owned {
+        return;
+    }
     remove_htpasswd(Path::new(&spec.htpasswd));
     remove_engine_record(state_dir);
 }

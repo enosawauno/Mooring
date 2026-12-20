@@ -7,7 +7,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use super::htpasswd::{remove_htpasswd, HTPASSWD_FILE};
 
 pub const ENGINE_RECORD_FILE: &str = "engine.json";
 /// 进程启动时间允许的误差（毫秒）：ps 等来源的精度只到秒级。
@@ -187,7 +186,9 @@ pub fn remove_engine_record(state_dir: &Path) {
 }
 
 /// 启动或回收时调用：确认记录里的守护已不在（或 pid 已被别的进程复用）才回收。
-/// 只有引擎身份也核对通过才会杀引擎；无法确认身份时宁可不杀，只清记录与 htpasswd。
+/// 只有引擎身份也核对通过才会杀引擎；无法确认身份时宁可不杀，只清记录。
+/// 不碰 htpasswd：调用方（新守护启动）的凭据文件刚由 service 写好，
+/// 这里删除会把新引擎的密码一并抹掉，导致之后所有 RC 请求 401。
 pub fn reclaim_stale_engine(
     state_dir: &Path,
     probe: &dyn ProcessProbe,
@@ -210,7 +211,6 @@ pub fn reclaim_stale_engine(
             killed_engine = Some(record.engine_pid);
         }
     }
-    remove_htpasswd(&state_dir.join(HTPASSWD_FILE));
     remove_engine_record(state_dir);
     ReclaimOutcome {
         removed_record: true,
