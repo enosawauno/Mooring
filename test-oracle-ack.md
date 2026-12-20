@@ -95,3 +95,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-platform-win/tests/capacity.rs` | 3 例：缓存读回与失效、系统盘真读 | 5 例，新增 `a_cold_drive_is_claimed_for_one_attempt_only` 与手动 `a_listing_carries_capacity_for_drives_that_were_already_mounted` | 补读额度是每盘每进程一次：重复读表不能反复去问一台可能是僵尸的服务器，故必须锁住「只发一次」；读表带容量那条只能真机验，默认 `#[ignore]`，靠环境变量与桌面会话手跑。既有三例的断言与期望值一字未改
 `crates/mooring-app/src/commands_tests.rs` | 5 例，只验 pick_mountpoint 的占用判定 | 6 例，新增 `the_automatic_root_sits_under_the_home_directory` | 默认挂载根从 ~/mountmate 换成 ~/MooringMount，这个名字同时写进界面提示与失败文案；不锁住的话改一处漏一处，用户照着提示填就落到旧目录。既有五例的断言与期望值一字未改
 `crates/mooring-cli/tests/config.rs` | 32 例，没有同步配置解析用例 | 42 例，新增 10 例同步配置解析用例（全量往返、缺省、后端默认端口、未知键、无 source、空勾选、非法端口、非法组合、重复 id、无 sync 段默认）；既有断言一字未改 | S1 同步任务配置模型新增 sync 段与严格校验，新字段与拒绝路径必须被测试锁住；只加用例，不改任何期望值
+`crates/mooring-cli/tests/config.rs` | 42 例，同步限速键为 `bandwidth_limit_kib` | 42 例，字段名与断言改为 `bandwidth_limit_mb`（MB/s）；用例数不变 | 全局限速单位定为 MB/s，配置键随单位改名；只改键名，无新增或减少用例

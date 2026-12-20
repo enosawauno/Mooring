@@ -374,8 +374,8 @@ fn render_sync(sync: &mooring_cli::SyncConfig, out: &mut String) {
         sync.max_parallel_tasks
     ));
     out.push_str(&format!(
-        "    \"bandwidth_limit_kib\": {},\n",
-        sync.bandwidth_limit_kib
+        "    \"bandwidth_limit_mb\": {},\n",
+        sync.bandwidth_limit_mb
     ));
     out.push_str("    \"tasks\": [\n");
     for (index, task) in sync.tasks.iter().enumerate() {
@@ -841,7 +841,7 @@ mod tests {
       "targets": [],
       "sync": {
         "max_parallel_tasks": 2,
-        "bandwidth_limit_kib": 1024,
+        "bandwidth_limit_mb": 1024,
         "tasks": [
           {
             "id": "docs",

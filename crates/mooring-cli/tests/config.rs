@@ -350,7 +350,7 @@ const SYNC_FULL: &str = r#"{
   "targets": [],
   "sync": {
     "max_parallel_tasks": 3,
-    "bandwidth_limit_kib": 2048,
+    "bandwidth_limit_mb": 2048,
     "tasks": [
       {
         "id": "docs",
@@ -379,7 +379,7 @@ const SYNC_FULL: &str = r#"{
 fn a_full_sync_section_round_trips() {
     let config = parse(SYNC_FULL).expect("应当解析成功");
     assert_eq!(config.sync.max_parallel_tasks, 3);
-    assert_eq!(config.sync.bandwidth_limit_kib, 2048);
+    assert_eq!(config.sync.bandwidth_limit_mb, 2048);
     assert_eq!(config.sync.tasks.len(), 1);
     let task = &config.sync.tasks[0];
     assert_eq!(task.id, "docs");
@@ -408,7 +408,7 @@ fn a_config_without_a_sync_section_defaults_to_empty_sync() {
     let config = parse(r#"{"targets":[]}"#).expect("应当解析成功");
     assert!(config.sync.tasks.is_empty());
     assert_eq!(config.sync.max_parallel_tasks, 1);
-    assert_eq!(config.sync.bandwidth_limit_kib, 0);
+    assert_eq!(config.sync.bandwidth_limit_mb, 0);
 }
 
 #[test]

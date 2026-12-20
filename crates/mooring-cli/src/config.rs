@@ -31,8 +31,8 @@ pub struct Config {
 pub struct SyncConfig {
     /// 同时运行的同步任务数，1–4，缺省 1。
     pub max_parallel_tasks: usize,
-    /// 非限速时段的全局总限速，单位 KiB/s；0 表示不限。
-    pub bandwidth_limit_kib: u64,
+    /// 非限速时段的全局总限速，单位 MB/s；0 表示不限。
+    pub bandwidth_limit_mb: u64,
     pub tasks: Vec<SyncTask>,
 }
 
@@ -40,7 +40,7 @@ impl Default for SyncConfig {
     fn default() -> Self {
         SyncConfig {
             max_parallel_tasks: 1,
-            bandwidth_limit_kib: 0,
+            bandwidth_limit_mb: 0,
             tasks: Vec::new(),
         }
     }
@@ -49,7 +49,7 @@ impl Default for SyncConfig {
 impl SyncConfig {
     /// 全默认时不写进文件：只做挂载的配置不需要凭空多出一段 sync。
     pub fn is_default(&self) -> bool {
-        self.max_parallel_tasks == 1 && self.bandwidth_limit_kib == 0 && self.tasks.is_empty()
+        self.max_parallel_tasks == 1 && self.bandwidth_limit_mb == 0 && self.tasks.is_empty()
     }
 }
 
@@ -406,8 +406,8 @@ fn sync_section_of(value: &Value) -> Result<SyncConfig, String> {
             "max_parallel_tasks" => {
                 config.max_parallel_tasks = uint(value, "max_parallel_tasks", 1, 4)? as usize
             }
-            "bandwidth_limit_kib" => {
-                config.bandwidth_limit_kib = uint(value, "bandwidth_limit_kib", 0, 1_000_000_000)?
+            "bandwidth_limit_mb" => {
+                config.bandwidth_limit_mb = uint(value, "bandwidth_limit_mb", 0, 1_000_000_000)?
             }
             "tasks" => {
                 let items = value
