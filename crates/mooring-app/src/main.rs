@@ -22,6 +22,7 @@ mod reclaim;
 mod resize;
 mod save_file;
 mod secrets;
+mod sync;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -173,6 +174,12 @@ fn record_dev_session() {
 }
 
 fn main() {
+    // 同步引擎守护子进程：第一行读启动清单，托管 rclone 并在 stdin EOF 时回收。
+    // 必须在拿锁、建窗口之前分流，否则会去抢单实例锁，还会弹出一个界面。
+    if std::env::args().any(|arg| arg == "--sync-engine-guard") {
+        std::process::exit(sync::guard::run_from_stdin());
+    }
+
     // 共享扫描辅助进程：读标准输入里的主机/用户名/密码，跑 script + smbutil，
     // 只把共享名写回标准输出。必须在拿锁、建窗口之前分流。
     #[cfg(target_os = "macos")]
