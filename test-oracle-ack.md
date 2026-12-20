@@ -97,3 +97,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-cli/tests/config.rs` | 32 例，没有同步配置解析用例 | 42 例，新增 10 例同步配置解析用例（全量往返、缺省、后端默认端口、未知键、无 source、空勾选、非法端口、非法组合、重复 id、无 sync 段默认）；既有断言一字未改 | S1 同步任务配置模型新增 sync 段与严格校验，新字段与拒绝路径必须被测试锁住；只加用例，不改任何期望值
 `crates/mooring-cli/tests/config.rs` | 42 例，同步限速键为 `bandwidth_limit_kib` | 42 例，字段名与断言改为 `bandwidth_limit_mb`（MB/s）；用例数不变 | 全局限速单位定为 MB/s，配置键随单位改名；只改键名，无新增或减少用例
 `crates/mooring-cli/tests/config.rs` | 42 例，勾选树项只有 path/included | 42 例不变，补 tree 的 `dir` 字段解析断言（缺省 true、显式 false 保留）；另新增 `tests/sync.rs` 9 例 | S2 过滤规则翻译要区分勾中的是文件还是目录，TreeEntry 增 `dir`；config 既有断言只补新字段检查，未改任何期望值
+`crates/mooring-app/src/sync/sync_tests.rs` | 15 例 | 25 例，新增 10 例：RC 请求形状与 Basic auth、状态/统计/bwlimit 解析与 401、可达性表 TTL 与三次告警、重试退避状态机、预演与并发闸门、历史/日志 50 次 30 天保留、文件滚动与进度往返、时间线追加与滚动、限速边界与唤醒强制重发、job 等待/结果分类/日志判定；既有 15 例未改 | S4 RC 客户端与执行层新增，必须锁住请求形状、退避与落盘滚动；只加用例，不改既有断言

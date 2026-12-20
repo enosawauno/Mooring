@@ -2,10 +2,16 @@
 //!
 //! 凭据只在真正启动/访问目标端时才被读入并经环境变量注入，启动入口不经过这些函数。
 
+pub mod bwlimit;
 pub mod guard;
 pub mod htpasswd;
 pub mod launch;
+pub mod persist;
+pub mod rc;
+pub mod reachability;
 pub mod record;
+pub mod retry;
+pub mod runner;
 
 #[cfg(test)]
 mod sync_tests;

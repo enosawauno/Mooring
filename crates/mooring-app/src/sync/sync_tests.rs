@@ -1,9 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mooring_cli::parse;
+use mooring_cli::{parse, SyncBackend};
+use serde_json::json;
 
+use super::bwlimit::{rate_text, BandwidthApplier};
 use super::guard::{run_guard, GuardOptions, GuardSpec};
 use super::htpasswd::{
     base64_encode, htpasswd_line, random_password, remove_htpasswd, sha1, write_htpasswd,
@@ -12,9 +17,23 @@ use super::htpasswd::{
 use super::launch::{
     engine_args, locate_rclone_with, obscure_password_with_timeout, parse_rc_port, remote_env,
 };
+use super::persist::{
+    append_history, append_logs, append_timeline_event, append_timeline_raw, prune_history,
+    prune_logs, read_history, read_logs, read_progress, set_progress, timeline_event_line,
+    SyncFailure, SyncHistoryEntry, SyncLogEntry, SyncProgress,
+};
+use super::rc::{CopyRequest, JobStatus, RcClient, RcError};
+use super::reachability::HostReachability;
 use super::record::{
     read_engine_record, reclaim_stale_engine, remove_engine_record, write_engine_record,
     EngineRecord, ProcessIdentity, ProcessProbe,
+};
+use super::retry::{
+    classify_failure, retry_delay, RetryDecision, RetryState, TaskOutcome,
+};
+use super::runner::{
+    copy_request, ingest_log_line, outcome_of, preview_required, start_and_wait, ConcurrencyGate,
+    LogVerdict,
 };
 
 fn scratch(name: &str) -> PathBuf {
@@ -362,4 +381,468 @@ fn guard_kills_engine_when_port_never_appears() {
     assert!(!ht.exists(), "失败时也要删 htpasswd");
     assert!(read_engine_record(&dir).is_none());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+struct RecordedRequest {
+    method: String,
+    path: String,
+    headers: HashMap<String, String>,
+    body: serde_json::Value,
+}
+
+fn read_http_request(stream: &mut TcpStream) -> RecordedRequest {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let header_end;
+    loop {
+        let n = stream.read(&mut chunk).expect("读请求");
+        assert!(n > 0, "连接提前关闭");
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
+            header_end = pos;
+            break;
+        }
+    }
+    let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    let mut lines = head.lines();
+    let request_line = lines.next().unwrap_or("");
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let path = parts.next().unwrap_or("").to_string();
+    let mut headers = HashMap::new();
+    for line in lines {
+        if let Some((key, value)) = line.split_once(':') {
+            headers.insert(key.trim().to_ascii_lowercase(), value.trim().to_string());
+        }
+    }
+    let len: usize = headers
+        .get("content-length")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    let mut body_bytes = buf[header_end + 4..].to_vec();
+    while body_bytes.len() < len {
+        let n = stream.read(&mut chunk).expect("读请求体");
+        assert!(n > 0);
+        body_bytes.extend_from_slice(&chunk[..n]);
+    }
+    body_bytes.truncate(len);
+    let body = if len == 0 {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice(&body_bytes).unwrap_or(serde_json::Value::Null)
+    };
+    RecordedRequest {
+        method,
+        path,
+        headers,
+        body,
+    }
+}
+
+fn fake_rc<F>(
+    requests: usize,
+    handler: F,
+) -> (u16, Arc<Mutex<Vec<RecordedRequest>>>, std::thread::JoinHandle<()>)
+where
+    F: Fn(usize, &RecordedRequest) -> (u16, String) + Send + 'static,
+{
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&records);
+    let handle = std::thread::spawn(move || {
+        for index in 0..requests {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let request = read_http_request(&mut stream);
+            let (status, body) = handler(index, &request);
+            sink.lock().unwrap().push(request);
+            let response = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    (port, records, handle)
+}
+
+#[test]
+fn rc_copy_request_has_the_locked_shape_and_basic_auth() {
+    let task = sync_task("smb", "nas.lan", 445);
+    let request = CopyRequest::from_task(&task, true, vec!["- .DS_Store".into(), "- **".into()]);
+    let (port, records, handle) = fake_rc(1, |_, _| (200, r#"{"jobid":7}"#.to_string()));
+    let client = RcClient::new(port, "pw");
+    assert_eq!(client.start_copy(&request).expect("应当返回 jobid"), 7);
+    handle.join().unwrap();
+
+    let seen = records.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    let req = &seen[0];
+    assert_eq!(req.method, "POST");
+    assert_eq!(req.path, "/sync/copy");
+    let expected_auth = format!("Basic {}", base64_encode(b"mooring:pw"));
+    assert_eq!(
+        req.headers.get("authorization").map(String::as_str),
+        Some(expected_auth.as_str())
+    );
+    assert_eq!(req.headers.get("content-type").map(String::as_str), Some("application/json"));
+    assert_eq!(
+        req.body,
+        json!({
+            "srcFs": "/src",
+            "dstFs": "mooring:p",
+            "_async": true,
+            "_group": "job/t",
+            "_config": {
+                "DryRun": true,
+                "Transfers": 4,
+                "Checkers": 8,
+                "createEmptySrcDirs": true
+            },
+            "_filter": { "FilterRule": ["- .DS_Store", "- **"] }
+        })
+    );
+}
+
+#[test]
+fn rc_client_parses_status_stats_bwlimit_and_rejects_non_200() {
+    let (port, records, handle) = fake_rc(4, |index, _| match index {
+        0 => (
+            200,
+            r#"{"finished":false,"success":false,"error":"x","exitCode":5}"#.to_string(),
+        ),
+        1 => (
+            200,
+            r#"{"bytes":10,"totalBytes":100,"speed":2.5,"transfers":3,"totalTransfers":9,"errors":1,"checks":4,"totalChecks":8,"elapsedTime":1.5}"#.to_string(),
+        ),
+        2 => (200, "{}".to_string()),
+        _ => (401, r#"{"error":"unauthorized"}"#.to_string()),
+    });
+    let client = RcClient::new(port, "pw");
+
+    let status = client.job_status(5).expect("job/status");
+    assert!(!status.finished);
+    assert_eq!(status.exit_code, Some(5));
+    assert_eq!(status.error, "x");
+
+    let stats = client.stats("job/t").expect("stats");
+    assert_eq!(stats.bytes, 10);
+    assert_eq!(stats.total_bytes, 100);
+    assert_eq!(stats.speed, 2.5);
+    assert_eq!(stats.transfers, 3);
+    assert_eq!(stats.total_transfers, 9);
+    assert_eq!(stats.errors, 1);
+    assert_eq!(stats.checks, 4);
+    assert_eq!(stats.total_checks, 8);
+    assert_eq!(stats.elapsed_ms, 1500);
+
+    client.set_bwlimit("10M").expect("bwlimit");
+    match client.version() {
+        Err(RcError::Status(401, _)) => {}
+        other => panic!("401 应当映射成 Status 错误，实际 {other:?}"),
+    }
+    handle.join().unwrap();
+
+    let seen = records.lock().unwrap();
+    assert_eq!(seen[0].path, "/job/status");
+    assert_eq!(seen[0].body, json!({"jobid":5}));
+    assert_eq!(seen[1].path, "/core/stats?group=job/t");
+    assert_eq!(seen[1].body, json!({}));
+    assert_eq!(seen[2].path, "/core/bwlimit");
+    assert_eq!(seen[2].body, json!({"rate":"10M"}));
+    assert_eq!(seen[3].path, "/core/version");
+}
+
+#[test]
+fn reachability_table_reuses_entries_and_warns_once_after_three_failures() {
+    let mut table = HostReachability::new();
+    let probes = std::cell::Cell::new(0u32);
+
+    let mut fail = |_host: &str, _port: u16| {
+        probes.set(probes.get() + 1);
+        false
+    };
+
+    // t=0 第一次探测失败
+    let first = table.check("NAS.lan", 445, 0, &mut fail);
+    assert!(first.probed);
+    assert!(!first.reachable);
+    assert!(!first.warn_unreachable);
+    // TTL 内复用结果，不重复探测
+    let cached = table.check("nas.lan", 445, 10_000, &mut fail);
+    assert!(!cached.probed);
+    assert!(!cached.reachable);
+    assert_eq!(probes.get(), 1);
+
+    // TTL 到期后的第二、三次失败：第三次才告警一次
+    let second = table.check("nas.lan", 445, 30_000, &mut fail);
+    assert!(!second.warn_unreachable);
+    let third = table.check("nas.lan", 445, 60_000, &mut fail);
+    assert!(third.warn_unreachable, "第三次连续失败才告警");
+    let fourth = table.check("nas.lan", 445, 90_000, &mut fail);
+    assert!(!fourth.warn_unreachable, "告警只报一次");
+
+    // 成功一次清零；再失败从第一次重新数
+    let mut ok = |_host: &str, _port: u16| true;
+    let up = table.check("nas.lan", 445, 120_000, &mut ok);
+    assert!(up.reachable && up.probed);
+    let after = table.check("nas.lan", 445, 150_000, &mut fail);
+    assert!(!after.warn_unreachable);
+    assert!(!after.reachable);
+}
+
+#[test]
+fn retry_state_machine_stops_on_auth_and_caps_at_five_retries() {
+    assert_eq!(classify_failure(5, false), TaskOutcome::Retryable);
+    assert_eq!(classify_failure(1, false), TaskOutcome::Fatal);
+    assert_eq!(classify_failure(6, false), TaskOutcome::Fatal);
+    assert_eq!(classify_failure(5, true), TaskOutcome::AuthRejected);
+    assert_eq!(retry_delay(1), Duration::from_secs(1));
+    assert_eq!(retry_delay(2), Duration::from_secs(2));
+    assert_eq!(retry_delay(4), Duration::from_secs(8));
+    assert_eq!(retry_delay(10), Duration::from_secs(30));
+
+    let mut state = RetryState::new();
+    for expected in [1u64, 2, 4, 8, 16] {
+        assert_eq!(
+            state.record(TaskOutcome::Retryable),
+            RetryDecision::RetryAfter(Duration::from_secs(expected))
+        );
+    }
+    assert_eq!(state.record(TaskOutcome::Retryable), RetryDecision::GiveUp);
+    assert_eq!(state.failures(), 6);
+
+    let mut auth = RetryState::new();
+    assert_eq!(auth.record(TaskOutcome::AuthRejected), RetryDecision::AuthStop);
+    assert_eq!(auth.failures(), 0);
+    let mut fatal = RetryState::new();
+    assert_eq!(fatal.record(TaskOutcome::Fatal), RetryDecision::GiveUp);
+    assert_eq!(fatal.record(TaskOutcome::Success), RetryDecision::DoneSuccess);
+}
+
+#[test]
+fn preview_policy_and_concurrency_gate() {
+    assert!(!preview_required(true, true), "目标为空跳过预演");
+    assert!(preview_required(true, false), "首跑且目标非空必须预演");
+    assert!(!preview_required(false, false));
+
+    let mut gate = ConcurrencyGate::new(2);
+    assert!(gate.try_enter());
+    assert!(gate.try_enter());
+    assert!(!gate.try_enter(), "满了直接跳过不排队");
+    assert_eq!(gate.running(), 2);
+    gate.leave();
+    assert!(gate.try_enter());
+
+    let mut clamped = ConcurrencyGate::new(99);
+    for _ in 0..4 {
+        assert!(clamped.try_enter());
+    }
+    assert!(!clamped.try_enter(), "上限封顶 4");
+}
+
+fn history_entry(task: &str, run: u64, at: u64) -> SyncHistoryEntry {
+    SyncHistoryEntry {
+        task_id: task.to_string(),
+        run_id: run,
+        at_ms: at,
+        result: "success".to_string(),
+        bytes: 1,
+        files: 1,
+        failures: 0,
+        message: String::new(),
+    }
+}
+
+fn log_entry(task: &str, run: u64, at: u64) -> SyncLogEntry {
+    SyncLogEntry {
+        task_id: task.to_string(),
+        run_id: run,
+        at_ms: at,
+        kind: "transfer".to_string(),
+        path: Some("a.txt".to_string()),
+        reason: None,
+    }
+}
+
+#[test]
+fn history_and_log_retention_keep_last_50_runs_and_30_days() {
+    let now = 10_000_000_000u64;
+    let mut rows: Vec<SyncHistoryEntry> = (1..=60)
+        .map(|run| history_entry("t", run, now - 60_000 + run * 1000))
+        .collect();
+    rows.push(history_entry("t", 0, now - 31 * 24 * 60 * 60 * 1000));
+    rows.push(history_entry("other", 1, now - 40 * 24 * 60 * 60 * 1000));
+
+    let kept = prune_history(rows, "t", now);
+    let mine: Vec<u64> = kept
+        .iter()
+        .filter(|entry| entry.task_id == "t")
+        .map(|entry| entry.run_id)
+        .collect();
+    assert_eq!(mine.len(), 50);
+    assert_eq!(mine[0], 11);
+    assert_eq!(*mine.last().unwrap(), 60);
+    assert!(kept.iter().any(|entry| entry.task_id == "other"), "别的任务不动");
+
+    let mut logs: Vec<SyncLogEntry> = (1..=60)
+        .map(|run| log_entry("t", run, now - 60_000 + run * 1000))
+        .collect();
+    logs.push(log_entry("t", 0, now - 31 * 24 * 60 * 60 * 1000));
+    logs.push(log_entry("other", 1, now - 40 * 24 * 60 * 60 * 1000));
+    let kept_logs = prune_logs(logs, "t", now);
+    let mine_runs: Vec<u64> = kept_logs
+        .iter()
+        .filter(|entry| entry.task_id == "t")
+        .map(|entry| entry.run_id)
+        .collect();
+    assert_eq!(mine_runs.len(), 50);
+    assert_eq!(mine_runs[0], 11);
+    assert!(kept_logs.iter().any(|entry| entry.task_id == "other"));
+}
+
+#[test]
+fn history_and_log_files_roll_and_progress_round_trips() {
+    let dir = scratch("persist");
+    let base = 1_000_000_000u64;
+    for run in 1..=52u64 {
+        append_history(&dir, history_entry("t", run, base + run * 1000)).expect("写历史");
+        append_logs(&dir, &[log_entry("t", run, base + run * 1000)]).expect("写日志");
+    }
+    let history = read_history(&dir);
+    assert_eq!(history.len(), 50);
+    assert_eq!(history[0].run_id, 3);
+    let logs = read_logs(&dir);
+    assert_eq!(logs.len(), 50);
+    assert_eq!(logs[0].run_id, 3);
+
+    let mut progress = SyncProgress::new("t", "running", base);
+    progress.bytes = 42;
+    set_progress(&dir, progress.clone()).expect("写进度");
+    let loaded = read_progress(&dir);
+    assert_eq!(loaded.get("t"), Some(&progress));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn timeline_appends_sync_events_and_rolls_at_the_limit() {
+    let dir = scratch("timeline");
+    let path = dir.join("timeline.jsonl");
+    std::fs::write(&path, "old-line\n").unwrap();
+    append_timeline_raw(&dir, "new-line", 5).expect("追加");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("timeline.1.jsonl")).unwrap(),
+        "old-line\n"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "new-line\n");
+
+    append_timeline_event(&dir, "started", Some("docs"), None, 123).expect("写事件");
+    let line = timeline_event_line("failed", Some("docs"), Some("boom"), 456);
+    let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(value["at"], 456);
+    assert_eq!(value["what"], "sync: failed");
+    assert_eq!(value["task"], "docs");
+    assert_eq!(value["reason"], "boom");
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap().lines().last().unwrap()).unwrap();
+    assert_eq!(written["what"], "sync: started");
+    assert_eq!(written["task"], "docs");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bandwidth_rates_follow_the_window_and_resend_on_force() {
+    assert_eq!(rate_text(20, 1800), "20M");
+    assert_eq!(rate_text(20, 3600), "0");
+    assert_eq!(rate_text(20, 7 * 3600 + 59 * 60 + 59), "0");
+    assert_eq!(rate_text(20, 8 * 3600), "20M");
+    assert_eq!(rate_text(0, 1800), "0");
+
+    let (port, records, handle) = fake_rc(4, |_, _| (200, "{}".to_string()));
+    let client = RcClient::new(port, "pw");
+    let mut applier = BandwidthApplier::new();
+    assert!(applier.apply(&client, 20, 1800, true).unwrap());
+    assert!(!applier.apply(&client, 20, 1800, false).unwrap(), "相同值不重发");
+    assert!(applier.apply(&client, 20, 3600, false).unwrap(), "边界切换重发");
+    assert!(applier.apply(&client, 20, 3600, true).unwrap(), "唤醒后强制重发");
+    assert!(applier.apply(&client, 20, 8 * 3600, false).unwrap());
+    handle.join().unwrap();
+    let rates: Vec<serde_json::Value> = records
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| request.body.clone())
+        .collect();
+    assert_eq!(
+        rates,
+        vec![
+            json!({"rate":"20M"}),
+            json!({"rate":"0"}),
+            json!({"rate":"0"}),
+            json!({"rate":"20M"}),
+        ]
+    );
+}
+
+#[test]
+fn runner_waits_for_job_and_classifies_outcomes_and_log_lines() {
+    let task = sync_task("smb", "nas.lan", 445);
+    let request = copy_request(&task, false, vec!["- **".to_string()]);
+    let (port, records, handle) = fake_rc(3, |index, _| match index {
+        0 => (200, r#"{"jobid":7}"#.to_string()),
+        1 => (200, r#"{"finished":false,"success":false}"#.to_string()),
+        _ => (200, r#"{"finished":true,"success":true}"#.to_string()),
+    });
+    let client = RcClient::new(port, "pw");
+    let status = start_and_wait(&client, &request, Duration::from_millis(1), 5).expect("应当完成");
+    assert!(status.finished && status.success);
+    handle.join().unwrap();
+    let seen = records.lock().unwrap();
+    assert_eq!(seen[0].path, "/sync/copy");
+    assert_eq!(seen[1].path, "/job/status");
+    assert_eq!(seen[1].body, json!({"jobid":7}));
+    assert_eq!(seen[2].path, "/job/status");
+
+    let ok = JobStatus { finished: true, success: true, error: String::new(), exit_code: Some(0) };
+    assert_eq!(outcome_of(&ok, false, SyncBackend::Smb), TaskOutcome::Success);
+    let retry = JobStatus {
+        finished: true,
+        success: false,
+        error: "network hiccup".into(),
+        exit_code: Some(5),
+    };
+    assert_eq!(outcome_of(&retry, false, SyncBackend::Smb), TaskOutcome::Retryable);
+    let fatal = JobStatus {
+        finished: true,
+        success: false,
+        error: "bad usage".into(),
+        exit_code: Some(1),
+    };
+    assert_eq!(outcome_of(&fatal, false, SyncBackend::Smb), TaskOutcome::Fatal);
+    let auth = JobStatus {
+        finished: true,
+        success: false,
+        error: "couldn't connect SMB: response error: The attempted logon is invalid. This is either due to a bad username or authentication information.".into(),
+        exit_code: Some(1),
+    };
+    assert_eq!(outcome_of(&auth, false, SyncBackend::Smb), TaskOutcome::AuthRejected);
+
+    let auth_line = r#"{"level":"critical","msg":"couldn't connect SMB: response error: The attempted logon is invalid. This is either due to a bad username or authentication information."}"#;
+    assert_eq!(
+        ingest_log_line(SyncBackend::Smb, auth_line, 10),
+        LogVerdict::AuthRejected
+    );
+    let failure_line = r#"{"level":"error","msg":"failed","object":"docs/a.txt","error":"permission denied"}"#;
+    assert_eq!(
+        ingest_log_line(SyncBackend::Smb, failure_line, 11),
+        LogVerdict::Failure(SyncFailure {
+            path: "docs/a.txt".into(),
+            reason: "permission denied".into(),
+            at_ms: 11,
+        })
+    );
+    assert_eq!(
+        ingest_log_line(SyncBackend::Smb, r#"{"level":"info","msg":"ok"}"#, 12),
+        LogVerdict::Ignore
+    );
 }
