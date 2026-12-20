@@ -33,3 +33,6 @@ Thumbs.db
 # 本机产物：界面评审截图与浏览器调试输出，不进版本库
 screenshot/
 .playwright-mcp/
+
+# 内部测试目录：临时脚本、探针、测试数据一律放这里，不提交不推送
+agent/
