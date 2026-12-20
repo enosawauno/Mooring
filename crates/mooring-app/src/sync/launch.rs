@@ -49,9 +49,61 @@ pub fn locate_rclone_with(
 }
 
 /// 读取环境变量 `MOORING_RCLONE` 作为开发/测试覆盖。
+///
+/// 常规顺序查不到时，调试构建再回落到仓库 `target/rclone` 下缓存的同平台二进制
+/// （`scripts/fetch_rclone.py fetch` 解包的位置），开发时不必手动设环境变量。
 pub fn locate_rclone(exe: &Path, resources: Option<&Path>) -> Option<PathBuf> {
     let override_path = std::env::var_os("MOORING_RCLONE").map(PathBuf::from);
-    locate_rclone_with(exe, resources, override_path.as_deref())
+    if let Some(found) = locate_rclone_with(exe, resources, override_path.as_deref()) {
+        return Some(found);
+    }
+    #[cfg(debug_assertions)]
+    {
+        let platform = if cfg!(windows) {
+            "windows-amd64"
+        } else if cfg!(target_arch = "aarch64") {
+            "darwin-arm64"
+        } else {
+            "darwin-amd64"
+        };
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/rclone");
+        if let Some(found) = find_cached_rclone_under(&root, platform) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// 在形如 `target/rclone/<version>/<platform>/<解包目录>/` 的缓存根下找当前平台二进制。
+#[cfg(any(debug_assertions, test))]
+pub(super) fn find_cached_rclone_under(root: &Path, platform: &str) -> Option<PathBuf> {
+    let mut versions: Vec<PathBuf> = std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    versions.sort();
+    versions.reverse();
+    for version in versions {
+        let platform_dir = version.join(platform);
+        let Ok(entries) = std::fs::read_dir(&platform_dir) else {
+            continue;
+        };
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect();
+        dirs.sort();
+        for dir in dirs {
+            let candidate = dir.join(binary_name());
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
 /// 单次目标端访问的凭据。密码必须是已经 obscure 过的值；明文不进任何参数、文件或环境变量。

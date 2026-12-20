@@ -32,3 +32,7 @@ mod precheck_test;
 #[cfg(test)]
 #[path = "tests/sftp_keys.rs"]
 mod sftp_keys_test;
+
+#[cfg(test)]
+#[path = "tests/launch_cache.rs"]
+mod launch_cache_test;
