@@ -20,6 +20,7 @@ pub mod session;
 pub mod sessions;
 pub mod shares;
 pub mod watch;
+pub mod watch_directory;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -172,6 +173,13 @@ impl Platform for WindowsPlatform {
     /// 网络接口变化的事件源。注册不上就如实报 `Closed`，由上层退化为纯轮询。
     fn watch(&self) -> Box<dyn EventSource> {
         Box::new(watch::InterfaceWatcher::new())
+    }
+
+    fn watch_directory(
+        &self,
+        path: &Path,
+    ) -> Result<Box<dyn mooring_core::DirEventSource>, mooring_core::WatchError> {
+        watch_directory::watch_directory(path)
     }
 }
 

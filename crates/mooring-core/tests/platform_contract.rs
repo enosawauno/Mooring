@@ -279,3 +279,14 @@ fn elsewhere_only_matches_the_same_share() {
         "同服务器上的别的共享与这个目标无关"
     );
 }
+
+/// 没有目录事件源的平台必须显式报错，不能返回一个永远关闭的源假装能监听。
+#[test]
+fn a_platform_without_directory_watching_reports_an_error() {
+    let platform = FakePlatform::new(None);
+    let result = platform.watch_directory(Path::new("/tmp"));
+    assert!(
+        result.is_err(),
+        "默认实现必须返回错误，不能悄悄降级成轮询"
+    );
+}

@@ -3,7 +3,7 @@
 //! 唯一允许出现 Keychain、NetFS、`mount_smbfs` 与 `umount` 的地方。核心层不得反向依赖
 //! 本 crate；平台差异集中在这里，上层只看到 trait。
 //!
-//! 五个方法全部接上：探针、挂载、卸载、挂载表、事件源。
+//! 六个方法全部接上：探针、挂载、卸载、挂载表、事件源、目录监听。
 //!
 //! 事件源并非系统事件，而是定期取接口快照做差分——理由见 `watch`。它能报网络变化，
 //! 报不出系统唤醒与卷被外部卸载，这两类仍靠巡检兜住。
@@ -20,6 +20,7 @@ pub mod proc;
 pub mod shares;
 pub mod smbutil;
 pub mod watch;
+pub mod watch_directory;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -105,6 +106,13 @@ impl Platform for MacPlatform {
 
     fn watch(&self) -> Box<dyn EventSource> {
         Box::new(watch::InterfaceWatcher::new())
+    }
+
+    fn watch_directory(
+        &self,
+        path: &Path,
+    ) -> Result<Box<dyn mooring_core::DirEventSource>, mooring_core::WatchError> {
+        watch_directory::watch_directory(path)
     }
 }
 

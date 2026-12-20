@@ -1,7 +1,7 @@
 //! `Platform` 契约：核心层认识平台的唯一入口。
 //!
-//! 只有五件事：探活、挂载、卸载、读挂载表、收平台事件。实现只在 `mooring-platform-*`，
-//! 核心层不出现任何平台 API，也不 import 平台绑定 crate。
+//! 只有六件事：探活、挂载、卸载、读挂载表、收平台事件、监听源目录变更。
+//! 实现只在 `mooring-platform-*`，核心层不出现任何平台 API，也不 import 平台绑定 crate。
 //!
 //! 为什么全部是阻塞签名而不是 `async`：卸载可能被拖住两分钟以上，而巡检不能跟着停。
 //! 把它们各自放在专用线程里、用硬超时兜住，比在同一个 reactor 上抢时间更容易做对；
@@ -291,6 +291,43 @@ pub trait EventSource: Send {
     fn poll(&self, wait: Duration) -> EventPoll;
 }
 
+/// 目录事件源的一次轮询结果。
+///
+/// 与 [`EventPoll`] 分开：网络监听拿不到事件源可以退化为轮询，目录监听不行——
+/// 建不起来就是「实时不可用」，必须显式上报，不能伪装成「暂时没事」。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DirPoll {
+    /// 等了 `wait` 没有事件，继续等。
+    Idle,
+    /// 某目录变更，事件只标脏目录；合并与防抖由上层做。
+    Dirty(PathBuf),
+    /// 缓冲区溢出或事件丢失，上层标整任务脏，不做增量。
+    Overflow,
+    /// 监听端关闭或监听目录消失，上层标「实时不可用」并告警停用。
+    Closed,
+}
+
+/// 目录事件源：一任务一条，只报变更，不合并、不计时。
+pub trait DirEventSource: Send {
+    /// 最多等 `wait`。
+    fn poll(&self, wait: Duration) -> DirPoll;
+}
+
+/// 目录监听建立失败。
+///
+/// 用独立的错误类型而不是返回一个永远 `Closed` 的源：建不起来却假装能监听，
+/// 会让「实时」任务静默变成不触发。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchError(pub String);
+
+impl std::fmt::Display for WatchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for WatchError {}
+
 /// 平台能力。实现方只允许出现在 `mooring-platform-mac` 与 `mooring-platform-win`。
 pub trait Platform: Send + Sync {
     /// 新建一次短会话，只读共享清单，不做任何文件操作。
@@ -330,6 +367,15 @@ pub trait Platform: Send + Sync {
     /// 事件源。拿不到事件的平台返回一个永远 `Closed` 的源，不要返回 `None`，
     /// 也不要假装能收到事件——降级成纯轮询是允许的，假装有能力不行。
     fn watch(&self) -> Box<dyn EventSource>;
+
+    /// 监听一个源目录的变更。建立失败返回 `Err`，不许降级成轮询或返回永远关闭的源。
+    ///
+    /// 默认回答「这端不支持」：没实现的平台必须显式报错，上层据此把任务标成
+    /// 「实时不可用」并告警停用，而不是让它悄悄永远不触发。
+    fn watch_directory(&self, path: &Path) -> Result<Box<dyn DirEventSource>, WatchError> {
+        let _ = path;
+        Err(WatchError("这个平台没有目录事件源".to_string()))
+    }
 }
 
 /// 默认超时与并发上限。
