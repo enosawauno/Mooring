@@ -65,9 +65,9 @@ const SYNC_PROTOCOL = { smb: "SMB", webdav: "WebDAV", sftp: "SFTP" };
 const SYNC_TRIGGER = { manual: "手动", interval: "定时", realtime: "实时" };
 const SYNC_MODE_TEXT = { copy: "仅上传", download: "仅下载", bisync: "双向同步" };
 const SYNC_REMOTE_PATH_HINT = {
-  smb: "共享内路径，如 同步目录/Mooring Sync（不写 /vol1/1000 前缀）",
-  webdav: "WebDAV 根下路径，如 /同步目录/Mooring Sync",
-  sftp: "服务器绝对路径，如 /vol1/1000/同步目录/Mooring Sync"
+  smb: "SMB：共享内路径，如同步目录/Mooring Sync",
+  webdav: "WebDAV：根下路径，如 /同步目录/Mooring Sync",
+  sftp: "SFTP：服务器绝对路径，如 /vol1/1000/同步目录/Mooring Sync"
 };
 
 function syncRemotePathHint(backend) {
