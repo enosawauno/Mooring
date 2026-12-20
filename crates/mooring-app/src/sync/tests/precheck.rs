@@ -141,10 +141,10 @@ fn sample_key() -> HostKey {
 
 #[cfg(unix)]
 #[test]
-fn run_precheck_streams_lists_through_rclone_with_host_keys_config_and_persists() {
+fn run_precheck_streams_lists_through_rclone_with_inline_host_keys_and_persists() {
     use std::os::unix::fs::PermissionsExt;
 
-    use super::launch::task_cli;
+    use super::launch::RemoteAuth;
 
     let dir = scratch("e2e");
     let task = sftp_task("nas.lan", 2222);
@@ -153,32 +153,34 @@ fn run_precheck_streams_lists_through_rclone_with_host_keys_config_and_persists(
 
     let script = dir.join("rclone");
     let body = r#"#!/bin/sh
-cfg=""
-prev=""
-target=""
-for a in "$@"; do
-  if [ "$prev" = "--config" ]; then cfg="$a"; fi
-  prev="$a"
-  target="$a"
-done
-if [ -z "$cfg" ]; then echo "missing --config" >&2; exit 6; fi
-grep -q '^\[mooring\]$' "$cfg" || { echo "missing section" >&2; exit 7; }
-grep -q '^host_keys = ' "$cfg" || { echo "missing host_keys" >&2; exit 8; }
+args="$*"
+case "$args" in
+  *--config*) echo "unexpected --config" >&2; exit 6 ;;
+esac
 if [ -n "$RCLONE_CONFIG_MOORING_HOST_KEYS" ]; then echo "env host_keys leaked" >&2; exit 9; fi
+target=""
+for a in "$@"; do target="$a"; done
 case "$target" in
-  mooring:*) printf 'A.txt\n' ;;
+  :sftp,*)
+    case "$target" in
+      *'host_keys="ssh-ed25519 AAAAC3'*) ;;
+      *) echo "missing inline host_keys: $target" >&2; exit 7 ;;
+    esac
+    case "$target" in
+      *known_hosts*) echo "host_keys path leaked: $target" >&2; exit 8 ;;
+    esac
+    printf 'A.txt\n' ;;
   *) printf 'A.txt\na.txt\nDocs/\ndocs/\n' ;;
 esac
 "#;
     std::fs::write(&script, body).expect("写不进假 rclone");
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let cli = task_cli(&task, &dir, &script, "u", "OBSCURED").expect("组装 CLI 上下文");
-    assert!(
-        cli.env.iter().all(|(key, _)| key != "RCLONE_CONFIG_MOORING_HOST_KEYS"),
-        "host_keys 不能走环境变量"
-    );
-    let scan = run_precheck(&task, &cli, &dir, 777).expect("预检应当通过");
+    let auth = RemoteAuth {
+        username: "u".to_string(),
+        obscured_password: "OBSCURED".to_string(),
+    };
+    let scan = run_precheck(&task, &dir, &auth, &script, 777).expect("预检应当通过");
     assert!(has_group(&scan, &["A.txt", "a.txt"]), "{:?}", scan.collisions);
     assert!(has_group(&scan, &["Docs", "docs"]), "{:?}", scan.collisions);
     assert_eq!(task_case_exclusions(&dir, "t").at_ms, 777);
@@ -199,7 +201,7 @@ esac
 fn run_precheck_reports_a_failing_lsf_process() {
     use std::os::unix::fs::PermissionsExt;
 
-    use super::launch::RcloneCli;
+    use super::launch::RemoteAuth;
 
     let dir = scratch("e2e-fail");
     let script = dir.join("rclone");
@@ -210,12 +212,12 @@ fn run_precheck_reports_a_failing_lsf_process() {
     .expect("写不进假 rclone");
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let task = sftp_task("nas.lan", 22);
-    let cli = RcloneCli {
-        program: script,
-        global_args: Vec::new(),
-        env: Vec::new(),
+    write_host_keys(&dir, "nas.lan", 22, &[sample_key()]).unwrap();
+    let auth = RemoteAuth {
+        username: "u".to_string(),
+        obscured_password: "OBSCURED".to_string(),
     };
-    let err = match run_precheck(&task, &cli, &dir, 1) {
+    let err = match run_precheck(&task, &dir, &auth, &script, 1) {
         Ok(_) => panic!("lsf 失败应当报错"),
         Err(err) => err,
     };

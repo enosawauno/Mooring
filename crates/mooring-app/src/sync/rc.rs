@@ -6,12 +6,13 @@
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use super::htpasswd::{base64_encode, RC_USER};
-use super::launch::REMOTE_NAME;
+use super::launch::{connection_string, RemoteAuth};
 
 /// RC 客户端的默认读写超时。
 pub const RC_TIMEOUT: Duration = Duration::from_secs(10);
@@ -208,15 +209,22 @@ pub struct CopyRequest {
 }
 
 impl CopyRequest {
-    pub fn from_task(task: &mooring_cli::SyncTask, dry_run: bool, filter_rules: Vec<String>) -> Self {
-        CopyRequest {
+    /// 目标端用按任务现拼的连接字符串，不再引用命名 remote；凭据只以 obscure 形式进请求体。
+    pub fn from_task(
+        task: &mooring_cli::SyncTask,
+        state_dir: &Path,
+        auth: &RemoteAuth,
+        dry_run: bool,
+        filter_rules: Vec<String>,
+    ) -> Result<Self, String> {
+        Ok(CopyRequest {
             task_id: task.id.clone(),
             src_fs: task.source.display().to_string(),
-            dst_fs: format!("{REMOTE_NAME}:{}", task.path),
+            dst_fs: connection_string(task, state_dir, auth)?,
             dry_run,
             transfers: task.transfers,
             filter_rules,
-        }
+        })
     }
 
     pub fn to_json(&self) -> Value {

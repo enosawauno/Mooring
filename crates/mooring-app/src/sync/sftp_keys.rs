@@ -3,8 +3,10 @@
 //! rclone 默认不校验 SFTP 主机密钥，`--sftp-pin-host-key` 又会不经确认自动接受首钥，
 //! 环境变量 `RCLONE_CONFIG_*_HOST_KEYS` 实测也不生效。所以固定指纹只能这样做：
 //! Mooring 自己跑 `ssh-keyscan` 取公钥、算出 SHA256 指纹给界面展示，用户确认后把
-//! known_hosts 行写到状态目录，启动时写进一次性 rclone 配置文件并用 `--config` 注入。
-//! 没有已确认的指纹就不允许启动 SFTP 任务——缺它时 rclone 会不告警地连接任意主机。
+//! known_hosts 行写到状态目录留档；注入时取内联公钥条目（`"ssh-ed25519 AAAA..."`）
+//! 拼进 rclone 连接字符串。rclone 的 `host_keys` 选项要的是公钥本身，写文件路径会被
+//! 当成公钥解析而报错，不能走那条路。没有已确认的指纹就不允许启动 SFTP 任务——缺它时
+//! rclone 会不告警地连接任意主机。
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -187,12 +189,34 @@ pub fn stored_host_keys(state_dir: &Path, task: &SyncTask) -> Option<PathBuf> {
     if task.backend != SyncBackend::Sftp {
         return None;
     }
-    let path = host_keys_path(state_dir, &task.host, task.port);
+    let path = host_keys_path(state_dir, task.host.as_str(), task.port);
     if path.is_file() {
         Some(path)
     } else {
         None
     }
+}
+
+/// 取一条内联公钥条目（`"algo base64"`）给 rclone 的 `host_keys` 参数用。
+/// 优先 ed25519（与实测指纹一致），没有就退回第一条合法条目。
+pub fn confirmed_key_entry(state_dir: &Path, task: &SyncTask) -> Option<String> {
+    let path = stored_host_keys(state_dir, task)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut fallback = None;
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 3 {
+            continue;
+        }
+        let entry = format!("{} {}", fields[1], fields[2]);
+        if fields[1] == "ssh-ed25519" {
+            return Some(entry);
+        }
+        if fallback.is_none() {
+            fallback = Some(entry);
+        }
+    }
+    fallback
 }
 
 /// 写入确认过的 known_hosts 行；权限 0600，与凭据目录同级的保守权限。

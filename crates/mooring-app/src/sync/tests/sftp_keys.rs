@@ -1,9 +1,8 @@
-use std::path::Path;
 use std::time::Duration;
 
 use mooring_cli::parse;
 
-use super::launch::{engine_args_with_config, host_keys_config, task_cli};
+use super::launch::{connection_string, engine_args, RemoteAuth};
 use super::sftp_keys::{
     ensure_host_keys, fingerprint_of, parse_keyscan, scan_host_keys_with, stored_host_keys,
     write_host_keys, HostKey,
@@ -135,47 +134,50 @@ fn stored_keys_are_scoped_to_host_and_port() {
 }
 
 #[test]
-fn sftp_launch_uses_a_config_file_for_host_keys_and_refuses_without_confirmation() {
-    let dir = scratch("launch");
+fn connection_strings_embed_obscured_credentials_and_inline_host_keys() {
+    let dir = scratch("connection");
+    let auth = RemoteAuth {
+        username: "u".to_string(),
+        obscured_password: "OBSCURED".to_string(),
+    };
+
     let sftp = task("sftp", "nas.lan", 2222);
-    let err = host_keys_config(&sftp, &dir).expect_err("没确认指纹不能启动");
+    let err = connection_string(&sftp, &dir, &auth).expect_err("没确认指纹不能构造连接串");
     assert!(err.contains("指纹"), "{err}");
 
     let keys_path = write_host_keys(&dir, "nas.lan", 2222, &[nas_key()]).unwrap();
-    let conf = host_keys_config(&sftp, &dir)
-        .expect("应当写出配置")
-        .expect("SFTP 需要配置");
-    let text = std::fs::read_to_string(&conf).unwrap();
+    let text = connection_string(&sftp, &dir, &auth).expect("应当拼出 SFTP 连接串");
     assert_eq!(
         text,
-        format!("[mooring]\nhost_keys = {}\n", keys_path.display())
+        format!(
+            ":sftp,host=nas.lan,port=2222,user=u,pass=OBSCURED,encoding=\"Slash,Dot\",host_keys=\"ssh-ed25519 {NAS_ED25519_KEY}\":docs"
+        )
     );
-
-    let cli = task_cli(&sftp, &dir, Path::new("rclone"), "u", "OBSCURED").unwrap();
-    assert_eq!(
-        cli.global_args,
-        vec!["--config".to_string(), conf.display().to_string()]
-    );
-    assert!(cli
-        .env
-        .iter()
-        .all(|(key, _)| key != "RCLONE_CONFIG_MOORING_HOST_KEYS"));
-    assert!(cli
-        .env
-        .iter()
-        .any(|(key, value)| key == "RCLONE_CONFIG_MOORING_PASS" && value == "OBSCURED"));
-
-    let engine = engine_args_with_config(&dir, Some(&conf));
-    assert_eq!(engine[0], "--config");
-    assert_eq!(engine[1], conf.display().to_string());
-    assert_eq!(engine[2], "rcd");
-    assert!(engine.windows(2).any(|pair| pair == ["--rc-addr", "127.0.0.1:0"]));
-    assert!(!engine.iter().any(|arg| arg.contains("OBSCURED")));
+    assert!(!text.contains("known_hosts"), "host_keys 不能是已知文件路径：{text}");
+    assert!(!text.contains(&keys_path.display().to_string()));
 
     let smb = task("smb", "nas.lan", 445);
-    assert!(host_keys_config(&smb, &dir).unwrap().is_none());
-    let cli = task_cli(&smb, &dir, Path::new("rclone"), "u", "OBSCURED").unwrap();
-    assert!(cli.global_args.is_empty());
+    assert_eq!(
+        connection_string(&smb, &dir, &auth).unwrap(),
+        ":smb,host=nas.lan,port=445,user=u,pass=OBSCURED,encoding=\"Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,BackSlash,Ctl,RightSpace,RightPeriod,InvalidUtf8,Dot\":docs"
+    );
+    let webdav = task("webdav", "nas.lan", 5006);
+    assert_eq!(
+        connection_string(&webdav, &dir, &auth).unwrap(),
+        ":webdav,url=\"https://nas.lan:5006\",vendor=other,user=u,pass=OBSCURED,encoding=\"Slash,Dot\":docs"
+    );
+
+    // 引擎不再需要 --config 或 remote 环境变量。
+    let engine = engine_args(&dir);
+    assert_eq!(engine[0], "rcd");
+    assert!(!engine.iter().any(|arg| arg == "--config"));
+    assert!(!engine.iter().any(|arg| arg.contains("OBSCURED")));
+
+    let bad_auth = RemoteAuth {
+        username: "bad\nuser".to_string(),
+        obscured_password: "OBSCURED".to_string(),
+    };
+    assert!(connection_string(&smb, &dir, &bad_auth).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

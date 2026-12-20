@@ -8,6 +8,7 @@ use std::time::Duration;
 use mooring_cli::sync::{build_filter_rules, is_auth_failure, is_auth_failure_line};
 use mooring_cli::{SyncBackend, SyncTask};
 
+use super::launch::RemoteAuth;
 use super::persist::{
     append_history, append_logs, append_timeline_event, failure_from_log_line, set_progress,
     SyncFailure, SyncHistoryEntry, SyncLogEntry, SyncProgress,
@@ -55,8 +56,14 @@ impl ConcurrencyGate {
     }
 }
 
-pub fn copy_request(task: &SyncTask, dry_run: bool, filter_rules: Vec<String>) -> CopyRequest {
-    CopyRequest::from_task(task, dry_run, filter_rules)
+pub fn copy_request(
+    task: &SyncTask,
+    state_dir: &Path,
+    auth: &RemoteAuth,
+    dry_run: bool,
+    filter_rules: Vec<String>,
+) -> Result<CopyRequest, String> {
+    CopyRequest::from_task(task, state_dir, auth, dry_run, filter_rules)
 }
 
 /// 发起 `sync/copy` 并轮询 `job/status` 直到结束。
@@ -210,6 +217,8 @@ pub struct RunReport {
 pub struct TaskRunRequest<'a> {
     pub task: &'a SyncTask,
     pub state_dir: &'a Path,
+    /// 本次运行的凭据（obscured），由调用方在真正访问目标端时从 Vault 取出。
+    pub auth: &'a RemoteAuth,
     pub dry_run: bool,
     pub run_id: u64,
     pub now_ms: u64,
@@ -367,7 +376,13 @@ pub fn run_task(
 
     loop {
         attempts += 1;
-        let copy = copy_request(task, request.dry_run, filter_rules.clone());
+        let copy = copy_request(
+            task,
+            request.state_dir,
+            request.auth,
+            request.dry_run,
+            filter_rules.clone(),
+        )?;
         let jobid = client.start_copy(&copy).map_err(|err| err.to_string())?;
         let mut auth_hit = false;
         let mut stats = SyncStats::default();

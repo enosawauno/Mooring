@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use mooring_cli::sync::{scan_case_collisions, CaseScan, CASE_SCAN_DIR_ENTRY_LIMIT};
 use mooring_cli::SyncTask;
 
-use super::launch::{RcloneCli, REMOTE_NAME};
+use super::launch::{connection_string, RemoteAuth};
 use super::persist::write_atomic;
 
 pub const CASE_EXCLUSIONS_FILE: &str = "sync-case-exclusions.json";
@@ -247,17 +247,12 @@ pub struct LsfStream {
 }
 
 impl LsfStream {
-    fn spawn(cli: &RcloneCli, target: &str) -> Result<Self, String> {
-        let mut command = Command::new(&cli.program);
-        command.args(&cli.global_args).args(["lsf", "-R", target]);
-        for (key, value) in &cli.env {
-            command.env(key, value);
-        }
-        command
+    fn spawn(program: &Path, target: &str) -> Result<Self, String> {
+        let mut child = Command::new(program)
+            .args(["lsf", "-R", target])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|err| format!("起不了 rclone lsf：{err}"))?;
         let stdout = child
@@ -353,17 +348,18 @@ impl Drop for LsfStream {
     }
 }
 
-/// 跑一次预检：源用本地路径、目标用 remote 的 `mooring:<path>`，两侧流式读入并归并。
+/// 跑一次预检：源用本地路径、目标用按任务现拼的连接字符串，两侧流式读入并归并。
 pub fn run_precheck(
     task: &SyncTask,
-    cli: &RcloneCli,
     state_dir: &Path,
+    auth: &RemoteAuth,
+    rclone: &Path,
     now_ms: u64,
 ) -> Result<CaseScan, String> {
     let source_target = task.source.display().to_string();
-    let remote_target = format!("{REMOTE_NAME}:{}", task.path);
-    let mut source = LsfStream::spawn(cli, &source_target)?;
-    let mut target = match LsfStream::spawn(cli, &remote_target) {
+    let remote_target = connection_string(task, state_dir, auth)?;
+    let mut source = LsfStream::spawn(rclone, &source_target)?;
+    let mut target = match LsfStream::spawn(rclone, &remote_target) {
         Ok(stream) => stream,
         Err(err) => {
             let _ = source.finish();

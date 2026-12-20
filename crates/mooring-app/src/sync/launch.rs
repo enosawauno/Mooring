@@ -1,4 +1,4 @@
-//! 引擎启动的纯参数构造：定位二进制、remote 环境变量、rc 参数、obscure 与端口解析。
+//! 引擎启动与 rclone 调用的纯参数构造：定位二进制、连接字符串、rc 参数、obscure 与端口解析。
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -9,13 +9,8 @@ use mooring_cli::{SyncBackend, SyncTask};
 
 use super::htpasswd::HTPASSWD_FILE;
 
-/// 固定的 rclone remote 名；env 变量前缀由它导出。
-pub const REMOTE_NAME: &str = "mooring";
-const REMOTE_ENV_PREFIX: &str = "RCLONE_CONFIG_MOORING_";
 /// rclone 启动日志里报告 RC 端口的标记。
 pub const RC_PORT_MARKER: &str = "Serving remote control on http://127.0.0.1:";
-/// 一次性 remote 配置文件：目前只承载 `host_keys`（环境变量实测无效）。
-pub const REMOTE_CONFIG_FILE: &str = "rclone-remote.conf";
 /// obscure 子进程硬超时。
 pub const OBSCURE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -59,100 +54,83 @@ pub fn locate_rclone(exe: &Path, resources: Option<&Path>) -> Option<PathBuf> {
     locate_rclone_with(exe, resources, override_path.as_deref())
 }
 
-/// remote 的环境变量注入表。密码必须是已经 obscure 过的形式；明文密码不进任何参数。
-pub fn remote_env(
-    task: &SyncTask,
-    username: &str,
-    obscured_password: &str,
-) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    let mut push = |suffix: &str, value: &str| {
-        out.push((format!("{REMOTE_ENV_PREFIX}{suffix}"), value.to_string()));
-    };
-    push("TYPE", task.backend.as_str());
-    push("USER", username);
-    push("PASS", obscured_password);
-    match task.backend {
-        SyncBackend::Smb => {
-            push("HOST", &task.host);
-            push("PORT", &task.port.to_string());
-        }
-        SyncBackend::Webdav => {
-            push("URL", &format!("https://{}:{}", task.host, task.port));
-            push("VENDOR", "other");
-        }
-        SyncBackend::Sftp => {
-            push("HOST", &task.host);
-            push("PORT", &task.port.to_string());
-        }
-    }
-    out
-}
-
-/// 把确认过的 known_hosts 路径写进一次性配置文件；返回该文件路径。
-pub fn write_host_keys_config(state_dir: &Path, host_keys: &Path) -> Result<PathBuf, String> {
-    let text = format!("[mooring]\nhost_keys = {}\n", host_keys.display());
-    let path = state_dir.join(REMOTE_CONFIG_FILE);
-    std::fs::create_dir_all(state_dir).map_err(|err| format!("建不了状态目录：{err}"))?;
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text).map_err(|err| format!("写不了 remote 配置：{err}"))?;
-    std::fs::rename(&tmp, &path).map_err(|err| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("保存 remote 配置失败：{err}")
-    })?;
-    Ok(path)
-}
-
-/// 需要额外配置文件的 backend（目前只有 SFTP 的 host_keys）。SFTP 缺已确认指纹就报错，
-/// 不让 rclone 在不校验主机密钥的情况下连出去。
-pub fn host_keys_config(task: &SyncTask, state_dir: &Path) -> Result<Option<PathBuf>, String> {
-    if task.backend != SyncBackend::Sftp {
-        return Ok(None);
-    }
-    let keys = super::sftp_keys::stored_host_keys(state_dir, task)
-        .ok_or_else(|| "SFTP 任务还没有确认主机指纹".to_string())?;
-    write_host_keys_config(state_dir, &keys).map(Some)
-}
-
-/// 引擎参数加上一次性配置文件。`--config` 是全局选项，必须排在 `rcd` 子命令前。
-pub fn engine_args_with_config(state_dir: &Path, config: Option<&Path>) -> Vec<String> {
-    let mut args = Vec::new();
-    if let Some(path) = config {
-        args.push("--config".to_string());
-        args.push(path.display().to_string());
-    }
-    args.extend(engine_args(state_dir));
-    args
-}
-
-/// rclone 命令行（目前给 `lsf -R` 预检用）需要的东西：程序路径、全局参数、remote 环境变量。
+/// 单次目标端访问的凭据。密码必须是已经 obscure 过的值；明文不进任何参数、文件或环境变量。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RcloneCli {
-    pub program: PathBuf,
-    pub global_args: Vec<String>,
-    pub env: Vec<(String, String)>,
+pub struct RemoteAuth {
+    pub username: String,
+    pub obscured_password: String,
 }
 
-/// 组装某个任务的 rclone CLI 上下文：密码只放环境变量里的 obscure 值，
-/// host_keys 走 `--config` 指向的一次性配置文件，环境变量里不出现 HOST_KEYS。
-pub fn task_cli(
+/// 连接字符串里的参数值：含逗号、冒号或空白时用双引号包起来（rclone 按引号解析）；
+/// 值里再出现引号或反斜杠时无法可靠转义，直接拒掉而不是拼出一个会错位的连接串。
+fn quote_field(value: &str) -> Result<String, String> {
+    if value.chars().any(char::is_control) {
+        return Err(format!("连接参数含控制字符：{value:?}"));
+    }
+    let needs_quote = value.contains(',')
+        || value.contains(':')
+        || value.contains('"')
+        || value.chars().any(char::is_whitespace);
+    if !needs_quote {
+        return Ok(value.to_string());
+    }
+    if value.contains('"') || value.contains('\\') {
+        return Err(format!("连接参数含引号或反斜杠，无法安全转义：{value}"));
+    }
+    Ok(format!("\"{value}\""))
+}
+
+/// 按任务现拼 rclone 连接字符串（`:backend,k=v,...:<path>`），不依赖命名 remote。
+///
+/// 命名 remote 是进程级的，共享引擎里多个任务会互相覆盖；连接字符串跑每次请求自己的配置，
+/// 密码只在这个字符串里以 obscure 形式出现（只在内存与 loopback RC 请求体里，不落盘）。
+/// SFTP 的 `host_keys` 必须是内联公钥条目（`"ssh-ed25519 AAAA..."`）——rclone 该项不接受路径。
+pub fn connection_string(
     task: &SyncTask,
     state_dir: &Path,
-    rclone: &Path,
-    username: &str,
-    obscured_password: &str,
-) -> Result<RcloneCli, String> {
-    let config = host_keys_config(task, state_dir)?;
-    let mut global_args = Vec::new();
-    if let Some(path) = config {
-        global_args.push("--config".to_string());
-        global_args.push(path.display().to_string());
+    auth: &RemoteAuth,
+) -> Result<String, String> {
+    if task.path.chars().any(char::is_control) {
+        return Err("同步目标路径含控制字符".to_string());
     }
-    Ok(RcloneCli {
-        program: rclone.to_path_buf(),
-        global_args,
-        env: remote_env(task, username, obscured_password),
-    })
+    let user = quote_field(&auth.username)?;
+    let password = quote_field(&auth.obscured_password)?;
+    let encoding = quote_field(mooring_cli::sync::backend_encoding(task.backend))?;
+
+    let mut params: Vec<String> = Vec::new();
+    match task.backend {
+        SyncBackend::Smb => {
+            params.push(format!("host={}", quote_field(&task.host)?));
+            params.push(format!("port={}", task.port));
+        }
+        SyncBackend::Webdav => {
+            params.push(format!(
+                "url={}",
+                quote_field(&format!("https://{}:{}", task.host, task.port))?
+            ));
+            params.push("vendor=other".to_string());
+        }
+        SyncBackend::Sftp => {
+            let keys = super::sftp_keys::confirmed_key_entry(state_dir, task)
+                .ok_or_else(|| "SFTP 任务还没有确认主机指纹".to_string())?;
+            params.push(format!("host={}", quote_field(&task.host)?));
+            params.push(format!("port={}", task.port));
+            params.push(format!("user={user}"));
+            params.push(format!("pass={password}"));
+            params.push(format!("encoding={encoding}"));
+            params.push(format!("host_keys={}", quote_field(&keys)?));
+            return Ok(format!(":sftp,{}:{}", params.join(","), task.path));
+        }
+    }
+    params.push(format!("user={user}"));
+    params.push(format!("pass={password}"));
+    params.push(format!("encoding={encoding}"));
+    Ok(format!(
+        ":{},{}:{}",
+        task.backend.as_str(),
+        params.join(","),
+        task.path
+    ))
 }
 
 /// rclone 引擎启动参数：`rcd` 子命令提供 RC API（`rcd` 不接受 `--rc`），

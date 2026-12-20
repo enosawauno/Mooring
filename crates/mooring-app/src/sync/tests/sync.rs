@@ -16,8 +16,8 @@ use super::htpasswd::{
     HTPASSWD_FILE,
 };
 use super::launch::{
-    engine_args, locate_rclone, locate_rclone_with, obscure_password,
-    obscure_password_with_timeout, parse_rc_port, remote_env,
+    connection_string, engine_args, locate_rclone, locate_rclone_with, obscure_password,
+    obscure_password_with_timeout, parse_rc_port, RemoteAuth,
 };
 use super::persist::{
     append_history, append_logs, append_timeline_event, append_timeline_raw, prune_history,
@@ -156,28 +156,30 @@ fn rclone_is_located_in_priority_order() {
 }
 
 #[test]
-fn remote_env_injects_obscured_credentials_without_plaintext() {
-    let env = remote_env(&sync_task("smb", "nas.lan", 445), "enosawa", "OBSCURED_VAL");
-    let map: BTreeMap<_, _> = env.into_iter().collect();
-    assert_eq!(map.get("RCLONE_CONFIG_MOORING_TYPE").map(String::as_str), Some("smb"));
-    assert_eq!(map.get("RCLONE_CONFIG_MOORING_HOST").map(String::as_str), Some("nas.lan"));
-    assert_eq!(map.get("RCLONE_CONFIG_MOORING_PORT").map(String::as_str), Some("445"));
-    assert_eq!(map.get("RCLONE_CONFIG_MOORING_USER").map(String::as_str), Some("enosawa"));
-    assert_eq!(map.get("RCLONE_CONFIG_MOORING_PASS").map(String::as_str), Some("OBSCURED_VAL"));
-    assert!(map.values().all(|value| !value.contains("hunter2")));
+fn connection_strings_carry_per_task_credentials_without_a_named_remote() {
+    let dir = scratch("connection-strings");
+    let auth = RemoteAuth {
+        username: "enosawa".to_string(),
+        obscured_password: "OBSCURED_VAL".to_string(),
+    };
+    let smb = connection_string(&sync_task("smb", "nas.lan", 445), &dir, &auth).unwrap();
+    assert!(smb.starts_with(":smb,host=nas.lan,port=445,user=enosawa,pass=OBSCURED_VAL,"));
+    assert!(smb.contains("encoding=\"Slash,LtGt,"), "{smb}");
+    assert!(smb.ends_with(":p"), "{smb}");
+    assert!(!smb.contains("mooring:"));
 
-    let dav: BTreeMap<_, _> =
-        remote_env(&sync_task("webdav", "nas.lan", 5006), "u", "OB").into_iter().collect();
-    assert_eq!(
-        dav.get("RCLONE_CONFIG_MOORING_URL").map(String::as_str),
-        Some("https://nas.lan:5006")
+    let dav = connection_string(&sync_task("webdav", "nas.lan", 5006), &dir, &auth).unwrap();
+    assert!(
+        dav.starts_with(":webdav,url=\"https://nas.lan:5006\",vendor=other,user=enosawa,pass=OBSCURED_VAL,"),
+        "{dav}"
     );
-    assert_eq!(dav.get("RCLONE_CONFIG_MOORING_VENDOR").map(String::as_str), Some("other"));
 
-    let sftp: BTreeMap<_, _> =
-        remote_env(&sync_task("sftp", "nas.lan", 2222), "u", "OB").into_iter().collect();
-    assert_eq!(sftp.get("RCLONE_CONFIG_MOORING_HOST").map(String::as_str), Some("nas.lan"));
-    assert_eq!(sftp.get("RCLONE_CONFIG_MOORING_PORT").map(String::as_str), Some("2222"));
+    // SFTP 没有确认过的指纹不允许拼连接串，不能用 rclone 默认的不校验连接。
+    let sftp = connection_string(&sync_task("sftp", "nas.lan", 2222), &dir, &auth)
+        .expect_err("未确认指纹必须拒绝");
+    assert!(sftp.contains("指纹"), "{sftp}");
+    assert!(smb.contains("OBSCURED_VAL") && !smb.contains("hunter2"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -192,12 +194,7 @@ fn engine_args_keep_passwords_out_of_argv_and_lock_rc_down() {
     assert!(args.windows(2).any(|pair| pair == ["--retries-sleep", "0"]));
     assert!(!args.iter().any(|arg| arg.contains("hunter2")));
     assert!(!args.iter().any(|arg| {
-        arg == "--rc-user" || arg == "--rc-pass" || arg == "--rc-serve"
-    }));
-
-    let env = remote_env(&sync_task("smb", "nas", 445), "u", "OBSCURED_VAL");
-    assert!(env.iter().all(|(key, value)| {
-        !key.contains("hunter2") && !value.contains("hunter2") && value != "hunter2"
+        arg == "--rc-user" || arg == "--rc-pass" || arg == "--rc-serve" || arg == "--config"
     }));
 }
 
@@ -480,7 +477,18 @@ where
 #[test]
 fn rc_copy_request_has_the_locked_shape_and_basic_auth() {
     let task = sync_task("smb", "nas.lan", 445);
-    let request = CopyRequest::from_task(&task, true, vec!["- .DS_Store".into(), "- **".into()]);
+    let auth = RemoteAuth {
+        username: "u".to_string(),
+        obscured_password: "OB".to_string(),
+    };
+    let request = CopyRequest::from_task(
+        &task,
+        Path::new("."),
+        &auth,
+        true,
+        vec!["- .DS_Store".into(), "- **".into()],
+    )
+    .expect("应当拼出连接串");
     let (port, records, handle) = fake_rc(1, |_, _| (200, r#"{"jobid":7}"#.to_string()));
     let client = RcClient::new(port, "pw");
     assert_eq!(client.start_copy(&request).expect("应当返回 jobid"), 7);
@@ -501,7 +509,7 @@ fn rc_copy_request_has_the_locked_shape_and_basic_auth() {
         req.body,
         json!({
             "srcFs": "/src",
-            "dstFs": "mooring:p",
+            "dstFs": ":smb,host=nas.lan,port=445,user=u,pass=OB,encoding=\"Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,BackSlash,Ctl,RightSpace,RightPeriod,InvalidUtf8,Dot\":p",
             "_async": true,
             "_group": "job/t",
             "createEmptySrcDirs": true,
@@ -813,7 +821,18 @@ fn bandwidth_rates_follow_the_window_and_resend_on_force() {
 #[test]
 fn runner_waits_for_job_and_classifies_outcomes_and_log_lines() {
     let task = sync_task("smb", "nas.lan", 445);
-    let request = copy_request(&task, false, vec!["- **".to_string()]);
+    let auth = RemoteAuth {
+        username: "u".to_string(),
+        obscured_password: "OB".to_string(),
+    };
+    let request = copy_request(
+        &task,
+        Path::new("."),
+        &auth,
+        false,
+        vec!["- **".to_string()],
+    )
+    .expect("应当拼出连接串");
     let (port, records, handle) = fake_rc(3, |index, _| match index {
         0 => (200, r#"{"jobid":7}"#.to_string()),
         1 => (200, r#"{"finished":false,"success":false}"#.to_string()),
@@ -942,9 +961,14 @@ fn run_task_end_to_end_persists_progress_history_logs_and_timeline() {
         ),
     });
     let client = RcClient::new(rport, "pw");
+    let auth = RemoteAuth {
+        username: "u".to_string(),
+        obscured_password: "OB".to_string(),
+    };
     let request = TaskRunRequest {
         task: &task,
         state_dir: &dir,
+        auth: &auth,
         dry_run: false,
         run_id: 7,
         now_ms: 5000,
@@ -1016,9 +1040,14 @@ fn run_task_retries_transient_failure_then_succeeds() {
         ),
     });
     let client = RcClient::new(rport, "pw");
+    let auth = RemoteAuth {
+        username: "u".to_string(),
+        obscured_password: "OB".to_string(),
+    };
     let request = TaskRunRequest {
         task: &task,
         state_dir: &dir,
+        auth: &auth,
         dry_run: false,
         run_id: 8,
         now_ms: 6000,
@@ -1054,9 +1083,14 @@ fn run_task_stops_on_auth_failure_as_snagged() {
         _ => (200, "{}".to_string()),
     });
     let client = RcClient::new(rport, "pw");
+    let auth = RemoteAuth {
+        username: "u".to_string(),
+        obscured_password: "OB".to_string(),
+    };
     let request = TaskRunRequest {
         task: &task,
         state_dir: &dir,
+        auth: &auth,
         dry_run: false,
         run_id: 9,
         now_ms: 7000,
@@ -1089,9 +1123,14 @@ fn run_task_skips_when_target_is_unreachable() {
     let task = sync_task("smb", "127.0.0.1", port);
     let (rport, records, handle) = fake_rc(0, |_, _| (200, "{}".to_string()));
     let client = RcClient::new(rport, "pw");
+    let auth = RemoteAuth {
+        username: "u".to_string(),
+        obscured_password: "OB".to_string(),
+    };
     let request = TaskRunRequest {
         task: &task,
         state_dir: &dir,
+        auth: &auth,
         dry_run: false,
         run_id: 10,
         now_ms: 8000,
@@ -1168,9 +1207,14 @@ fn run_task_applies_persisted_case_exclusions_to_the_filter_rules() {
         _ => (200, r#"{"bytes":1}"#.to_string()),
     });
     let client = RcClient::new(rport, "pw");
+    let auth = RemoteAuth {
+        username: "u".to_string(),
+        obscured_password: "OB".to_string(),
+    };
     let request = TaskRunRequest {
         task: &task,
         state_dir: &dir,
+        auth: &auth,
         dry_run: false,
         run_id: 1,
         now_ms: 5000,
