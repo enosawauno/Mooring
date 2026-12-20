@@ -17,6 +17,7 @@ pub mod runner;
 pub mod service;
 pub mod sftp_keys;
 pub mod trigger;
+pub mod webdav_cert;
 
 #[cfg(test)]
 #[path = "tests/sync.rs"]
@@ -41,3 +42,7 @@ mod launch_cache_test;
 #[cfg(test)]
 #[path = "tests/remote_browse.rs"]
 mod remote_browse_test;
+
+#[cfg(test)]
+#[path = "tests/webdav_cert.rs"]
+mod webdav_cert_test;

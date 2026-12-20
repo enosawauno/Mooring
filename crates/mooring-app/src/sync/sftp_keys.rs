@@ -34,7 +34,7 @@ pub struct HostKey {
     pub fingerprint: String,
 }
 
-fn base64_decode(text: &str) -> Result<Vec<u8>, String> {
+pub(super) fn base64_decode(text: &str) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut buffer: u32 = 0;
     let mut bits: u32 = 0;

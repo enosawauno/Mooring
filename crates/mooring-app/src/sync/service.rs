@@ -36,11 +36,13 @@ use super::trigger::{
     apply_watcher_event, RealtimeWatcherSet, TriggerReason, TriggerScheduler, WatchFn,
     WatcherEvent, REALTIME_DEBOUNCE_MS,
 };
+use super::webdav_cert;
 
 use crate::dto::{
     SyncDetailView, SyncDirEntryView, SyncFailureView, SyncHistoryRow, SyncHostKeyView,
     SyncLogRow, SyncProgressView, SyncRemoteBrowseDraft, SyncRemoteDirsView, SyncRunReportView,
     SyncSaveResult, SyncSnapshotView, SyncTaskDraft, SyncTaskView, SyncTreeView,
+    SyncWebdavCertView,
 };
 
 /// 凭据查表：按主机名取 `(用户名, 明文密码)`。由宿主包进 Vault，同步层不碰加密文件。
@@ -292,6 +294,27 @@ impl SyncService {
     pub fn reorder_tasks(&self, ids: &[String]) -> Result<(), String> {
         crate::config_write::sync_reorder(&self.config_path, ids)?;
         self.refresh_tasks()
+    }
+
+    /// 抓取 WebDAV 服务器证书并给出 SHA256 指纹，供界面展示让用户确认。
+    pub fn scan_webdav_cert(&self, host: &str, port: u16) -> Result<SyncWebdavCertView, String> {
+        let cert = webdav_cert::scan_webdav_cert(host, port)?;
+        Ok(SyncWebdavCertView {
+            host: host.trim().to_string(),
+            port,
+            subject: cert.subject,
+            fingerprint: cert.fingerprint,
+            not_after: cert.not_after,
+            pem: cert.pem,
+        })
+    }
+
+    /// 保存用户确认的 WebDAV 证书；若引擎在跑，重置会话让它带新的 `--ca-cert` 重启。
+    pub fn confirm_webdav_cert(&self, host: &str, port: u16, pem: &str) -> Result<(), String> {
+        webdav_cert::save_cert(&self.state_dir, host, port, pem)?;
+        let mut inner = lock(&self.inner);
+        inner.engine = None;
+        Ok(())
     }
 
     /// 列出远端目录供表单点选。凭据只在内存里用：优先表单填的值，缺的从 Vault 取；
@@ -668,6 +691,8 @@ fn run_status_text(status: RunStatus) -> &'static str {
 fn task_view(task: &SyncTask, state_dir: &Path, progress: Option<&SyncProgress>) -> SyncTaskView {
     let host_keys_ready = task.backend != SyncBackend::Sftp
         || sftp_keys::stored_host_keys(state_dir, task).is_some();
+    let webdav_cert_ready = task.backend != SyncBackend::Webdav
+        || webdav_cert::has_cert(state_dir, &task.host, task.port);
     let progress = progress.map(|item| SyncProgressView {
         state: item.state.clone(),
         message: item.message.clone(),
@@ -721,6 +746,7 @@ fn task_view(task: &SyncTask, state_dir: &Path, progress: Option<&SyncProgress>)
         transfers: task.transfers,
         mode: task.mode.as_str().to_string(),
         host_keys_ready,
+        webdav_cert_ready,
         progress,
         realtime_unavailable,
     }

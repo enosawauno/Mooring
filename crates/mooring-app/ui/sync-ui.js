@@ -11,6 +11,7 @@ function syncState() {
       form: { open: false, editingId: null, step: 1, values: null, tree: [], browse: { rel: "", items: [], error: "", loading: false }, error: "", busy: false },
       preview: null,
       hostKey: null,
+      webdavCert: null,
       remoteBrowse: null,
       busy: false,
       pendingDelete: null
@@ -62,6 +63,34 @@ const SYNC_STATE_TEXT = {
 };
 
 const SYNC_PROTOCOL = { smb: "SMB", webdav: "WebDAV", sftp: "SFTP" };
+const SYNC_DEFAULT_PORTS = { smb: 445, webdav: 443, sftp: 22 };
+
+function syncEffectivePort(draft) {
+  const port = Number(draft && draft.port);
+  if (Number.isFinite(port) && port > 0) return port;
+  return SYNC_DEFAULT_PORTS[draft && draft.backend] || 443;
+}
+
+function syncRemoteCertError(message) {
+  return /certificate signed by unknown authority|x509:|failed to verify certificate/i.test(String(message || ""));
+}
+
+async function syncOpenWebdavCert(host, port, retry) {
+  const sync = syncState();
+  sync.webdavCert = { host, port, loading: true, error: "", cert: null, retry: retry || null };
+  render();
+  try {
+    const cert = await bridge.syncScanWebdavCert(host, port);
+    if (!sync.webdavCert) return;
+    sync.webdavCert.cert = cert;
+    sync.webdavCert.loading = false;
+  } catch (err) {
+    if (!sync.webdavCert) return;
+    sync.webdavCert.loading = false;
+    sync.webdavCert.error = String(err);
+  }
+  render();
+}
 const SYNC_TRIGGER = { manual: "手动", interval: "定时", realtime: "实时" };
 const SYNC_MODE_TEXT = { copy: "仅上传", download: "仅下载", bisync: "双向同步" };
 const SYNC_REMOTE_PATH_HINT = {
@@ -202,6 +231,7 @@ function syncDetailHTML(task, detail) {
         <button class="btn" data-act="sync-recheck" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>重新检测冲突</button>
         <button class="btn" data-act="sync-edit" data-id="${esc(task.id)}">编辑任务</button>
         ${task.backend === "sftp" ? `<button class="btn" data-act="sync-scan-keys" data-id="${esc(task.id)}">${task.host_keys_ready ? "重新确认指纹" : "确认主机指纹"}</button>` : ""}
+        ${task.backend === "webdav" ? `<button class="btn" data-act="sync-webdav-cert" data-id="${esc(task.id)}">${task.webdav_cert_ready ? "重新确认 WebDAV 证书" : "确认 WebDAV 证书"}</button>` : ""}
         <button class="btn" data-act="sync-delete" data-id="${esc(task.id)}">${state.sync.pendingDelete === task.id ? "确认删除" : "删除任务"}</button>
       </div>
 
@@ -479,6 +509,11 @@ async function syncLoadRemoteDir(path) {
     sync.remoteBrowse.view = null;
     sync.remoteBrowse.loading = false;
     sync.remoteBrowse.error = String(err);
+    if (state.sync.form.open && draft.backend === "webdav" && syncRemoteCertError(String(err))) {
+      render();
+      await syncOpenWebdavCert(draft.host, syncEffectivePort(draft), { type: "browse" });
+      return;
+    }
   }
   render();
 }
@@ -520,8 +555,36 @@ function syncRemoteBrowseOverlayHTML() {
   </div>`;
 }
 
+function syncWebdavCertOverlayHTML() {
+  const sync = syncState();
+  const item = sync.webdavCert;
+  if (!item) return "";
+  const cert = item.cert;
+  return `<div class="overlay">
+    <div class="add-panel sync-preview-panel" role="dialog" aria-modal="true" aria-label="确认 WebDAV 服务器证书">
+      <div class="add-head"><span class="add-title">确认 WebDAV 服务器证书</span>
+        <button class="fb-close" data-act="sync-webdavcert-cancel" aria-label="关闭"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+      <div class="sync-preview-body">
+        <p class="sync-preview-lead">${esc(item.host)}:${item.port} 的 HTTPS 证书不受系统信任。请核对下面的指纹与 NAS 上的证书一致后再确认；确认后只信任这一张证书，不跳过校验。</p>
+        ${item.loading ? `<p class="sync-preview-lead">正在读取服务器证书…</p>` : ""}
+        ${item.error ? `<div class="detail-note s-snagged sync-remote-error">${esc(item.error)}</div>` : ""}
+        ${cert ? `<div class="sync-key-list">
+            <div class="sync-key-row"><b>主体</b><code>${esc(cert.subject || "—")}</code></div>
+            <div class="sync-key-row"><b>SHA256 指纹</b><code>${esc(cert.fingerprint)}</code></div>
+            <div class="sync-key-row"><b>有效期至</b><code>${esc(cert.not_after || "—")}</code></div>
+          </div>` : ""}
+      </div>
+      <div class="add-foot">
+        <button class="btn" data-act="sync-webdavcert-cancel">取消</button>
+        ${item.error ? `<button class="btn" data-act="sync-webdavcert-retry" ${sync.busy ? "disabled" : ""}>重新读取</button>` : ""}
+        <button class="btn primary" data-act="sync-webdavcert-confirm" ${cert && !item.loading ? "" : "disabled"}>确认并信任</button>
+      </div>
+    </div>
+  </div>`;
+}
+
 function syncOverlayHTML() {
-  return `${syncFormOverlayHTML()}${syncRemoteBrowseOverlayHTML()}${syncPreviewOverlayHTML()}${syncHostKeyOverlayHTML()}`;
+  return `${syncFormOverlayHTML()}${syncRemoteBrowseOverlayHTML()}${syncWebdavCertOverlayHTML()}${syncPreviewOverlayHTML()}${syncHostKeyOverlayHTML()}`;
 }
 
 function emptySyncDraft() {
@@ -746,6 +809,129 @@ function syncStepError(form, step) {
   return "";
 }
 
+async function syncTriggerTask(taskId, previewOnly) {
+  const sync = syncState();
+  const task = syncTaskOf(taskId);
+  if (!task) return;
+  if (task.backend === "sftp" && !task.host_keys_ready) {
+    sync.hostKey = { taskId, host: task.host, keys: [], scanned: false, error: "" };
+    render();
+    return;
+  }
+  sync.busy = true;
+  render();
+  try {
+    const report = await bridge.syncTrigger(taskId, previewOnly);
+    sync.busy = false;
+    if (task.backend === "webdav" && syncRemoteCertError(report && report.message)) {
+      await syncOpenWebdavCert(task.host, task.port, {
+        type: "trigger",
+        taskId,
+        previewOnly: Boolean(previewOnly)
+      });
+      return;
+    }
+    if (report.preview_required) {
+      sync.preview = {
+        taskId,
+        taskName: task.name || taskId,
+        loading: false,
+        report,
+        conflicts: (sync.detail && sync.detail.conflict_groups) || [],
+        skippedDirs: (sync.detail && sync.detail.skipped_dirs) || [],
+        warning: "",
+        error: ""
+      };
+    } else {
+      toast(report.status === "success" ? "同步完成" : report.message || `同步结束：${report.status}`);
+    }
+    await refreshSyncSnapshot();
+    await loadSyncDetail(taskId);
+  } catch (err) {
+    sync.busy = false;
+    const message = String(err);
+    if (task.backend === "webdav" && syncRemoteCertError(message)) {
+      render();
+      await syncOpenWebdavCert(task.host, task.port, {
+        type: "trigger",
+        taskId,
+        previewOnly: Boolean(previewOnly)
+      });
+      return;
+    }
+    toast(message);
+  }
+  render();
+}
+
+async function syncRetryPreview(taskId) {
+  const sync = syncState();
+  const task = syncTaskOf(taskId);
+  if (!task) return;
+  sync.preview = {
+    taskId,
+    taskName: task.name || taskId,
+    loading: true,
+    report: null,
+    conflicts: (sync.detail && sync.detail.conflict_groups) || [],
+    skippedDirs: (sync.detail && sync.detail.skipped_dirs) || [],
+    warning: "",
+    error: ""
+  };
+  render();
+  try {
+    const report = await bridge.syncTrigger(taskId, true);
+    if (task.backend === "webdav" && syncRemoteCertError(report && report.message)) {
+      await syncOpenWebdavCert(task.host, task.port, { type: "preview", taskId });
+      return;
+    }
+    if (sync.preview && sync.preview.taskId === taskId) {
+      sync.preview = { ...sync.preview, loading: false, report };
+    }
+    await refreshSyncSnapshot();
+    await loadSyncDetail(taskId);
+    if (sync.preview && sync.preview.taskId === taskId) {
+      sync.preview = {
+        ...sync.preview,
+        conflicts: (sync.detail && sync.detail.conflict_groups) || [],
+        skippedDirs: (sync.detail && sync.detail.skipped_dirs) || []
+      };
+    }
+  } catch (err) {
+    const message = String(err);
+    if (task.backend === "webdav" && syncRemoteCertError(message)) {
+      await syncOpenWebdavCert(task.host, task.port, { type: "preview", taskId });
+      return;
+    }
+    if (sync.preview && sync.preview.taskId === taskId) {
+      sync.preview = { ...sync.preview, loading: false, error: message };
+    }
+  }
+  render();
+}
+
+async function syncFinishWebdavCertRetry(retry) {
+  const sync = syncState();
+  await refreshSyncSnapshot();
+  if (retry && retry.type === "browse" && sync.remoteBrowse) {
+    render();
+    await syncLoadRemoteDir(sync.remoteBrowse.draft.path);
+    return;
+  }
+  if (retry && retry.type === "preview" && retry.taskId) {
+    await syncRetryPreview(retry.taskId);
+    return;
+  }
+  if (retry && retry.type === "trigger" && retry.taskId) {
+    await syncTriggerTask(retry.taskId, Boolean(retry.previewOnly));
+    return;
+  }
+  if (retry && retry.taskId) {
+    await loadSyncDetail(retry.taskId);
+  }
+  render();
+}
+
 async function handleSyncAction(action, id) {
   const sync = syncState();
   if (action === "sync-new") {
@@ -816,6 +1002,46 @@ async function handleSyncAction(action, id) {
     sync.remoteBrowse = null;
     sync.form.error = "";
     render();
+    return true;
+  }
+  if (action === "sync-webdav-cert") {
+    const task = syncTaskOf(id || sync.selected);
+    if (!task || task.backend !== "webdav") return true;
+    await syncOpenWebdavCert(task.host, task.port, { type: "task", taskId: task.id });
+    return true;
+  }
+  if (action === "sync-webdavcert-cancel") {
+    const item = sync.webdavCert;
+    sync.webdavCert = null;
+    if (item && item.retry && item.retry.type === "preview" && sync.preview) {
+      sync.preview = { ...sync.preview, loading: false, error: "WebDAV 服务器证书未确认，预览已暂停" };
+    }
+    render();
+    return true;
+  }
+  if (action === "sync-webdavcert-retry") {
+    const item = sync.webdavCert;
+    if (!item) return true;
+    await syncOpenWebdavCert(item.host, item.port, item.retry);
+    return true;
+  }
+  if (action === "sync-webdavcert-confirm") {
+    const item = sync.webdavCert;
+    if (!item || !item.cert) return true;
+    sync.busy = true;
+    render();
+    try {
+      await bridge.syncConfirmWebdavCert(item.host, item.port, item.cert.pem);
+      const retry = item.retry || null;
+      sync.webdavCert = null;
+      sync.busy = false;
+      toast("已信任该 WebDAV 证书");
+      await syncFinishWebdavCertRetry(retry);
+    } catch (err) {
+      sync.busy = false;
+      if (sync.webdavCert) sync.webdavCert.error = String(err);
+      render();
+    }
     return true;
   }
   if (action === "sync-pick-folder") {
@@ -889,16 +1115,26 @@ async function handleSyncAction(action, id) {
       error: ""
     };
     render();
+    const submitTask = syncTaskOf(taskId);
     try {
       const report = await bridge.syncTrigger(taskId, true);
+      if (submitTask && submitTask.backend === "webdav" && syncRemoteCertError(report && report.message)) {
+        await syncOpenWebdavCert(submitTask.host, submitTask.port, { type: "preview", taskId });
+        return true;
+      }
       if (sync.preview && sync.preview.taskId === taskId) {
         sync.preview = { ...sync.preview, loading: false, report };
       }
       await refreshSyncSnapshot();
       await loadSyncDetail(taskId);
     } catch (err) {
+      const message = String(err);
+      if (submitTask && submitTask.backend === "webdav" && syncRemoteCertError(message)) {
+        await syncOpenWebdavCert(submitTask.host, submitTask.port, { type: "preview", taskId });
+        return true;
+      }
       if (sync.preview && sync.preview.taskId === taskId) {
-        sync.preview = { ...sync.preview, loading: false, error: String(err) };
+        sync.preview = { ...sync.preview, loading: false, error: message };
       }
     }
     render();
@@ -923,40 +1159,7 @@ async function handleSyncAction(action, id) {
     return true;
   }
   if (action === "sync-run" || action === "sync-preview") {
-    const taskId = id || sync.selected;
-    const task = syncTaskOf(taskId);
-    if (!task) return true;
-    if (task.backend === "sftp" && !task.host_keys_ready) {
-      sync.hostKey = { taskId, host: task.host, keys: [], scanned: false, error: "" };
-      render();
-      return true;
-    }
-    sync.busy = true;
-    render();
-    try {
-      const report = await bridge.syncTrigger(taskId, action === "sync-preview");
-      sync.busy = false;
-      if (report.preview_required) {
-        sync.preview = {
-          taskId,
-          taskName: task.name || taskId,
-          loading: false,
-          report,
-          conflicts: (sync.detail && sync.detail.conflict_groups) || [],
-          skippedDirs: (sync.detail && sync.detail.skipped_dirs) || [],
-          warning: "",
-          error: ""
-        };
-      } else {
-        toast(report.status === "success" ? "同步完成" : report.message || `同步结束：${report.status}`);
-      }
-      await refreshSyncSnapshot();
-      await loadSyncDetail(taskId);
-    } catch (err) {
-      sync.busy = false;
-      toast(String(err));
-    }
-    render();
+    await syncTriggerTask(id || sync.selected, action === "sync-preview");
     return true;
   }
   if (action === "sync-preview-cancel") {
@@ -1286,6 +1489,16 @@ document.addEventListener("keydown", (event) => {
   if (document.querySelector(".sync-select.open")) {
     event.preventDefault();
     closeSyncSelects();
+    return;
+  }
+  if (sync.webdavCert) {
+    event.preventDefault();
+    const item = sync.webdavCert;
+    sync.webdavCert = null;
+    if (item && item.retry && item.retry.type === "preview" && sync.preview) {
+      sync.preview = { ...sync.preview, loading: false, error: "WebDAV 服务器证书未确认，预览已暂停" };
+    }
+    render();
     return;
   }
   if (sync.remoteBrowse) {

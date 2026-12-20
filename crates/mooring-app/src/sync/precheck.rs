@@ -247,9 +247,11 @@ pub struct LsfStream {
 }
 
 impl LsfStream {
-    fn spawn(program: &Path, target: &str) -> Result<Self, String> {
+    fn spawn(program: &Path, extra_args: &[String], target: &str) -> Result<Self, String> {
         let mut child = Command::new(program)
-            .args(["lsf", "-R", target])
+            .args(["lsf", "-R"])
+            .args(extra_args)
+            .arg(target)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -358,8 +360,9 @@ pub fn run_precheck(
 ) -> Result<CaseScan, String> {
     let source_target = task.source.display().to_string();
     let remote_target = connection_string(task, state_dir, auth)?;
-    let mut source = LsfStream::spawn(rclone, &source_target)?;
-    let mut target = match LsfStream::spawn(rclone, &remote_target) {
+    let ca_args = super::webdav_cert::cert_args_for(state_dir, task.backend, &task.host, task.port);
+    let mut source = LsfStream::spawn(rclone, &[], &source_target)?;
+    let mut target = match LsfStream::spawn(rclone, &ca_args, &remote_target) {
         Ok(stream) => stream,
         Err(err) => {
             let _ = source.finish();

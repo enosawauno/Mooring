@@ -96,7 +96,8 @@ pub fn browse_remote(
                 err
             }
         })?;
-    let names = list_remote_dirs(&rclone, &connection, BROWSE_TIMEOUT)?;
+    let extra_args = super::webdav_cert::cert_args_for(state_dir, backend, host, port);
+    let names = list_remote_dirs(&rclone, &extra_args, &connection, BROWSE_TIMEOUT)?;
     let entries = names
         .into_iter()
         .map(|name| {
@@ -227,11 +228,14 @@ pub fn clean_rclone_error(stderr: &str, fallback: &str) -> String {
 /// 执行 `rclone lsf --dirs-only --format p <connection>`，硬超时 `timeout`。
 pub fn list_remote_dirs(
     rclone: &Path,
+    extra_args: &[String],
     connection: &str,
     timeout: Duration,
 ) -> Result<Vec<String>, String> {
     let mut child = Command::new(rclone)
-        .args(["lsf", "--dirs-only", "--format", "p", connection])
+        .args(["lsf", "--dirs-only", "--format", "p"])
+        .args(extra_args)
+        .arg(connection)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -377,6 +377,7 @@ pub struct SyncTaskView {
     pub transfers: u8,
     pub mode: String,
     pub host_keys_ready: bool,
+    pub webdav_cert_ready: bool,
     pub progress: Option<SyncProgressView>,
     pub realtime_unavailable: Option<String>,
 }
@@ -486,4 +487,14 @@ pub struct SyncRemoteDirsView {
     pub entries: Vec<SyncRemoteEntryView>,
     /// 起始路径被规整（如 SMB 误填绝对路径）时的提示，界面在列表上方展示。
     pub notice: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncWebdavCertView {
+    pub host: String,
+    pub port: u16,
+    pub subject: String,
+    pub fingerprint: String,
+    pub not_after: String,
+    pub pem: String,
 }

@@ -267,6 +267,14 @@ const bridge = {
     return TAURI.core.invoke("sync_browse_remote", { draft });
   },
 
+  async syncScanWebdavCert(hostName, port) {
+    return TAURI.core.invoke("sync_scan_webdav_cert", { hostName, port });
+  },
+
+  async syncConfirmWebdavCert(hostName, port, pem) {
+    return TAURI.core.invoke("sync_confirm_webdav_cert", { hostName, port, pem });
+  },
+
   async syncCredentialHint(hostName) {
     return TAURI.core.invoke("sync_credential_hint", { hostName });
   },

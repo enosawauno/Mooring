@@ -143,6 +143,33 @@ pub fn sync_credential_hint(
     host.sync_credential_hint(&host_name)
 }
 
+/// 抓取 WebDAV 服务器证书（返回 PEM 与 SHA256 指纹），供用户确认信任该证书。
+#[tauri::command]
+pub async fn sync_scan_webdav_cert(
+    host: State<'_, Arc<Host>>,
+    host_name: String,
+    port: u16,
+) -> Result<crate::dto::SyncWebdavCertView, String> {
+    let host = Arc::clone(host.inner());
+    tauri::async_runtime::spawn_blocking(move || host.sync_scan_webdav_cert(&host_name, port))
+        .await
+        .map_err(|err| format!("读取 WebDAV 证书失败：{err}"))?
+}
+
+/// 保存用户确认的 WebDAV 服务器证书（只信任这一张，不跳过校验）。
+#[tauri::command]
+pub async fn sync_confirm_webdav_cert(
+    host: State<'_, Arc<Host>>,
+    host_name: String,
+    port: u16,
+    pem: String,
+) -> Result<(), String> {
+    let host = Arc::clone(host.inner());
+    tauri::async_runtime::spawn_blocking(move || host.sync_confirm_webdav_cert(&host_name, port, &pem))
+        .await
+        .map_err(|err| format!("保存 WebDAV 证书失败：{err}"))?
+}
+
 /// 弹系统文件夹选择框，给电脑端路径挑一个目录；取消返回空。
 #[tauri::command]
 pub async fn pick_sync_source_folder(initial: Option<String>) -> Result<Option<String>, String> {

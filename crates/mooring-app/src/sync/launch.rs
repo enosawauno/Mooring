@@ -202,7 +202,7 @@ pub fn connection_string_for(
 /// rclone 引擎启动参数：`rcd` 子命令提供 RC API（`rcd` 不接受 `--rc`），
 /// 只绑 loopback 随机端口 + htpasswd，不开 rc-serve，不把密码放进 argv。
 pub fn engine_args(state_dir: &Path) -> Vec<String> {
-    vec![
+    let mut args = vec![
         "rcd".to_string(),
         "--rc-addr".to_string(),
         "127.0.0.1:0".to_string(),
@@ -215,7 +215,10 @@ pub fn engine_args(state_dir: &Path) -> Vec<String> {
         "1".to_string(),
         "--retries-sleep".to_string(),
         "0".to_string(),
-    ]
+    ];
+    // 已确认的 WebDAV 服务器证书：引擎级信任，任务请求时才能连自签的 NAS WebDAV。
+    args.extend(super::webdav_cert::all_cert_args(state_dir));
+    args
 }
 
 /// 从 rclone 启动日志里读 RC 实际端口；行里没有标记或端口非法时返回 `None`。

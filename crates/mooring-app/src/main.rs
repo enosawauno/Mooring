@@ -327,6 +327,8 @@ fn main() {
             commands::sync_browse_dir,
             commands::sync_credential_hint,
             commands::sync_browse_remote,
+            commands::sync_scan_webdav_cert,
+            commands::sync_confirm_webdav_cert,
             commands::pick_sync_source_folder
         ])
         .setup(move |app| {

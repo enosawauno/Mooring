@@ -103,6 +103,18 @@ impl Host {
         self.sync.browse_remote(draft)
     }
 
+    pub fn sync_scan_webdav_cert(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Result<crate::dto::SyncWebdavCertView, String> {
+        self.sync.scan_webdav_cert(host, port)
+    }
+
+    pub fn sync_confirm_webdav_cert(&self, host: &str, port: u16, pem: &str) -> Result<(), String> {
+        self.sync.confirm_webdav_cert(host, port, pem)
+    }
+
     pub fn sync_trigger(
         &self,
         task_id: &str,
