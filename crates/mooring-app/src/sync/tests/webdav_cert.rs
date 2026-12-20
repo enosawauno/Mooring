@@ -6,8 +6,8 @@ use mooring_cli::SyncBackend;
 use super::service::{CredentialLookup, SyncService};
 use super::trigger::WatchFn;
 use super::webdav_cert::{
-    all_cert_args, cert_args_for, cert_path, fingerprint_of_pem, has_cert, pem_to_der, save_cert,
-    scan_webdav_cert, WEBDAV_CERT_DIR,
+    all_cert_args, cert_args_for, cert_covers_host, cert_path, fingerprint_of_pem, has_cert,
+    pem_to_der, san_text_covers_host, save_cert, scan_webdav_cert, WEBDAV_CERT_DIR,
 };
 use crate::dto::SyncRemoteBrowseDraft;
 
@@ -197,5 +197,92 @@ fn webdav_browse_passes_confirmed_certificate_to_rclone() {
         args.contains(&cert_path(&dir, "nas.lan", 5006).display().to_string()),
         "{args}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+fn make_cert_with_san(dir: &Path, name: &str, san: &str) -> PathBuf {
+    let cert = dir.join(format!("{name}.pem"));
+    let key = dir.join(format!("{name}.key"));
+    let status = std::process::Command::new("openssl")
+        .args([
+            "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj",
+        ])
+        .arg(format!("/CN={name}"))
+        .args(["-addext"])
+        .arg(format!("subjectAltName={san}"))
+        .arg("-keyout")
+        .arg(&key)
+        .arg("-out")
+        .arg(&cert)
+        .output()
+        .expect("起不了 openssl");
+    assert!(
+        status.status.success(),
+        "openssl 生成带 SAN 的测试证书失败：{}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    cert
+}
+
+#[test]
+fn san_text_covers_ip_dns_and_single_level_wildcards() {
+    let cn_only = "X509v3 Subject Alternative Name:\n    DNS:fnOS";
+    assert!(!san_text_covers_host(cn_only, "192.0.2.10"));
+    assert!(san_text_covers_host(cn_only, "fnos"));
+
+    let mixed = "IP Address:192.0.2.10, DNS:nas.local, DNS:*.example.com";
+    assert!(san_text_covers_host(mixed, "192.0.2.10"));
+    assert!(!san_text_covers_host(mixed, "192.0.2.11"));
+    assert!(san_text_covers_host(mixed, "NAS.local"));
+    assert!(san_text_covers_host(mixed, "a.example.com"));
+    assert!(!san_text_covers_host(mixed, "a.b.example.com"));
+
+    let powershell_style = "IP Address=127.0.0.1, DNS Name=scan.local";
+    assert!(san_text_covers_host(powershell_style, "127.0.0.1"));
+    assert!(san_text_covers_host(powershell_style, "scan.local"));
+    assert!(!san_text_covers_host("", "127.0.0.1"));
+}
+
+#[cfg(unix)]
+#[test]
+fn cert_covers_host_follows_san_not_common_name() {
+    let dir = scratch("covers");
+    let no_san = make_self_signed(&dir, "192.0.2.10").0;
+    let pem = std::fs::read_to_string(&no_san).unwrap();
+    assert!(
+        !cert_covers_host(&pem, "192.0.2.10").expect("应能读取 SAN"),
+        "只有 CN 没有 SAN 的证书无法按 IP 通过校验"
+    );
+
+    let with_ip = make_cert_with_san(&dir, "with-ip", "IP:192.0.2.10, DNS:nas.local");
+    let pem = std::fs::read_to_string(&with_ip).unwrap();
+    assert!(cert_covers_host(&pem, "192.0.2.10").unwrap());
+    assert!(cert_covers_host(&pem, "nas.local").unwrap());
+    assert!(!cert_covers_host(&pem, "192.0.2.11").unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn confirm_rejects_certificate_that_does_not_cover_host() {
+    let dir = scratch("confirm-san");
+    let watch: WatchFn = Arc::new(|_| Err(mooring_core::WatchError("测试不启动监听".to_string())));
+    let creds: CredentialLookup = Arc::new(|_| None);
+    let svc = SyncService::new(dir.join("mooring.json"), dir.clone(), creds, watch);
+
+    let bad = make_self_signed(&dir, "fnOS").0;
+    let bad_pem = std::fs::read_to_string(&bad).unwrap();
+    let err = svc
+        .confirm_webdav_cert("192.0.2.10", 443, &bad_pem)
+        .expect_err("不覆盖当前主机的证书不能保存");
+    assert!(err.contains("不包含 192.0.2.10"), "{err}");
+    assert!(!has_cert(&dir, "192.0.2.10", 443));
+
+    let good = make_cert_with_san(&dir, "good", "IP:192.0.2.10");
+    let good_pem = std::fs::read_to_string(&good).unwrap();
+    svc.confirm_webdav_cert("192.0.2.10", 5006, &good_pem)
+        .expect("覆盖当前地址的证书应当保存");
+    assert!(has_cert(&dir, "192.0.2.10", 5006));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -13,6 +13,7 @@ pub mod reachability;
 pub mod record;
 pub mod remote_browse;
 pub mod retry;
+pub mod routing;
 pub mod runner;
 pub mod service;
 pub mod sftp_keys;
@@ -46,3 +47,7 @@ mod remote_browse_test;
 #[cfg(test)]
 #[path = "tests/webdav_cert.rs"]
 mod webdav_cert_test;
+
+#[cfg(test)]
+#[path = "tests/routing.rs"]
+mod routing_test;

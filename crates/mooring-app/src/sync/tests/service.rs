@@ -5,6 +5,7 @@ use mooring_cli::SyncBackend;
 
 use super::*;
 use crate::dto::SyncTaskDraft;
+use crate::sync::persist::set_progress;
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("mooring-sync-svc-{}-{name}", std::process::id()));

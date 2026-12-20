@@ -63,7 +63,12 @@ const SYNC_STATE_TEXT = {
 };
 
 const SYNC_PROTOCOL = { smb: "SMB", webdav: "WebDAV", sftp: "SFTP" };
-const SYNC_DEFAULT_PORTS = { smb: 445, webdav: 443, sftp: 22 };
+const SYNC_DEFAULT_PORTS = { smb: 445, webdav: 5006, sftp: 21 };
+
+function syncPortHint(backend) {
+  const port = SYNC_DEFAULT_PORTS[backend];
+  return port ? `例如 ${port}` : "端口";
+}
 
 function syncEffectivePort(draft) {
   const port = Number(draft && draft.port);
@@ -83,6 +88,7 @@ async function syncOpenWebdavCert(host, port, retry) {
     const cert = await bridge.syncScanWebdavCert(host, port);
     if (!sync.webdavCert) return;
     sync.webdavCert.cert = cert;
+    if (cert && cert.port) sync.webdavCert.port = cert.port;
     sync.webdavCert.loading = false;
   } catch (err) {
     if (!sync.webdavCert) return;
@@ -331,7 +337,7 @@ function syncFormOverlayHTML() {
       ${field("name", "显示名称", "留空自动生成")}
       <div class="sync-field"><label>协议${req(true)}</label>${syncSelectHTML("backend", SYNC_BACKEND_OPTIONS, v.backend)}</div>
       ${field("host", "主机地址", "IP 或主机名", { required: true })}
-      ${field("port", "端口", "留空用默认（445/443/22）", { extra: 'inputmode="numeric"' })}
+      ${field("port", "端口", syncPortHint(v.backend), { required: true, extra: 'inputmode="numeric"' })}
       ${field("username", "用户名", "登录账号", { required: true })}
       <div class="sync-field">
         <label>密码${req(true)}</label>
@@ -490,10 +496,11 @@ function syncRemoteDraft() {
   };
 }
 
-async function syncLoadRemoteDir(path) {
+async function syncLoadRemoteDir(path, opts) {
   const sync = syncState();
   const browse = sync.remoteBrowse;
   if (!browse) return;
+  const allowCertPrompt = !opts || opts.allowCertPrompt !== false;
   browse.loading = true;
   browse.error = "";
   const draft = { ...browse.draft, path: path || "" };
@@ -509,7 +516,7 @@ async function syncLoadRemoteDir(path) {
     sync.remoteBrowse.view = null;
     sync.remoteBrowse.loading = false;
     sync.remoteBrowse.error = String(err);
-    if (state.sync.form.open && draft.backend === "webdav" && syncRemoteCertError(String(err))) {
+    if (allowCertPrompt && state.sync.form.open && draft.backend === "webdav" && syncRemoteCertError(String(err))) {
       render();
       await syncOpenWebdavCert(draft.host, syncEffectivePort(draft), { type: "browse" });
       return;
@@ -560,6 +567,7 @@ function syncWebdavCertOverlayHTML() {
   const item = sync.webdavCert;
   if (!item) return "";
   const cert = item.cert;
+  const uncovered = Boolean(cert && cert.host_covered === false);
   return `<div class="overlay">
     <div class="add-panel sync-preview-panel" role="dialog" aria-modal="true" aria-label="确认 WebDAV 服务器证书">
       <div class="add-head"><span class="add-title">确认 WebDAV 服务器证书</span>
@@ -568,6 +576,7 @@ function syncWebdavCertOverlayHTML() {
         <p class="sync-preview-lead">${esc(item.host)}:${item.port} 的 HTTPS 证书不受系统信任。请先确认主机与端口指向的是 WebDAV 服务，再核对下面的指纹与 NAS 上的证书一致后确认；确认后只信任这一张证书，不跳过校验。</p>
         ${item.loading ? `<p class="sync-preview-lead">正在读取服务器证书…</p>` : ""}
         ${item.error ? `<div class="detail-note s-snagged sync-remote-error">${esc(item.error)}</div>` : ""}
+        ${uncovered ? `<div class="detail-note s-snagged sync-remote-error">该证书不包含 ${esc(item.host)} 的地址或域名，按当前地址访问无法通过校验。请确认端口是否填写正确，或改用证书覆盖的地址/域名。</div>` : ""}
         ${cert ? `<div class="sync-key-list">
             <div class="sync-key-row"><b>主体</b><code>${esc(cert.subject || "—")}</code></div>
             <div class="sync-key-row"><b>SHA256 指纹</b><code>${esc(cert.fingerprint)}</code></div>
@@ -577,7 +586,7 @@ function syncWebdavCertOverlayHTML() {
       <div class="add-foot">
         <button class="btn" data-act="sync-webdavcert-cancel">取消</button>
         ${item.error ? `<button class="btn" data-act="sync-webdavcert-retry" ${sync.busy ? "disabled" : ""}>重新读取</button>` : ""}
-        <button class="btn primary" data-act="sync-webdavcert-confirm" ${cert && !item.loading ? "" : "disabled"}>确认并信任</button>
+        <button class="btn primary" data-act="sync-webdavcert-confirm" ${cert && !item.loading && !uncovered ? "" : "disabled"}>确认并信任</button>
       </div>
     </div>
   </div>`;
@@ -792,6 +801,10 @@ function syncStepError(form, step) {
   const v = form.values || {};
   if (step === 1) {
     if (!String(v.host || "").trim()) return "请填写主机地址";
+    const portText = String(v.port ?? "").trim();
+    if (!portText) return "请填写端口";
+    const portNum = Number(portText);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return "端口需为 1–65535 的整数";
     if (!String(v.username || "").trim()) return "请填写用户名";
     const pass = String(v.password || "");
     if (!form.hasSavedCredential && (!pass || pass === PASSWORD_MASK)) return "请填写密码";
@@ -809,10 +822,11 @@ function syncStepError(form, step) {
   return "";
 }
 
-async function syncTriggerTask(taskId, previewOnly) {
+async function syncTriggerTask(taskId, previewOnly, allowCertPrompt) {
   const sync = syncState();
   const task = syncTaskOf(taskId);
   if (!task) return;
+  if (allowCertPrompt === undefined) allowCertPrompt = true;
   if (task.backend === "sftp" && !task.host_keys_ready) {
     sync.hostKey = { taskId, host: task.host, keys: [], scanned: false, error: "" };
     render();
@@ -824,11 +838,21 @@ async function syncTriggerTask(taskId, previewOnly) {
     const report = await bridge.syncTrigger(taskId, previewOnly);
     sync.busy = false;
     if (task.backend === "webdav" && syncRemoteCertError(report && report.message)) {
-      await syncOpenWebdavCert(task.host, task.port, {
-        type: "trigger",
-        taskId,
-        previewOnly: Boolean(previewOnly)
-      });
+      if (allowCertPrompt) {
+        await syncOpenWebdavCert(task.host, task.port, {
+          type: "trigger",
+          taskId,
+          previewOnly: Boolean(previewOnly)
+        });
+        return;
+      }
+      const message = (report && report.message) || "WebDAV 服务器证书仍未通过校验";
+      if (previewOnly && sync.preview && sync.preview.taskId === taskId) {
+        sync.preview = { ...sync.preview, loading: false, error: message };
+      } else {
+        toast(message);
+      }
+      render();
       return;
     }
     if (report.preview_required) {
@@ -851,12 +875,21 @@ async function syncTriggerTask(taskId, previewOnly) {
     sync.busy = false;
     const message = String(err);
     if (task.backend === "webdav" && syncRemoteCertError(message)) {
+      if (allowCertPrompt) {
+        render();
+        await syncOpenWebdavCert(task.host, task.port, {
+          type: "trigger",
+          taskId,
+          previewOnly: Boolean(previewOnly)
+        });
+        return;
+      }
+      if (previewOnly && sync.preview && sync.preview.taskId === taskId) {
+        sync.preview = { ...sync.preview, loading: false, error: message };
+      } else {
+        toast(message);
+      }
       render();
-      await syncOpenWebdavCert(task.host, task.port, {
-        type: "trigger",
-        taskId,
-        previewOnly: Boolean(previewOnly)
-      });
       return;
     }
     toast(message);
@@ -864,10 +897,11 @@ async function syncTriggerTask(taskId, previewOnly) {
   render();
 }
 
-async function syncRetryPreview(taskId) {
+async function syncRetryPreview(taskId, allowCertPrompt) {
   const sync = syncState();
   const task = syncTaskOf(taskId);
   if (!task) return;
+  if (allowCertPrompt === undefined) allowCertPrompt = true;
   sync.preview = {
     taskId,
     taskName: task.name || taskId,
@@ -882,7 +916,18 @@ async function syncRetryPreview(taskId) {
   try {
     const report = await bridge.syncTrigger(taskId, true);
     if (task.backend === "webdav" && syncRemoteCertError(report && report.message)) {
-      await syncOpenWebdavCert(task.host, task.port, { type: "preview", taskId });
+      if (allowCertPrompt) {
+        await syncOpenWebdavCert(task.host, task.port, { type: "preview", taskId });
+        return;
+      }
+      if (sync.preview && sync.preview.taskId === taskId) {
+        sync.preview = {
+          ...sync.preview,
+          loading: false,
+          error: (report && report.message) || "WebDAV 服务器证书仍未通过校验"
+        };
+      }
+      render();
       return;
     }
     if (sync.preview && sync.preview.taskId === taskId) {
@@ -900,7 +945,14 @@ async function syncRetryPreview(taskId) {
   } catch (err) {
     const message = String(err);
     if (task.backend === "webdav" && syncRemoteCertError(message)) {
-      await syncOpenWebdavCert(task.host, task.port, { type: "preview", taskId });
+      if (allowCertPrompt) {
+        await syncOpenWebdavCert(task.host, task.port, { type: "preview", taskId });
+        return;
+      }
+      if (sync.preview && sync.preview.taskId === taskId) {
+        sync.preview = { ...sync.preview, loading: false, error: message };
+      }
+      render();
       return;
     }
     if (sync.preview && sync.preview.taskId === taskId) {
@@ -915,15 +967,15 @@ async function syncFinishWebdavCertRetry(retry) {
   await refreshSyncSnapshot();
   if (retry && retry.type === "browse" && sync.remoteBrowse) {
     render();
-    await syncLoadRemoteDir(sync.remoteBrowse.draft.path);
+    await syncLoadRemoteDir(sync.remoteBrowse.draft.path, { allowCertPrompt: false });
     return;
   }
   if (retry && retry.type === "preview" && retry.taskId) {
-    await syncRetryPreview(retry.taskId);
+    await syncRetryPreview(retry.taskId, false);
     return;
   }
   if (retry && retry.type === "trigger" && retry.taskId) {
-    await syncTriggerTask(retry.taskId, Boolean(retry.previewOnly));
+    await syncTriggerTask(retry.taskId, Boolean(retry.previewOnly), false);
     return;
   }
   if (retry && retry.taskId) {
@@ -1411,6 +1463,8 @@ document.addEventListener("click", (event) => {
     if (field === "backend") {
       const pathInput = document.querySelector("[data-sync-field='path']");
       if (pathInput) pathInput.placeholder = syncRemotePathHint(sync.form.values.backend);
+      const portInput = document.querySelector("[data-sync-field='port']");
+      if (portInput) portInput.placeholder = syncPortHint(sync.form.values.backend);
     }
     const text = option.querySelector("span");
     const label = wrap.querySelector(".sync-select-label");

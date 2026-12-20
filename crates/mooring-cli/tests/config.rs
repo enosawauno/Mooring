@@ -441,7 +441,7 @@ fn a_minimal_sync_task_falls_back_to_safe_defaults() {
 
 #[test]
 fn each_backend_has_its_own_default_port() {
-    for (backend, expected) in [("webdav", 443u16), ("sftp", 22u16)] {
+    for (backend, expected) in [("webdav", 5006u16), ("sftp", 21u16)] {
         let text = format!(
             r#"{{"targets":[],"sync":{{"tasks":[{{
                 "id":"a","source":"/tmp/src","backend":"{backend}","host":"nas","path":"p",

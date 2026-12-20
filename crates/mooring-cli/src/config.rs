@@ -99,8 +99,17 @@ impl SyncBackend {
     pub fn default_port(self) -> u16 {
         match self {
             SyncBackend::Smb => 445,
-            SyncBackend::Webdav => 443,
-            SyncBackend::Sftp => 22,
+            SyncBackend::Webdav => 5006,
+            SyncBackend::Sftp => 21,
+        }
+    }
+
+    /// 默认端口不可达时按协议回退的端口；没有回退约定的后端返回 `None`。
+    pub fn fallback_port(self) -> Option<u16> {
+        match self {
+            SyncBackend::Smb => None,
+            SyncBackend::Webdav => Some(443),
+            SyncBackend::Sftp => None,
         }
     }
 }

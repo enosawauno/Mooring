@@ -497,4 +497,6 @@ pub struct SyncWebdavCertView {
     pub fingerprint: String,
     pub not_after: String,
     pub pem: String,
+    /// 证书 SAN 是否覆盖当前 host；不覆盖时不允许信任。
+    pub host_covered: bool,
 }

@@ -146,7 +146,14 @@ function shellSignature(model) {
     lock: state.lock.phase,
     feedback: state.feedback.open,
     add: state.add.open,
-    syncOverlay: !!(state.sync && (state.sync.form.open || state.sync.preview || state.sync.hostKey))
+    syncOverlay: !!(
+      state.sync &&
+      (state.sync.form.open ||
+        state.sync.preview ||
+        state.sync.hostKey ||
+        state.sync.webdavCert ||
+        state.sync.remoteBrowse)
+    )
   });
 }
 
@@ -181,7 +188,7 @@ function patchSideNav(win, model) {
 function patchContent(el) {
   if (state.stage !== "main" || state.lock.phase !== "open") return false;
   if (state.add.open || state.feedback.open) return false;
-  if (state.sync && (state.sync.form.open || state.sync.preview || state.sync.hostKey)) return false;
+  if (state.sync && (state.sync.form.open || state.sync.preview || state.sync.hostKey || state.sync.webdavCert || state.sync.remoteBrowse)) return false;
   if (state.view === "add" || state.view === "password") return false;
   const win = el.querySelector(".win");
   const section = win && win.querySelector(".content");
@@ -267,7 +274,7 @@ function signatureOf(model) {
       // 不需要重绘；一重绘，0.4s 的过渡就被掐断。
     });
   }
-  if (state.sync && (state.sync.form.open || state.sync.preview || state.sync.hostKey)) {
+  if (state.sync && (state.sync.form.open || state.sync.preview || state.sync.hostKey || state.sync.webdavCert || state.sync.remoteBrowse)) {
     return JSON.stringify({
       view: state.view,
       stage: state.stage,
@@ -275,7 +282,9 @@ function signatureOf(model) {
       syncBusy: state.sync.form.busy || state.sync.busy,
       syncPreview: !!state.sync.preview,
       syncHostKey: !!state.sync.hostKey,
-      syncHostKeyScanned: state.sync.hostKey ? state.sync.hostKey.scanned : false
+      syncHostKeyScanned: state.sync.hostKey ? state.sync.hostKey.scanned : false,
+      syncWebdavCert: !!state.sync.webdavCert,
+      syncRemoteBrowse: !!state.sync.remoteBrowse
     });
   }
   const syncSig =

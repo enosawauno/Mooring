@@ -19,6 +19,8 @@ pub struct ScannedCert {
     pub fingerprint: String,
     pub subject: String,
     pub not_after: String,
+    /// 证书的 SAN 是否覆盖抓取时用的主机；不覆盖时 rclone 仍会拒绝该连接，不能信任。
+    pub host_covered: bool,
 }
 
 fn fnv1a(text: &str) -> u64 {
@@ -282,6 +284,124 @@ fn platform_scan(_host: &str, _port: u16) -> Result<(String, String, String), St
     Err("这一端不支持抓取服务器证书".to_string())
 }
 
+#[cfg(unix)]
+fn platform_san_text(pem: &str) -> Result<String, String> {
+    let output = run_command_timeout(
+        "openssl",
+        &["x509", "-noout", "-ext", "subjectAltName"],
+        Some(pem.as_bytes()),
+        SCAN_TIMEOUT,
+    )?;
+    Ok(output.stdout)
+}
+
+#[cfg(windows)]
+fn platform_san_text(pem: &str) -> Result<String, String> {
+    let der = pem_to_der(pem)?;
+    let b64 = super::htpasswd::base64_encode(&der);
+    let script = format!(
+        "$ErrorActionPreference='Stop'; $b=[Convert]::FromBase64String('{b64}'); $c=New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(,$b); foreach($e in $c.Extensions){{ if($e.Oid.Value -eq '2.5.29.17'){{ $e.Format($false) }} }}"
+    );
+    let output = run_command_timeout(
+        "powershell",
+        &["-NoProfile", "-Command", &script],
+        None,
+        SCAN_TIMEOUT,
+    )?;
+    Ok(output.stdout)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn platform_san_text(_pem: &str) -> Result<String, String> {
+    Err("这一端不支持读取证书扩展".to_string())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SanKind {
+    Dns,
+    Ip,
+}
+
+fn parse_san_entries(text: &str) -> Vec<(SanKind, String)> {
+    let mut entries = Vec::new();
+    for raw in text.split(|ch| ch == ',' || ch == '\n' || ch == ';') {
+        let token = raw.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let lower = token.to_ascii_lowercase();
+        let found = [
+            ("dns name=", SanKind::Dns),
+            ("dns name:", SanKind::Dns),
+            ("dns=", SanKind::Dns),
+            ("dns:", SanKind::Dns),
+            ("ip address=", SanKind::Ip),
+            ("ip address:", SanKind::Ip),
+            ("ipaddress=", SanKind::Ip),
+            ("ipaddress:", SanKind::Ip),
+        ]
+        .iter()
+        .find_map(|(prefix, kind)| lower.starts_with(prefix).then_some((*kind, prefix.len())));
+        let Some((kind, len)) = found else {
+            continue;
+        };
+        let value = token[len..].trim().trim_matches('"').trim();
+        if !value.is_empty() {
+            entries.push((kind, value.to_string()));
+        }
+    }
+    entries
+}
+
+fn dns_pattern_matches(host: &str, pattern: &str) -> bool {
+    if let Some(suffix) = pattern.strip_prefix("*.") {
+        let Some(label_part) = host.strip_suffix(suffix) else {
+            return false;
+        };
+        let Some(label) = label_part.strip_suffix('.') else {
+            return false;
+        };
+        return !label.is_empty() && !label.contains('.');
+    }
+    host == pattern
+}
+
+/// SAN 文本是否覆盖 `host`：IP 按 IP SAN 精确比较，域名按 DNS SAN 比较（支持单级 `*.` 通配）。
+pub fn san_text_covers_host(san_text: &str, host: &str) -> bool {
+    let host = host
+        .trim()
+        .trim_matches(|ch| ch == '[' || ch == ']')
+        .trim_end_matches('.');
+    if host.is_empty() {
+        return false;
+    }
+    let entries = parse_san_entries(san_text);
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return entries.iter().any(|(kind, value)| {
+            *kind == SanKind::Ip
+                && value
+                    .parse::<std::net::IpAddr>()
+                    .map(|other| other == ip)
+                    .unwrap_or(false)
+        });
+    }
+    let host_lower = host.to_ascii_lowercase();
+    entries.iter().any(|(kind, value)| {
+        *kind == SanKind::Dns && dns_pattern_matches(&host_lower, &value.to_ascii_lowercase())
+    })
+}
+
+/// 用证书自身作为信任锚时，rclone 仍会按主机名/IP 校验 SAN；不覆盖当前 host 的证书无法完成连接。
+pub fn cert_covers_host(pem: &str, host: &str) -> Result<bool, String> {
+    let host = host.trim();
+    if host.is_empty() {
+        return Err("缺少主机地址".to_string());
+    }
+    pem_to_der(pem)?;
+    let san = platform_san_text(pem)?;
+    Ok(san_text_covers_host(&san, host))
+}
+
 /// 抓取 `host:port` 的 WebDAV 服务器证书并计算 SHA256 指纹。
 pub fn scan_webdav_cert(host: &str, port: u16) -> Result<ScannedCert, String> {
     let host = host.trim();
@@ -293,10 +413,12 @@ pub fn scan_webdav_cert(host: &str, port: u16) -> Result<ScannedCert, String> {
     }
     let (pem, subject, not_after) = platform_scan(host, port)?;
     let fingerprint = fingerprint_of_pem(&pem)?;
+    let host_covered = cert_covers_host(&pem, host).unwrap_or(false);
     Ok(ScannedCert {
         pem,
         fingerprint,
         subject,
         not_after,
+        host_covered,
     })
 }

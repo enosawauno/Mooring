@@ -23,7 +23,8 @@ use super::guard::{GuardSpec, ENGINE_LOG_FILE};
 use super::htpasswd::{htpasswd_line, random_password, remove_htpasswd, write_htpasswd, HTPASSWD_FILE};
 use super::launch::{engine_args, locate_rclone, obscure_password, RemoteAuth};
 use super::persist::{
-    append_timeline_event, read_history, read_logs, read_progress, set_progress, SyncProgress,
+    append_timeline_event, has_real_history, read_history, read_logs, read_progress,
+    record_failure, SyncProgress,
 };
 use super::precheck;
 use super::reachability::HostReachability;
@@ -298,19 +299,33 @@ impl SyncService {
 
     /// 抓取 WebDAV 服务器证书并给出 SHA256 指纹，供界面展示让用户确认。
     pub fn scan_webdav_cert(&self, host: &str, port: u16) -> Result<SyncWebdavCertView, String> {
+        let host = host.trim();
+        let port = super::routing::effective_port(SyncBackend::Webdav, host, port);
         let cert = webdav_cert::scan_webdav_cert(host, port)?;
         Ok(SyncWebdavCertView {
-            host: host.trim().to_string(),
+            host: host.to_string(),
             port,
             subject: cert.subject,
             fingerprint: cert.fingerprint,
             not_after: cert.not_after,
             pem: cert.pem,
+            host_covered: cert.host_covered,
         })
     }
 
     /// 保存用户确认的 WebDAV 证书；若引擎在跑，重置会话让它带新的 `--ca-cert` 重启。
     pub fn confirm_webdav_cert(&self, host: &str, port: u16, pem: &str) -> Result<(), String> {
+        let host = host.trim();
+        match webdav_cert::cert_covers_host(pem, host) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(format!(
+                    "该证书不包含 {host} 的地址或域名，按当前地址访问无法通过校验；请确认端口或改用证书覆盖的地址/域名"
+                ));
+            }
+            Err(err) => return Err(format!("无法校验证书：{err}")),
+        }
+        let port = super::routing::effective_port(SyncBackend::Webdav, host, port);
         webdav_cert::save_cert(&self.state_dir, host, port, pem)?;
         let mut inner = lock(&self.inner);
         inner.engine = None;
@@ -332,6 +347,9 @@ impl SyncService {
     }
 
     fn precheck_task_inner(&self, task: &SyncTask) -> Result<CaseScan, String> {
+        let mut resolved = task.clone();
+        resolved.port = super::routing::effective_port(task.backend, &task.host, task.port);
+        let task = &resolved;
         if task.backend == SyncBackend::Sftp && sftp_keys::stored_host_keys(&self.state_dir, task).is_none()
         {
             return Err("SFTP 任务还没有确认主机指纹".to_string());
@@ -432,6 +450,9 @@ impl SyncService {
     }
 
     fn run_task_inner(&self, task: &SyncTask, dry_run: bool) -> Result<SyncRunReportView, String> {
+        let mut resolved = task.clone();
+        resolved.port = super::routing::effective_port(task.backend, &task.host, task.port);
+        let task = &resolved;
         let rclone = self.rclone_path()?;
         let (username, password) = (self.creds)(&task.credential_host)
             .ok_or_else(|| "这台服务器还没存凭据，先在凭据里保存用户名与密码".to_string())?;
@@ -665,19 +686,6 @@ impl SyncService {
     }
 }
 
-fn has_real_history(state_dir: &Path, task_id: &str) -> bool {
-    read_history(state_dir)
-        .iter()
-        .any(|row| row.task_id == task_id && row.result != "dry_run")
-}
-
-fn record_failure(state_dir: &Path, task_id: &str, reason: &str, at_ms: u64) {
-    let mut progress = SyncProgress::new(task_id, "failed", at_ms);
-    progress.message = format!("触发失败：{reason}");
-    let _ = set_progress(state_dir, progress);
-    let _ = append_timeline_event(state_dir, "failed", Some(task_id), Some(reason), at_ms);
-}
-
 fn run_status_text(status: RunStatus) -> &'static str {
     match status {
         RunStatus::Success => "success",
@@ -691,8 +699,11 @@ fn run_status_text(status: RunStatus) -> &'static str {
 fn task_view(task: &SyncTask, state_dir: &Path, progress: Option<&SyncProgress>) -> SyncTaskView {
     let host_keys_ready = task.backend != SyncBackend::Sftp
         || sftp_keys::stored_host_keys(state_dir, task).is_some();
+    let fallback_port = SyncBackend::Webdav.fallback_port().unwrap_or(task.port);
     let webdav_cert_ready = task.backend != SyncBackend::Webdav
-        || webdav_cert::has_cert(state_dir, &task.host, task.port);
+        || webdav_cert::has_cert(state_dir, &task.host, task.port)
+        || (task.port == SyncBackend::Webdav.default_port()
+            && webdav_cert::has_cert(state_dir, &task.host, fallback_port));
     let progress = progress.map(|item| SyncProgressView {
         state: item.state.clone(),
         message: item.message.clone(),

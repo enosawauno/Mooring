@@ -38,10 +38,11 @@ pub fn browse_remote(
     if host.is_empty() {
         return Err("请先填写主机地址".to_string());
     }
-    let port = match draft.port.unwrap_or(0) {
+    let requested_port = match draft.port.unwrap_or(0) {
         0 => backend.default_port(),
         value => value,
     };
+    let port = super::routing::effective_port(backend, host, requested_port);
     let credential_host = if draft.credential_host.trim().is_empty() {
         host.to_string()
     } else {
@@ -85,6 +86,10 @@ pub fn browse_remote(
     };
     let notice = if smb_absolute {
         Some("原路径不是 SMB 共享内路径，已从共享根目录开始".to_string())
+    } else if port != requested_port {
+        Some(format!(
+            "{requested_port} 端口无法连接，已自动改用 {port}"
+        ))
     } else {
         None
     };

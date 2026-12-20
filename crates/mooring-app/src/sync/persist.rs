@@ -385,3 +385,18 @@ pub fn append_timeline_raw(state_dir: &Path, line: &str, max_bytes: u64) -> Resu
         .map_err(|err| format!("打不开时间线：{err}"))?;
     writeln!(file, "{line}").map_err(|err| format!("时间线写入失败：{err}"))
 }
+
+/// 任务是否已有真实传输历史（dry-run 记录不算）。
+pub fn has_real_history(state_dir: &Path, task_id: &str) -> bool {
+    read_history(state_dir)
+        .iter()
+        .any(|row| row.task_id == task_id && row.result != "dry_run")
+}
+
+/// 自动触发失败时写入进度与时间线，界面据此显示失败原因。
+pub fn record_failure(state_dir: &Path, task_id: &str, reason: &str, at_ms: u64) {
+    let mut progress = SyncProgress::new(task_id, "failed", at_ms);
+    progress.message = format!("触发失败：{reason}");
+    let _ = set_progress(state_dir, progress);
+    let _ = append_timeline_event(state_dir, "failed", Some(task_id), Some(reason), at_ms);
+}
