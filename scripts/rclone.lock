@@ -1,0 +1,20 @@
+{
+  "version": "1.76.1",
+  "base_url": "https://downloads.rclone.org/v1.76.1",
+  "checksum_file": "SHA256SUMS",
+  "signature": {
+    "kind": "clearsign-embedded",
+    "key_fingerprint": "FBF737ECE9F8AB18604BD2AC93935E02FF3B54FA",
+    "public_key": "scripts/keys/rclone-release.asc"
+  },
+  "targets": {
+    "darwin-arm64": {
+      "archive": "rclone-v1.76.1-osx-arm64.zip",
+      "sha256": "f8a11796fca19cf93e8f2ea9975c63ce976b48975af3f3ccf734441479eac292"
+    },
+    "windows-amd64": {
+      "archive": "rclone-v1.76.1-windows-amd64.zip",
+      "sha256": "dd427474e0cdb8bf1461c742340c893f153ec7bede92e5c1c80659248ec1dfa8"
+    }
+  }
+}
