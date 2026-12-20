@@ -68,6 +68,9 @@ function needsAttention(targets) {
 /* 手动挂载的目标探通了、卷不在，不该显示「已断开」——那不是断线，是等用户点。
    文案走中性色（与解缆同一档），动作仍是「立即挂载」。 */
 function stateMeta(t) {
+  if (t.rowState) {
+    return t.rowState;
+  }
   if (isConnecting(t)) {
     return { text: "连接中", cls: "s-hauling", act: null, actText: "" };
   }
@@ -92,7 +95,10 @@ function stateMeta(t) {
    放回标题行会和名字抢宽度，名字一长就把地址挤成省略号。
    延迟不进卡片——它每次探测都变，留着只会让整行字一直在跳。 */
 function rowMetaHTML(t) {
-  return `<span>${esc(t.host)}</span><i class="sep" aria-hidden="true"></i><span>${esc(t.share)}</span>`;
+  const parts = Array.isArray(t.meta) ? t.meta : [t.host, t.share];
+  return parts
+    .map((part) => `<span>${esc(part)}</span>`)
+    .join(`<i class="sep" aria-hidden="true"></i>`);
 }
 
 function rowHTML(t, card = false, grip = false) {
@@ -101,8 +107,10 @@ function rowHTML(t, card = false, grip = false) {
   // 行内再放按钮会占住副行右侧，明明还有空位却把地址挤成省略号。
   const stateChip = `<span class="row-state">${m.text}</span>`;
   const act = m.act ? `<button class="row-act" data-act="${m.act}" data-id="${t.id}">${m.actText}</button>` : "";
+  const idAttr = t.sync ? `data-sync-id="${esc(t.id)}"` : `data-id="${esc(t.id)}"`;
+  const extraClass = t.extraClass ? ` ${t.extraClass}` : "";
   return `
-    <div class="row ${m.cls}" data-id="${t.id}" tabindex="0" role="button" aria-label="${esc(t.label)}，${m.text}">
+    <div class="row ${m.cls}${extraClass}" ${idAttr} tabindex="0" role="button" aria-label="${esc(t.label)}，${m.text}">
       ${grip ? ROW_GRIP : ""}
       <span class="bar" aria-hidden="true"></span>
       <div class="row-main">

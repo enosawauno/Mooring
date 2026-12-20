@@ -1,8 +1,7 @@
 /* 同步任务界面。颜色一律取 theme.css 的变量，不写色值字面量。 */
 
-.sync-row .sync-progress-text {
-  margin-top: 2px;
-  color: var(--text-faint);
+.list .sync-row {
+  padding-left: 12px;
 }
 
 .sync-detail .detail-title {

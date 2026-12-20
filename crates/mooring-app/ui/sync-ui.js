@@ -62,6 +62,7 @@ const SYNC_STATE_TEXT = {
 
 const SYNC_PROTOCOL = { smb: "SMB", webdav: "WebDAV", sftp: "SFTP" };
 const SYNC_TRIGGER = { manual: "手动", interval: "定时", realtime: "实时" };
+const SYNC_MODE_TEXT = { copy: "仅上传", download: "仅下载", bisync: "双向同步" };
 const SYNC_BACKEND_OPTIONS = [
   ["smb", "SMB"],
   ["webdav", "WebDAV（HTTPS）"],
@@ -112,26 +113,28 @@ function syncProgressText(task) {
 
 function syncRowHTML(task, card) {
   const p = task.progress;
-  const stateText = SYNC_STATE_TEXT[p && p.state] ? SYNC_STATE_TEXT[p.state][0] : "未运行";
-  const cls = SYNC_STATE_TEXT[p && p.state] ? SYNC_STATE_TEXT[p.state][1] : "s-unmoored";
   const alert = task.realtime_unavailable;
-  return `
-    <div class="row sync-row ${cls} ${card ? "" : ""}" data-sync-id="${esc(task.id)}" tabindex="0" role="button" aria-label="${esc(task.name || task.id)}，${esc(stateText)}">
-      <span class="bar" aria-hidden="true"></span>
-      <div class="row-main">
-        <div class="row-line">
-          <span class="row-title">${esc(task.name || task.id)}</span>
-        </div>
-        <div class="row-sub">
-          <span>${esc(SYNC_PROTOCOL[task.backend] || task.backend)}</span><i class="sep" aria-hidden="true"></i><span>${esc(task.host)}</span><i class="sep" aria-hidden="true"></i><span>${esc(SYNC_TRIGGER[task.trigger] || task.trigger)}</span>
-        </div>
-        <div class="row-sub sync-progress-text">${esc(alert ? `实时不可用：${alert}` : syncProgressText(task))}</div>
-        <div class="meter" aria-hidden="true"><i style="width:${p && p.total_bytes > 0 ? Math.min(100, Math.round((p.bytes / p.total_bytes) * 100)) : 0}%"></i></div>
-      </div>
-      <div class="row-side">
-        <span class="row-state">${esc(stateText)}</span>
-      </div>
-    </div>`;
+  const stateText = alert ? "实时不可用" : SYNC_STATE_TEXT[p && p.state] ? SYNC_STATE_TEXT[p.state][0] : "未运行";
+  const cls = alert ? "s-snagged" : SYNC_STATE_TEXT[p && p.state] ? SYNC_STATE_TEXT[p.state][1] : "s-unmoored";
+  const percent = p && p.total_bytes > 0 ? Math.min(100, Math.round((p.bytes / p.total_bytes) * 100)) : 0;
+  return rowHTML(
+    {
+      id: task.id,
+      sync: true,
+      extraClass: "sync-row",
+      label: task.name || task.id,
+      meta: [
+        SYNC_PROTOCOL[task.backend] || task.backend,
+        task.host,
+        SYNC_TRIGGER[task.trigger] || task.trigger,
+        SYNC_MODE_TEXT[task.mode] || task.mode
+      ],
+      meter: percent,
+      rowState: { text: stateText, cls, act: null, actText: "" }
+    },
+    card,
+    false
+  );
 }
 
 function syncDetailHTML(task, detail) {

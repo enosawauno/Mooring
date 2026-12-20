@@ -2192,6 +2192,13 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (event.key !== "Enter" && event.key !== " ") return;
+  const syncRow = event.target.closest("[data-sync-id]");
+  if (syncRow) {
+    if (event.target.closest("button")) return;
+    event.preventDefault();
+    syncSelectOnClick(event.target);
+    return;
+  }
   const row = event.target.closest(".row");
   if (!row || event.target.closest("button")) return;
   event.preventDefault();
