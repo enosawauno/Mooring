@@ -164,7 +164,7 @@ fn connection_strings_embed_obscured_credentials_and_inline_host_keys() {
     let webdav = task("webdav", "nas.lan", 5006);
     assert_eq!(
         connection_string(&webdav, &dir, &auth).unwrap(),
-        ":webdav,url=\"https://nas.lan:5006\",vendor=other,user=u,pass=OBSCURED,encoding=\"Slash,Dot\":docs"
+        ":webdav,url=\"https://nas.lan:5006\",vendor=other,user=u,pass=OBSCURED,encoding=\"Slash,Dot\",override.no_check_certificate=true:docs"
     );
 
     // 引擎不再需要 --config 或 remote 环境变量。

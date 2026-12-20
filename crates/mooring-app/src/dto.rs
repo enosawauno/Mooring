@@ -3,6 +3,8 @@
 //! 核心的 `Entry` 不带配置（它只认序号），也不带序列化。这里把两者拼起来：序号换成
 //! 配置里的 id，状态换成稳定的字符串，好让前端不必知道 Rust 的枚举长什么样。
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use mooring_core::{Entry, Intent, MountOutcome, ProbeOutcome, State, Tick};
@@ -457,6 +459,14 @@ pub struct SyncCredentialHintView {
     pub has_password: bool,
 }
 
+/// 同步表单的历史输入：主机提示、按协议分组的端口提示、各协议最近一次执行成功的端口。
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SyncFormHistoryView {
+    pub hosts: Vec<String>,
+    pub ports: BTreeMap<String, Vec<u16>>,
+    pub last_success_ports: BTreeMap<String, u16>,
+}
+
 /// 远端目录浏览请求：使用表单当前填写但尚未保存的连接信息与凭据。
 #[derive(Debug, Clone, Deserialize)]
 pub struct SyncRemoteBrowseDraft {
@@ -497,6 +507,6 @@ pub struct SyncWebdavCertView {
     pub fingerprint: String,
     pub not_after: String,
     pub pem: String,
-    /// 证书 SAN 是否覆盖当前 host；不覆盖时不允许信任。
+    /// 证书 SAN 是否覆盖当前 host，仅供展示参考；信任判定按指纹，不再看 SAN。
     pub host_covered: bool,
 }

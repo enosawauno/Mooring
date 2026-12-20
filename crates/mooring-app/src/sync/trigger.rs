@@ -4,7 +4,8 @@
 //! 实时触发的防抖在这里做（事件只标脏、等安静满一个窗口再触发），平台层只报变更。
 //!
 //! 三条不能含糊的语义：
-//! - 上一轮没跑完时到点直接跳过，不排队堆叠；
+//! - 定时任务上一轮没跑完时到点直接跳过，不排队堆叠；实时任务在跑期间只保留脏标记，
+//!   结束后合并补跑一次，不能把运行期间发生的变更丢掉；
 //! - 溢出把整任务标脏，照样等一个防抖窗口后触发一次全量；
 //! - 监听建立失败或关闭 → 标「实时不可用」并告警停用，不自动退化成定时轮询。
 
@@ -65,6 +66,8 @@ struct TaskState {
     dirty: bool,
     deadline_ms: Option<u64>,
     unavailable: Option<String>,
+    /// 手动预览进行中或结果待确认：期间挂起该任务的自动触发，确认或关闭预览才放行。
+    preview_hold: bool,
 }
 
 impl TaskState {
@@ -83,6 +86,7 @@ impl TaskState {
             dirty: false,
             deadline_ms: None,
             unavailable: None,
+            preview_hold: false,
         }
     }
 }
@@ -149,6 +153,20 @@ impl TriggerScheduler {
     pub fn tick(&mut self, now_ms: u64) -> Vec<DueTask> {
         let mut due = Vec::new();
         for (task_id, state) in self.tasks.iter_mut() {
+            // 预览运行中或结果待确认：定时与实时都不许自动开跑。定时节拍照常推进但不补跑，
+            // 实时脏标记留到确认执行覆盖或关闭预览时清掉。
+            if state.preview_hold {
+                if state.trigger == SyncTrigger::Interval {
+                    let interval = state.interval_ms;
+                    if let Some(due_at) = state.next_due_ms {
+                        if now_ms >= due_at {
+                            let steps = (now_ms - due_at) / interval + 1;
+                            state.next_due_ms = Some(due_at.saturating_add(steps * interval));
+                        }
+                    }
+                }
+                continue;
+            }
             match state.trigger {
                 SyncTrigger::Manual => {}
                 SyncTrigger::Interval => {
@@ -177,15 +195,18 @@ impl TriggerScheduler {
                     if now_ms < deadline {
                         continue;
                     }
+                    // 在跑时不清脏标记：本次运行扫描源目录后发生的变更不在这一轮里，
+                    // 清掉就再也补不回来。留着等 finish 后的下一拍合并补跑一次。
+                    if state.running {
+                        continue;
+                    }
                     state.dirty = false;
                     state.deadline_ms = None;
-                    if !state.running {
-                        state.running = true;
-                        due.push(DueTask {
-                            task_id: task_id.clone(),
-                            reason: TriggerReason::Realtime,
-                        });
-                    }
+                    state.running = true;
+                    due.push(DueTask {
+                        task_id: task_id.clone(),
+                        reason: TriggerReason::Realtime,
+                    });
                 }
             }
         }
@@ -205,10 +226,47 @@ impl TriggerScheduler {
         })
     }
 
+    /// 预览开始：挂起该任务的自动触发，直到确认执行或关闭/暂不执行预览。
+    pub fn hold_preview(&mut self, task_id: &str) {
+        if let Some(state) = self.tasks.get_mut(task_id) {
+            state.preview_hold = true;
+        }
+    }
+
+    /// 预览结束不再拦截自动触发。
+    pub fn release_preview(&mut self, task_id: &str) {
+        if let Some(state) = self.tasks.get_mut(task_id) {
+            state.preview_hold = false;
+        }
+    }
+
+    /// 丢弃当前攒下的待触发标记：确认执行会跑一轮覆盖当前源目录，
+    /// 暂不执行/关闭预览也不该把预览期间的变更立刻补跑。
+    pub fn clear_pending(&mut self, task_id: &str) {
+        if let Some(state) = self.tasks.get_mut(task_id) {
+            state.dirty = false;
+            state.deadline_ms = None;
+        }
+    }
+
     /// 本轮结束：释放「在跑」标记。定时任务的下一次节拍在 tick 里已独立推进。
     pub fn finish(&mut self, task_id: &str) {
         if let Some(state) = self.tasks.get_mut(task_id) {
             state.running = false;
+        }
+    }
+
+    /// 到点后因并发额度不足没有真正开跑：释放「在跑」标记。
+    /// 实时任务恢复脏标记并重新起一个防抖窗口，等槽位空出后重试，不能丢掉这次变更；
+    /// 定时任务维持跳拍语义，等下一拍。
+    pub fn abandon_start(&mut self, task_id: &str, now_ms: u64) {
+        let Some(state) = self.tasks.get_mut(task_id) else {
+            return;
+        };
+        state.running = false;
+        if state.trigger == SyncTrigger::Realtime {
+            state.dirty = true;
+            state.deadline_ms = Some(now_ms.saturating_add(self.debounce_ms));
         }
     }
 

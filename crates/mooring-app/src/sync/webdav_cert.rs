@@ -1,16 +1,17 @@
-//! WebDAV 服务器证书确认：首次遇到不受系统信任的证书时，抓取服务器实际出示的证书，
-//! 展示 SHA256 指纹让用户核对；确认后保存到状态目录，之后该 host:port 的 rclone 调用
-//! 带上 `--ca-cert`。不是跳过校验——固定信任的是这一张具体证书，证书换掉就仍需重新确认。
+//! WebDAV 服务器证书确认：抓取服务器实际出示的证书，展示 SHA256 指纹让用户核对；
+//! 确认后只把指纹记进信任集合。连接前重新抓一次证书比对指纹：命中才放行，换了就拒绝。
+//! rclone 侧用连接串级 override 跳过它那套过不了的 SAN 校验，校验责任由这里的指纹比对承担；
+//! 因此信任与 host/port 无关，换 IP 只要证书没换就不再要求重新确认。
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use mooring_cli::SyncBackend;
 use sha2::{Digest, Sha256};
 
 use super::sftp_keys::base64_decode;
 
 pub const WEBDAV_CERT_DIR: &str = "sync-webdav-certs";
+pub const TRUST_FILE_NAME: &str = "trusted-fingerprints.txt";
 pub const SCAN_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,48 +20,46 @@ pub struct ScannedCert {
     pub fingerprint: String,
     pub subject: String,
     pub not_after: String,
-    /// 证书的 SAN 是否覆盖抓取时用的主机；不覆盖时 rclone 仍会拒绝该连接，不能信任。
+    /// 证书的 SAN 是否覆盖抓取时用的主机。仅作展示参考，不再作为信任判据。
     pub host_covered: bool,
 }
 
-fn fnv1a(text: &str) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for byte in text.as_bytes() {
-        hash ^= *byte as u64;
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
+/// 信任指纹清单路径。与旧的按 host:port 存的 PEM 同目录，便于一次性迁移。
+pub fn trust_path(state_dir: &Path) -> PathBuf {
+    state_dir.join(WEBDAV_CERT_DIR).join(TRUST_FILE_NAME)
 }
 
-/// 某个 `host:port` 的已确认证书路径。按 host+port 分开，不同端口不同证书。
-pub fn cert_path(state_dir: &Path, host: &str, port: u16) -> PathBuf {
-    let key = format!("{}:{port}", host.trim().to_ascii_lowercase());
-    state_dir
-        .join(WEBDAV_CERT_DIR)
-        .join(format!("{:016x}.pem", fnv1a(&key)))
+/// 读取已信任的证书指纹集合。文件缺失或读失败都当作空集合。
+pub fn trusted_fingerprints(state_dir: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(trust_path(state_dir)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
-pub fn has_cert(state_dir: &Path, host: &str, port: u16) -> bool {
-    cert_path(state_dir, host, port).is_file()
+pub fn is_trusted(state_dir: &Path, fingerprint: &str) -> bool {
+    let fp = fingerprint.trim();
+    trusted_fingerprints(state_dir).iter().any(|item| item == fp)
 }
 
-/// 把确认过的证书写入状态目录；权限 0600。
-pub fn save_cert(state_dir: &Path, host: &str, port: u16, pem: &str) -> Result<PathBuf, String> {
-    let der = pem_to_der(pem)?;
-    if der.is_empty() {
-        return Err("证书内容为空".to_string());
-    }
-    let path = cert_path(state_dir, host, port);
+/// 原子写入指纹清单（先写临时文件再改名），权限 0600。
+fn write_trusted(state_dir: &Path, fingerprints: &[String]) -> Result<(), String> {
+    let path = trust_path(state_dir);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| format!("建不了证书目录：{err}"))?;
     }
+    let mut text = fingerprints.join("\n");
+    text.push('\n');
     let tmp = path.with_extension("tmp");
-    let text = if pem.ends_with('\n') {
-        pem.to_string()
-    } else {
-        format!("{pem}\n")
-    };
-    std::fs::write(&tmp, text).map_err(|err| format!("写不了证书：{err}"))?;
+    std::fs::write(&tmp, text).map_err(|err| format!("写不了指纹清单：{err}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -68,47 +67,64 @@ pub fn save_cert(state_dir: &Path, host: &str, port: u16, pem: &str) -> Result<P
     }
     std::fs::rename(&tmp, &path).map_err(|err| {
         let _ = std::fs::remove_file(&tmp);
-        format!("保存证书失败：{err}")
+        format!("保存指纹清单失败：{err}")
     })?;
-    Ok(path)
+    Ok(())
 }
 
-/// 该 WebDAV 任务的 rclone 调用需要加的全局参数（无已确认证书时为空）。
-pub fn cert_args_for(
-    state_dir: &Path,
-    backend: SyncBackend,
-    host: &str,
-    port: u16,
-) -> Vec<String> {
-    if backend != SyncBackend::Webdav {
-        return Vec::new();
+/// 记下一张被确认信任的证书指纹。重复确认幂等。
+pub fn add_trusted(state_dir: &Path, fingerprint: &str) -> Result<(), String> {
+    let fp = fingerprint.trim();
+    if !fp.starts_with("SHA256:") {
+        return Err("指纹格式不对".to_string());
     }
-    let path = cert_path(state_dir, host, port);
-    if path.is_file() {
-        vec!["--ca-cert".to_string(), path.display().to_string()]
-    } else {
-        Vec::new()
+    let mut list = trusted_fingerprints(state_dir);
+    if list.iter().any(|item| item == fp) {
+        return Ok(());
     }
+    migrate_legacy_pems(state_dir, &mut list);
+    if list.iter().any(|item| item == fp) {
+        return write_trusted(state_dir, &list);
+    }
+    list.push(fp.to_string());
+    write_trusted(state_dir, &list)
 }
 
-/// 共享引擎启动时信任状态目录里所有已确认的 WebDAV 证书。
-pub fn all_cert_args(state_dir: &Path) -> Vec<String> {
+/// 把旧版本按 host:port 存的 PEM 证书算成指纹并入清单，避免升级后已确认证书失效。
+/// 迁移只追加、不删除旧文件；失败时保持原样，不影响本次确认。
+fn migrate_legacy_pems(state_dir: &Path, list: &mut Vec<String>) {
     let dir = state_dir.join(WEBDAV_CERT_DIR);
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
     };
-    let mut files: Vec<PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("pem"))
-        .collect();
-    files.sort();
-    let mut args = Vec::new();
-    for path in files {
-        args.push("--ca-cert".to_string());
-        args.push(path.display().to_string());
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("pem") {
+            continue;
+        }
+        let Ok(pem) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if let Ok(fp) = fingerprint_of_pem(&pem) {
+            if !list.iter().any(|item| item == &fp) {
+                list.push(fp);
+            }
+        }
     }
-    args
+}
+
+/// 连接前校验：抓一次服务端证书，指纹命中信任集合才放行。
+/// 未命中时返回带 `x509` 的错误，让界面复用现有证书确认弹窗。
+pub fn verify_webdav_trust(state_dir: &Path, host: &str, port: u16) -> Result<(), String> {
+    let scanned = scan_webdav_cert(host, port)?;
+    if is_trusted(state_dir, &scanned.fingerprint) {
+        Ok(())
+    } else {
+        Err(format!(
+            "x509: WebDAV 服务器证书未获信任（指纹 {}），请核对后确认",
+            scanned.fingerprint
+        ))
+    }
 }
 
 /// 把 PEM 证书解出 DER（检查 BEGIN/END 与 base64 合法性）。
@@ -391,7 +407,7 @@ pub fn san_text_covers_host(san_text: &str, host: &str) -> bool {
     })
 }
 
-/// 用证书自身作为信任锚时，rclone 仍会按主机名/IP 校验 SAN；不覆盖当前 host 的证书无法完成连接。
+/// 证书的 SAN 是否覆盖该主机，仅供界面展示参考；信任判定已改为指纹比对，不再看 SAN。
 pub fn cert_covers_host(pem: &str, host: &str) -> Result<bool, String> {
     let host = host.trim();
     if host.is_empty() {
@@ -400,6 +416,44 @@ pub fn cert_covers_host(pem: &str, host: &str) -> Result<bool, String> {
     pem_to_der(pem)?;
     let san = platform_san_text(pem)?;
     Ok(san_text_covers_host(&san, host))
+}
+
+/// 把抓证书失败的原始输出收成一句可读原因，并带上目标 `host:port`：
+/// OpenSSL 的错误栈（BIO_connect 等）对用户没有信息量，还会把提示框撑爆。
+/// 连接失败类文案不得含 `x509`，否则界面会误判成证书不受信任去弹确认框。
+pub fn scan_failure_message(raw: &str, host: &str, port: u16) -> String {
+    let target = format!("{}:{port}", host.trim());
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("connection refused") {
+        return format!("无法连接 {target}：连接被拒绝，请检查主机地址与端口");
+    }
+    if lower.contains("wrong version number")
+        || lower.contains("unknown protocol")
+        || lower.contains("packet length too long")
+        || lower.contains("http request")
+    {
+        return format!("{target} 不是 HTTPS 服务，请检查协议与端口");
+    }
+    if raw.contains("读取服务器证书超时")
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+    {
+        return format!("连接 {target} 超时，请检查网络与端口");
+    }
+    if lower.contains("name or service not known")
+        || lower.contains("nodename nor servname")
+        || lower.contains("failed to lookup address")
+        || lower.contains("getaddrinfo")
+    {
+        return format!("解析不了主机地址 {}", host.trim());
+    }
+    if raw.contains("起不了 openssl") {
+        return "找不到 openssl 命令，无法读取服务器证书".to_string();
+    }
+    if raw.contains("不支持抓取服务器证书") {
+        return raw.trim().to_string();
+    }
+    format!("读取 {target} 的服务器证书失败，请检查主机、端口与网络")
 }
 
 /// 抓取 `host:port` 的 WebDAV 服务器证书并计算 SHA256 指纹。
@@ -411,7 +465,8 @@ pub fn scan_webdav_cert(host: &str, port: u16) -> Result<ScannedCert, String> {
     if port == 0 {
         return Err("缺少端口".to_string());
     }
-    let (pem, subject, not_after) = platform_scan(host, port)?;
+    let (pem, subject, not_after) =
+        platform_scan(host, port).map_err(|err| scan_failure_message(&err, host, port))?;
     let fingerprint = fingerprint_of_pem(&pem)?;
     let host_covered = cert_covers_host(&pem, host).unwrap_or(false);
     Ok(ScannedCert {

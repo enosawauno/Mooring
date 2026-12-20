@@ -1,0 +1,58 @@
+use std::path::PathBuf;
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "mooring-preview-stats-{}-{name}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("建不出临时目录");
+    dir
+}
+
+#[cfg(unix)]
+#[test]
+fn excluded_files_are_total_minus_the_rule_filtered_listing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::preview_stats::count_excluded_files;
+
+    let dir = scratch("count");
+    let script = dir.join("rclone");
+    let body = r#"#!/bin/sh
+case "$*" in
+  *--files-only*) ;;
+  *) echo "missing --files-only" >&2; exit 6 ;;
+esac
+case "$*" in
+  *--filter*) printf 'a.txt\nb/c.md\n' ;;
+  *) printf 'a.txt\nb/c.md\nd.ts\ne.ts\n' ;;
+esac
+"#;
+    std::fs::write(&script, body).expect("写不进假 rclone");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let rules = vec![
+        "- *.ts".to_string(),
+        "+ /**".to_string(),
+        "- **".to_string(),
+    ];
+    let count = count_excluded_files(&script, &dir, &rules).expect("应当统计成功");
+    assert_eq!(count, 2, "5 个源文件被规则挡掉 2 个 TS");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failing_listing_returns_an_error_instead_of_a_bogus_count() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::preview_stats::count_excluded_files;
+
+    let dir = scratch("fail");
+    let script = dir.join("rclone");
+    std::fs::write(&script, "#!/bin/sh\nexit 3\n").expect("写不进假 rclone");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let rules = vec!["- *.ts".to_string()];
+    assert!(count_excluded_files(&script, &dir, &rules).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

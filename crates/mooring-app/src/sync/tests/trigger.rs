@@ -112,17 +112,96 @@ fn realtime_debounces_bursts_into_one_trigger() {
 }
 
 #[test]
-fn realtime_events_during_a_run_are_skipped_not_queued() {
+fn realtime_events_during_a_run_trigger_one_follow_up_after_it_finishes() {
     let tasks = vec![task("rt", "realtime", None)];
     let mut scheduler = TriggerScheduler::new(&tasks, 0, REALTIME_DEBOUNCE_MS);
     scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/x".into()), 0);
     assert_eq!(scheduler.tick(5_000).len(), 1);
     assert!(scheduler.is_running("rt"));
 
+    // 上一轮还没跑完时又有变更：不并发开第二轮，但脏标记必须留着，
+    // 否则上传期间改的文件不会进这一轮也不会再补，看起来就是「实时没反应」。
     scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/y".into()), 6_000);
-    assert!(scheduler.tick(11_000).is_empty(), "在跑时到点直接跳过");
+    assert!(scheduler.tick(11_000).is_empty(), "在跑时不能并发开第二轮");
+    assert!(scheduler.is_running("rt"));
     scheduler.finish("rt");
-    assert!(scheduler.tick(30_000).is_empty(), "跳过的触发不排队");
+    let follow = scheduler.tick(12_000);
+    assert_eq!(follow.len(), 1, "结束后的补跑必须发生");
+    assert_eq!(follow[0].reason, TriggerReason::Realtime);
+    assert!(scheduler.is_running("rt"));
+    scheduler.finish("rt");
+    assert!(scheduler.tick(30_000).is_empty(), "补跑完成后不能再重复触发");
+
+    // 在跑期间的连续多条变更只合并成一轮补跑，按最后一条重算防抖。
+    scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/a".into()), 40_000);
+    assert_eq!(scheduler.tick(45_000).len(), 1);
+    scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/b".into()), 46_000);
+    scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/c".into()), 48_000);
+    assert!(scheduler.tick(53_000).is_empty());
+    scheduler.finish("rt");
+    assert!(scheduler.tick(52_999).is_empty(), "按最后一次变更防抖");
+    let follow = scheduler.tick(53_000);
+    assert_eq!(follow.len(), 1);
+    scheduler.finish("rt");
+    assert!(scheduler.tick(90_000).is_empty());
+}
+
+#[test]
+fn realtime_deferred_by_the_concurrency_limit_is_retried_not_lost() {
+    let tasks = vec![task("rt", "realtime", None)];
+    let mut scheduler = TriggerScheduler::new(&tasks, 0, REALTIME_DEBOUNCE_MS);
+    scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/x".into()), 1_000);
+    assert_eq!(scheduler.tick(6_000).len(), 1);
+
+    // 并发额度被其他任务占满：worker 没开起来这一轮，实时变更必须恢复成待补跑。
+    scheduler.abandon_start("rt", 6_000);
+    assert!(!scheduler.is_running("rt"), "没启动就要释放运行标记");
+    assert!(scheduler.tick(10_999).is_empty(), "重新按防抖窗口等一次");
+    assert_eq!(scheduler.tick(11_000).len(), 1, "槽位空出后应重试");
+
+    // 定时任务的跳拍语义不变：额度不足这一拍就跳过，不攒到下一拍。
+    let tasks = vec![task("i", "interval", Some(60))];
+    let mut scheduler = TriggerScheduler::new(&tasks, 0, REALTIME_DEBOUNCE_MS);
+    assert_eq!(scheduler.tick(0).len(), 1);
+    scheduler.abandon_start("i", 0);
+    assert!(!scheduler.is_running("i"));
+    assert!(scheduler.tick(1_000).is_empty(), "跳过的定时拍不补跑");
+    assert_eq!(scheduler.tick(60_000).len(), 1);
+}
+
+#[test]
+fn a_pending_preview_holds_auto_triggers_until_confirmed_or_dismissed() {
+    let tasks = vec![task("rt", "realtime", None), task("i", "interval", Some(60))];
+    let mut scheduler = TriggerScheduler::new(&tasks, 0, REALTIME_DEBOUNCE_MS);
+    scheduler.hold_preview("rt");
+    scheduler.hold_preview("i");
+
+    // 预览未确认前，实时变更与定时节拍都不许自动开跑。
+    scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/x".into()), 1_000);
+    assert!(scheduler.tick(6_000).is_empty(), "预览期间不能自动触发实时任务");
+    assert!(scheduler.tick(20_000).is_empty(), "预览一直未确认就一直拦住");
+    assert!(scheduler.tick(0).is_empty(), "预览期间也不能触发定时任务");
+
+    // 确认执行：放行并清掉预览期间攒的脏标记，由手动确认那轮覆盖，不再补跑旧事件。
+    scheduler.release_preview("rt");
+    scheduler.clear_pending("rt");
+    assert!(scheduler.tick(20_000).is_empty(), "确认后不补跑预览期间的事件");
+    assert!(scheduler.manual("rt").is_some(), "持有预览不能拦手动确认");
+    scheduler.finish("rt");
+
+    // 暂不执行：放行并丢弃预览期间攒的事件，之后新的变更照常触发。
+    scheduler.hold_preview("rt");
+    scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/y".into()), 21_000);
+    scheduler.release_preview("rt");
+    scheduler.clear_pending("rt");
+    assert!(scheduler.tick(30_000).is_empty(), "暂不执行后不立刻补跑旧变更");
+    scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/z".into()), 31_000);
+    assert_eq!(scheduler.tick(36_000).len(), 1, "关闭预览后新变更仍应触发");
+
+    // 定时任务预览期间错过的节拍不补跑，释放后按下一拍走。
+    scheduler.release_preview("i");
+    assert!(scheduler.tick(20_000).is_empty(), "预览期间跳过的定时节拍不补跑");
+    assert_eq!(scheduler.tick(60_000).len(), 1);
 }
 
 #[test]

@@ -360,9 +360,8 @@ pub fn run_precheck(
 ) -> Result<CaseScan, String> {
     let source_target = task.source.display().to_string();
     let remote_target = connection_string(task, state_dir, auth)?;
-    let ca_args = super::webdav_cert::cert_args_for(state_dir, task.backend, &task.host, task.port);
     let mut source = LsfStream::spawn(rclone, &[], &source_target)?;
-    let mut target = match LsfStream::spawn(rclone, &ca_args, &remote_target) {
+    let mut target = match LsfStream::spawn(rclone, &[], &remote_target) {
         Ok(stream) => stream,
         Err(err) => {
             let _ = source.finish();

@@ -196,6 +196,48 @@ fn browse_dir_lists_directories_first_and_refuses_escape() {
 }
 
 #[test]
+fn manual_trigger_respects_the_shared_concurrency_limit() {
+    let dir = scratch("manual-quota");
+    let config = r#"{"targets":[],"sync":{"max_parallel_tasks":1,"tasks":[
+        {"id":"a","source":"/tmp/a","backend":"smb","host":"nas.lan","path":"p","tree":[{"path":"p","included":true,"dir":true}]},
+        {"id":"b","source":"/tmp/b","backend":"smb","host":"nas.lan","path":"q","tree":[{"path":"q","included":true,"dir":true}]}
+    ]}}"#;
+    std::fs::write(dir.join("mooring.json"), config).unwrap();
+    let svc = service(&dir);
+    svc.refresh_tasks().unwrap();
+    {
+        let mut inner = lock(&svc.inner);
+        assert!(inner.scheduler.manual("a").is_some());
+        inner.running += 1;
+    }
+
+    let err = svc.trigger("b", true).expect_err("并发满时应拒绝手动触发其他任务");
+    assert!(err.contains("已有 1 个同步任务在运行"), "{err}");
+    {
+        let inner = lock(&svc.inner);
+        assert!(!inner.scheduler.is_running("b"), "被拒不能占任务运行标记");
+        assert_eq!(inner.running, 1, "被拒不能占并发额度");
+    }
+
+    let err = svc.trigger("a", true).expect_err("同一任务在跑应拒绝");
+    assert!(err.contains("这个任务正在运行"), "{err}");
+
+    {
+        let mut inner = lock(&svc.inner);
+        inner.running -= 1;
+        inner.scheduler.finish("a");
+    }
+    let err = svc.trigger("b", true).expect_err("b 无凭据会失败，但应进入执行");
+    assert!(!err.contains("在运行"), "槽位空出后不应再被并发限制拒绝：{err}");
+    {
+        let inner = lock(&svc.inner);
+        assert_eq!(inner.running, 0, "手动执行失败后必须归还并发额度");
+        assert!(!inner.scheduler.is_running("b"), "失败后必须释放任务运行标记");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn local_seconds_of_day_is_within_one_day() {
     assert!(local_seconds_of_day() < 86_400);
 }

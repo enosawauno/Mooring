@@ -78,6 +78,21 @@ impl Host {
         self.sync.save_task(draft)
     }
 
+    /// 同步表单历史输入：主机、端口建议与各协议最近一次执行成功的端口。
+    pub fn sync_form_history(&self) -> crate::dto::SyncFormHistoryView {
+        self.sync.form_history()
+    }
+
+    /// 预览结果里的按规则排除文件数（独立请求，不阻塞预览返回）。
+    pub fn sync_preview_excluded(&self, task_id: &str) -> Result<u64, String> {
+        self.sync.preview_excluded_files(task_id)
+    }
+
+    /// 预览关闭/暂不执行：放行该任务的自动触发。
+    pub fn sync_preview_dismiss(&self, task_id: &str) {
+        self.sync.dismiss_preview(task_id);
+    }
+
     /// 同步表单回填：只给用户名与是否已有密码，不把明文密码带回界面。
     pub fn sync_credential_hint(&self, host: &str) -> Option<SyncCredentialHintView> {
         let vault = self.vault.get()?;
@@ -101,6 +116,13 @@ impl Host {
         draft: &crate::dto::SyncRemoteBrowseDraft,
     ) -> Result<crate::dto::SyncRemoteDirsView, String> {
         self.sync.browse_remote(draft)
+    }
+
+    pub fn sync_check_connection(
+        &self,
+        draft: &crate::dto::SyncRemoteBrowseDraft,
+    ) -> Result<(), String> {
+        self.sync.check_connection(draft)
     }
 
     pub fn sync_scan_webdav_cert(

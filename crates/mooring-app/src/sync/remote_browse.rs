@@ -16,6 +16,14 @@ use crate::dto::{SyncRemoteBrowseDraft, SyncRemoteDirsView, SyncRemoteEntryView}
 /// 一次远端目录列表的硬超时：目录浏览是交互动作，不能无限等网络。
 pub const BROWSE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// 浏览超时的可读文案：带目标地址与阈值，不带连接串（里面有口令）。
+pub fn browse_timeout_message(target: &str, timeout: Duration) -> String {
+    format!(
+        "读取远端目录失败：连接 {target} 超时（{} 秒内没有响应）",
+        timeout.as_secs()
+    )
+}
+
 fn backend_of(name: &str) -> Result<SyncBackend, String> {
     match name.trim() {
         "smb" => Ok(SyncBackend::Smb),
@@ -101,8 +109,8 @@ pub fn browse_remote(
                 err
             }
         })?;
-    let extra_args = super::webdav_cert::cert_args_for(state_dir, backend, host, port);
-    let names = list_remote_dirs(&rclone, &extra_args, &connection, BROWSE_TIMEOUT)?;
+    let target = format!("{host}:{port}");
+    let names = list_remote_dirs(&rclone, &[], &connection, BROWSE_TIMEOUT, &target)?;
     let entries = names
         .into_iter()
         .map(|name| {
@@ -192,6 +200,104 @@ pub fn parse_dir_listing(stdout: &str) -> Vec<String> {
     names
 }
 
+/// 把 rclone 的底层英文报错翻译成一句人能看懂的原因；证书错误保留原文，
+/// 前端靠 x509 等关键字识别并弹出指纹确认。
+fn humanize_rclone_error(message: &str) -> String {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("x509")
+        || lower.contains("certificate signed by unknown authority")
+        || lower.contains("failed to verify certificate")
+    {
+        return message.to_string();
+    }
+    let target = |msg: &str| -> Option<String> {
+        let at = msg.find("dial tcp ")?;
+        let rest = &msg[at + "dial tcp ".len()..];
+        let token = rest.split_whitespace().next()?.trim_end_matches(':');
+        if token.is_empty() || token.starts_with(':') {
+            None
+        } else {
+            Some(token.to_string())
+        }
+    };
+    let host_named = |msg: &str| -> Option<String> {
+        let lower = msg.to_ascii_lowercase();
+        let at = lower.find("lookup ")?;
+        let rest = &msg[at + "lookup ".len()..];
+        let token = rest.split_whitespace().next()?.trim_end_matches(':');
+        if token.is_empty() {
+            None
+        } else {
+            Some(token.to_string())
+        }
+    };
+    if lower.contains("connection refused") {
+        return match target(message) {
+            Some(addr) => format!("无法连接 {addr}：目标端口拒绝连接，请检查主机、端口和协议"),
+            None => "目标端口拒绝连接，请检查主机、端口和协议".to_string(),
+        };
+    }
+    if lower.contains("i/o timeout")
+        || lower.contains("connection timed out")
+        || lower.contains("deadline exceeded")
+        || lower.contains("timeout")
+    {
+        return match target(message) {
+            Some(addr) => format!("连接 {addr} 超时，请检查网络和端口"),
+            None => "连接超时，请检查网络和端口".to_string(),
+        };
+    }
+    if lower.contains("no such host")
+        || lower.contains("server misbehaving")
+        || lower.contains("name resolution")
+    {
+        return match host_named(message) {
+            Some(host) => format!("解析不了主机地址 {host}，请检查地址拼写"),
+            None => "解析不了主机地址，请检查地址拼写".to_string(),
+        };
+    }
+    if lower.contains("network is unreachable")
+        || lower.contains("no route to host")
+        || lower.contains("host is down")
+    {
+        return match target(message) {
+            Some(addr) => format!("无法到达 {addr}，网络不通或主机不在线"),
+            None => "无法到达目标主机，网络不通或主机不在线".to_string(),
+        };
+    }
+    if lower.contains("connection reset")
+        || lower.contains("broken pipe")
+        || lower.contains("unexpected eof")
+    {
+        return "连接被远端中断，请检查服务是否正常".to_string();
+    }
+    if lower.contains("invalid logon")
+        || lower.contains("authentication")
+        || lower.contains("logon failure")
+        || lower.contains("401 unauthorized")
+        || lower.contains("not authorized")
+        || lower.contains("unauthorized")
+        || lower.contains("access denied")
+        || lower.contains("permission denied")
+        || lower.contains("403 forbidden")
+    {
+        return "认证失败：用户名或密码不对，或账号没有访问权限".to_string();
+    }
+    if lower.contains("network name not found")
+        || lower.contains("share name cannot be found")
+        || lower.contains("share not found")
+    {
+        return "远端共享不存在，请检查共享名和账号权限".to_string();
+    }
+    if lower.contains("couldn't initialize smb") || lower.contains("couldn't connect smb") {
+        return "SMB 连接失败，请检查共享名、账号和端口".to_string();
+    }
+    if lower.contains("not found") || lower.contains("404") {
+        return "远端路径不存在，请检查路径".to_string();
+    }
+    "连接远端失败，请检查主机、端口、账号和协议".to_string()
+}
+
 /// 从 rclone 的 stderr 里取一行可读的原因：去掉时间戳/级别前缀、NOTICE 行与含连接串
 /// （带 obscured 密码）的整句；取不到时退回 `fallback`。
 pub fn clean_rclone_error(stderr: &str, fallback: &str) -> String {
@@ -226,7 +332,7 @@ pub fn clean_rclone_error(stderr: &str, fallback: &str) -> String {
     if message.is_empty() {
         fallback.to_string()
     } else {
-        message
+        humanize_rclone_error(&message)
     }
 }
 
@@ -236,6 +342,7 @@ pub fn list_remote_dirs(
     extra_args: &[String],
     connection: &str,
     timeout: Duration,
+    target: &str,
 ) -> Result<Vec<String>, String> {
     let mut child = Command::new(rclone)
         .args(["lsf", "--dirs-only", "--format", "p"])
@@ -245,7 +352,7 @@ pub fn list_remote_dirs(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|err| format!("起不了 rclone：{err}"))?;
+        .map_err(|err| format!("无法启动连接组件：{err}"))?;
     let mut stdout_pipe = child.stdout.take();
     let mut stderr_pipe = child.stderr.take();
     let stdout_reader = std::thread::spawn(move || {
@@ -269,7 +376,7 @@ pub fn list_remote_dirs(
                 let out = stdout_reader.join().unwrap_or_default();
                 let err = stderr_reader.join().unwrap_or_default();
                 if !status.success() {
-                    let reason = clean_rclone_error(&err, "rclone 返回非零退出码");
+                    let reason = clean_rclone_error(&err, "连接远端失败，请检查主机、端口、账号和协议");
                     return Err(format!("读取远端目录失败：{reason}"));
                 }
                 return Ok(parse_dir_listing(&out));
@@ -281,8 +388,7 @@ pub fn list_remote_dirs(
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = stdout_reader.join();
-                let _ = stderr_reader.join();
-                return Err("读取远端目录失败：超时（10 秒内没有响应）".to_string());
+                return Err(browse_timeout_message(target, timeout));
             }
         }
     }

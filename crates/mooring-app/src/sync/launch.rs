@@ -196,13 +196,19 @@ pub fn connection_string_for(
     params.push(format!("user={user}"));
     params.push(format!("pass={password}"));
     params.push(format!("encoding={encoding}"));
+    if backend == SyncBackend::Webdav {
+        // rclone 的 --ca-cert 仍会按 URL host 校验 SAN，自签证书没有 SAN 时走不通。
+        // 连接前由 webdav_cert::verify_webdav_trust 抓证书比对指纹承担校验，
+        // 这里让 rclone 跳过它那套校验；校验失败时根本不会发起连接。
+        params.push("override.no_check_certificate=true".to_string());
+    }
     Ok(format!(":{},{}:{}", backend.as_str(), params.join(","), path))
 }
 
 /// rclone 引擎启动参数：`rcd` 子命令提供 RC API（`rcd` 不接受 `--rc`），
 /// 只绑 loopback 随机端口 + htpasswd，不开 rc-serve，不把密码放进 argv。
 pub fn engine_args(state_dir: &Path) -> Vec<String> {
-    let mut args = vec![
+    let args = vec![
         "rcd".to_string(),
         "--rc-addr".to_string(),
         "127.0.0.1:0".to_string(),
@@ -216,8 +222,8 @@ pub fn engine_args(state_dir: &Path) -> Vec<String> {
         "--retries-sleep".to_string(),
         "0".to_string(),
     ];
-    // 已确认的 WebDAV 服务器证书：引擎级信任，任务请求时才能连自签的 NAS WebDAV。
-    args.extend(super::webdav_cert::all_cert_args(state_dir));
+    // WebDAV 的 TLS 校验已前移到连接前的指纹比对，连接串带 override；引擎不再注入 --ca-cert。
+    let _ = state_dir;
     args
 }
 

@@ -3,11 +3,13 @@
 //! 凭据只在真正启动/访问目标端时才被读入并经环境变量注入，启动入口不经过这些函数。
 
 pub mod bwlimit;
+pub mod form_history;
 pub mod guard;
 pub mod htpasswd;
 pub mod launch;
 pub mod persist;
 pub mod precheck;
+pub mod preview_stats;
 pub mod rc;
 pub mod reachability;
 pub mod record;
@@ -51,3 +53,11 @@ mod webdav_cert_test;
 #[cfg(test)]
 #[path = "tests/routing.rs"]
 mod routing_test;
+
+#[cfg(test)]
+#[path = "tests/form_history.rs"]
+mod form_history_test;
+
+#[cfg(test)]
+#[path = "tests/preview_stats.rs"]
+mod preview_stats_test;

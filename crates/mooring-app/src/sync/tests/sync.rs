@@ -173,6 +173,10 @@ fn connection_strings_carry_per_task_credentials_without_a_named_remote() {
         dav.starts_with(":webdav,url=\"https://nas.lan:5006\",vendor=other,user=enosawa,pass=OBSCURED_VAL,"),
         "{dav}"
     );
+    assert!(
+        dav.contains("override.no_check_certificate=true"),
+        "WebDAV 必须跳过 rclone 那套过不了的 SAN 校验，改由指纹比对承担：{dav}"
+    );
 
     // SFTP 没有确认过的指纹不允许拼连接串，不能用 rclone 默认的不校验连接。
     let sftp = connection_string(&sync_task("sftp", "nas.lan", 2222), &dir, &auth)
@@ -559,6 +563,22 @@ fn rc_copy_request_has_the_locked_shape_and_basic_auth() {
             },
             "_filter": { "FilterRule": ["- .DS_Store", "- **"] }
         })
+    );
+}
+
+#[test]
+fn webdav_copy_request_uses_one_transfer_and_one_checker() {
+    let mut task = sync_task("webdav", "nas.lan", 5006);
+    task.transfers = 16;
+    let auth = RemoteAuth {
+        username: "u".to_string(),
+        obscured_password: "OB".to_string(),
+    };
+    let request = CopyRequest::from_task(&task, Path::new("."), &auth, false, vec![])
+        .expect("应当拼出连接串");
+    assert_eq!(
+        request.to_json()["_config"],
+        json!({ "DryRun": false, "Transfers": 1, "Checkers": 1 })
     );
 }
 

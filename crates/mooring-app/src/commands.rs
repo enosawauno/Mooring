@@ -61,6 +61,18 @@ pub async fn sync_browse_remote(
         .map_err(|err| format!("读取远端目录失败：{err}"))?
 }
 
+/// 表单第一步的连通性检测：失败时把原因带回界面，成功才允许进入下一步。
+#[tauri::command]
+pub async fn sync_check_connection(
+    host: State<'_, Arc<Host>>,
+    draft: crate::dto::SyncRemoteBrowseDraft,
+) -> Result<(), String> {
+    let host = Arc::clone(host.inner());
+    tauri::async_runtime::spawn_blocking(move || host.sync_check_connection(&draft))
+        .await
+        .map_err(|err| format!("连接检测失败：{err}"))?
+}
+
 #[tauri::command]
 pub async fn sync_trigger(
     host: State<'_, Arc<Host>>,
@@ -141,6 +153,32 @@ pub fn sync_credential_hint(
     host_name: String,
 ) -> Option<SyncCredentialHintView> {
     host.sync_credential_hint(&host_name)
+}
+
+/// 同步表单历史输入：填过的主机、端口与各协议上次成功执行的端口，供新建任务提示与自动填写。
+#[tauri::command]
+pub fn sync_form_history(
+    state: State<'_, Arc<Host>>,
+) -> crate::dto::SyncFormHistoryView {
+    state.sync_form_history()
+}
+
+/// 预览结果里的按规则排除文件数：单独异步计算，预览结果先返回不转圈等待。
+#[tauri::command]
+pub async fn sync_preview_excluded(
+    host: State<'_, Arc<Host>>,
+    id: String,
+) -> Result<u64, String> {
+    let host = Arc::clone(host.inner());
+    tauri::async_runtime::spawn_blocking(move || host.sync_preview_excluded(&id))
+        .await
+        .map_err(|err| format!("统计排除文件失败：{err}"))?
+}
+
+/// 预览关闭或暂不执行：解除该任务的自动触发挂起。
+#[tauri::command]
+pub fn sync_preview_dismiss(state: State<'_, Arc<Host>>, id: String) {
+    state.sync_preview_dismiss(&id);
 }
 
 /// 抓取 WebDAV 服务器证书（返回 PEM 与 SHA256 指纹），供用户确认信任该证书。

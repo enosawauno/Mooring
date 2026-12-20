@@ -3,6 +3,7 @@
 //! 这里把前面各片的原语串起来：读任务配置 → 触发调度/目录监听 → 按任务取凭据并
 //! obscure → 用连接字符串跑 `run_task` 或 `lsf -R` 预检 → 结果都落状态目录。
 //! 启动路径不读凭据：引擎只在第一次真正运行或预检时拉起。
+// file-size-exemption: 930
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -19,6 +20,7 @@ use mooring_cli::{
 };
 
 use super::bwlimit::BandwidthApplier;
+use super::form_history;
 use super::guard::{GuardSpec, ENGINE_LOG_FILE};
 use super::htpasswd::{htpasswd_line, random_password, remove_htpasswd, write_htpasswd, HTPASSWD_FILE};
 use super::launch::{engine_args, locate_rclone, obscure_password, RemoteAuth};
@@ -27,6 +29,7 @@ use super::persist::{
     record_failure, SyncProgress,
 };
 use super::precheck;
+use super::preview_stats;
 use super::reachability::HostReachability;
 use super::rc::RcClient;
 use super::record::{now_ms, read_engine_record};
@@ -40,10 +43,10 @@ use super::trigger::{
 use super::webdav_cert;
 
 use crate::dto::{
-    SyncDetailView, SyncDirEntryView, SyncFailureView, SyncHistoryRow, SyncHostKeyView,
-    SyncLogRow, SyncProgressView, SyncRemoteBrowseDraft, SyncRemoteDirsView, SyncRunReportView,
-    SyncSaveResult, SyncSnapshotView, SyncTaskDraft, SyncTaskView, SyncTreeView,
-    SyncWebdavCertView,
+    SyncDetailView, SyncDirEntryView, SyncFailureView, SyncFormHistoryView, SyncHistoryRow,
+    SyncHostKeyView, SyncLogRow, SyncProgressView, SyncRemoteBrowseDraft, SyncRemoteDirsView,
+    SyncRunReportView, SyncSaveResult, SyncSnapshotView, SyncTaskDraft, SyncTaskView,
+    SyncTreeView, SyncWebdavCertView,
 };
 
 /// 凭据查表：按主机名取 `(用户名, 明文密码)`。由宿主包进 Vault，同步层不碰加密文件。
@@ -222,6 +225,16 @@ impl SyncService {
         }
     }
 
+    /// 表单输入历史：保存/连接过的地址端口建议，以及各协议最近一次执行成功的端口。
+    pub fn form_history(&self) -> SyncFormHistoryView {
+        let sync = self.load_sync().unwrap_or_default();
+        form_history::view(
+            &self.state_dir,
+            &sync.tasks,
+            &read_history(&self.state_dir),
+        )
+    }
+
     pub fn detail(&self, task_id: &str) -> SyncDetailView {
         let mut history: Vec<SyncHistoryRow> = read_history(&self.state_dir)
             .into_iter()
@@ -269,6 +282,7 @@ impl SyncService {
             .unwrap_or(current.bandwidth_limit_mb);
         let id = task.id.clone();
         crate::config_write::sync_upsert(&self.config_path, task.clone(), max_parallel, bandwidth)?;
+        let _ = form_history::record_task(&self.state_dir, &task);
         self.refresh_tasks()?;
         let mut result = SyncSaveResult {
             task_id: id,
@@ -313,23 +327,21 @@ impl SyncService {
         })
     }
 
-    /// 保存用户确认的 WebDAV 证书；若引擎在跑，重置会话让它带新的 `--ca-cert` 重启。
-    pub fn confirm_webdav_cert(&self, host: &str, port: u16, pem: &str) -> Result<(), String> {
-        let host = host.trim();
-        match webdav_cert::cert_covers_host(pem, host) {
-            Ok(true) => {}
-            Ok(false) => {
-                return Err(format!(
-                    "该证书不包含 {host} 的地址或域名，按当前地址访问无法通过校验；请确认端口或改用证书覆盖的地址/域名"
-                ));
-            }
-            Err(err) => return Err(format!("无法校验证书：{err}")),
+    /// 保存用户确认的 WebDAV 证书指纹。信任按指纹而非 host:port，换 IP 不再需要重新确认。
+    pub fn confirm_webdav_cert(&self, _host: &str, _port: u16, pem: &str) -> Result<(), String> {
+        let fingerprint = webdav_cert::fingerprint_of_pem(pem)?;
+        webdav_cert::add_trusted(&self.state_dir, &fingerprint)
+    }
+
+    /// WebDAV 连接前抓一次服务端证书比对指纹。命中才放行；否则报 x509 让界面弹确认框。
+    /// 非 WebDAV 直接通过。端口按实际连接用的有效端口解析，避免探测出的端口与校验不一致。
+    fn guard_webdav_cert(&self, backend: SyncBackend, host: &str, port: u16) -> Result<(), String> {
+        if backend != SyncBackend::Webdav {
+            return Ok(());
         }
+        let host = host.trim();
         let port = super::routing::effective_port(SyncBackend::Webdav, host, port);
-        webdav_cert::save_cert(&self.state_dir, host, port, pem)?;
-        let mut inner = lock(&self.inner);
-        inner.engine = None;
-        Ok(())
+        webdav_cert::verify_webdav_trust(&self.state_dir, host, port)
     }
 
     /// 列出远端目录供表单点选。凭据只在内存里用：优先表单填的值，缺的从 Vault 取；
@@ -338,12 +350,53 @@ impl SyncService {
         &self,
         draft: &SyncRemoteBrowseDraft,
     ) -> Result<SyncRemoteDirsView, String> {
-        remote_browse::browse_remote(
+        if let Ok(backend) = backend_from_str(&draft.backend) {
+            self.guard_webdav_cert(backend, &draft.host, draft.port.unwrap_or(0))?;
+        }
+        let view = remote_browse::browse_remote(
             draft,
             &self.state_dir,
             &|| self.rclone_path(),
             &*self.creds,
-        )
+        )?;
+        if let Ok(backend) = backend_from_str(&draft.backend) {
+            let requested = draft.port.filter(|port| *port != 0).unwrap_or(backend.default_port());
+            let port = super::routing::effective_port(backend, draft.host.trim(), requested);
+            let _ = form_history::record_connection(&self.state_dir, backend, draft.host.trim(), port);
+        }
+        Ok(view)
+    }
+
+    /// 表单第一步的连通性检测：按当前草稿实际连一次远端（根目录），凭据只走内存或 Vault。
+    pub fn check_connection(&self, draft: &SyncRemoteBrowseDraft) -> Result<(), String> {
+        let backend = backend_from_str(&draft.backend)?;
+        let host = draft.host.trim();
+        if host.is_empty() {
+            return Err("请先填写主机地址".to_string());
+        }
+        if backend == SyncBackend::Sftp {
+            let port = draft
+                .port
+                .filter(|value| *value != 0)
+                .unwrap_or(backend.default_port());
+            let port = super::routing::effective_port(backend, host, port);
+            if sftp_keys::confirmed_key_entry_for(&self.state_dir, host, port).is_none() {
+                // 指纹未确认时 rclone 不会允许连接，先用 ssh-keyscan 确认 SSH 服务可达与取到公钥。
+                let keys = sftp_keys::scan_host_keys(host, port)?;
+                if keys.is_empty() {
+                    return Err("没有取到 SFTP 主机公钥".to_string());
+                }
+                return Ok(());
+            }
+        }
+        let mut probe = draft.clone();
+        probe.path.clear();
+        self.browse_remote(&probe).map(|_| ()).map_err(|err| {
+            match err.strip_prefix("读取远端目录失败：") {
+                Some(rest) => format!("连接检测失败：{rest}"),
+                None => err,
+            }
+        })
     }
 
     fn precheck_task_inner(&self, task: &SyncTask) -> Result<CaseScan, String> {
@@ -354,6 +407,7 @@ impl SyncService {
         {
             return Err("SFTP 任务还没有确认主机指纹".to_string());
         }
+        self.guard_webdav_cert(task.backend, &task.host, task.port)?;
         let rclone = self.rclone_path()?;
         let (username, password) = (self.creds)(&task.credential_host)
             .ok_or_else(|| "这台服务器还没存凭据".to_string())?;
@@ -407,13 +461,33 @@ impl SyncService {
         self.refresh_tasks()?;
         let task = self.find_task(task_id)?;
         let dry_run = preview_only || !has_real_history(&self.state_dir, task_id);
-        self.manual_guard(task_id, || self.run_task_inner(&task, dry_run), dry_run)
+        self.manual_guard(task_id, || self.run_task_inner(&task, dry_run), dry_run, dry_run)
     }
 
     pub fn confirm(&self, task_id: &str) -> Result<SyncRunReportView, String> {
         self.refresh_tasks()?;
         let task = self.find_task(task_id)?;
-        self.manual_guard(task_id, || self.run_task_inner(&task, false), false)
+        {
+            let mut inner = lock(&self.inner);
+            inner.scheduler.release_preview(task_id);
+            inner.scheduler.clear_pending(task_id);
+        }
+        self.manual_guard(task_id, || self.run_task_inner(&task, false), false, false)
+    }
+
+    /// 预览关闭/暂不执行：放行自动触发，并丢弃预览期间积攒的触发事件。
+    pub fn dismiss_preview(&self, task_id: &str) {
+        let mut inner = lock(&self.inner);
+        inner.scheduler.release_preview(task_id);
+        inner.scheduler.clear_pending(task_id);
+    }
+
+    /// 预览结果里的「按规则排除」文件数：独立请求，避免拖慢预览结果返回。
+    pub fn preview_excluded_files(&self, task_id: &str) -> Result<u64, String> {
+        self.refresh_tasks()?;
+        let task = self.find_task(task_id)?;
+        let rclone = self.rclone_path()?;
+        preview_stats::count_excluded_for_task(&rclone, &task, &self.state_dir)
     }
 
     fn manual_guard<F>(
@@ -421,20 +495,35 @@ impl SyncService {
         task_id: &str,
         run: F,
         preview_required: bool,
+        hold_preview: bool,
     ) -> Result<SyncRunReportView, String>
     where
         F: FnOnce() -> Result<SyncRunReportView, String>,
     {
-        let entered = {
+        {
             let mut inner = lock(&self.inner);
-            inner.scheduler.manual(task_id).is_some()
-        };
-        if !entered {
-            return Err("这个任务正在运行，等它结束再试".to_string());
+            if inner.scheduler.is_running(task_id) {
+                return Err("这个任务正在运行，等它结束再试".to_string());
+            }
+            // 手动触发与自动触发共用同一份额度；占满时拒绝，而不是绕过上限并发跑。
+            if inner.running >= inner.max_parallel_tasks {
+                return Err(format!(
+                    "已有 {} 个同步任务在运行，等其中一个结束再试",
+                    inner.running
+                ));
+            }
+            if inner.scheduler.manual(task_id).is_none() {
+                return Err("这个任务正在运行，等它结束再试".to_string());
+            }
+            inner.running += 1;
+            if hold_preview {
+                inner.scheduler.hold_preview(task_id);
+            }
         }
         let result = run();
         {
             let mut inner = lock(&self.inner);
+            inner.running = inner.running.saturating_sub(1);
             inner.scheduler.finish(task_id);
         }
         let mut report = result?;
@@ -453,6 +542,7 @@ impl SyncService {
         let mut resolved = task.clone();
         resolved.port = super::routing::effective_port(task.backend, &task.host, task.port);
         let task = &resolved;
+        self.guard_webdav_cert(task.backend, &task.host, task.port)?;
         let rclone = self.rclone_path()?;
         let (username, password) = (self.creds)(&task.credential_host)
             .ok_or_else(|| "这台服务器还没存凭据，先在凭据里保存用户名与密码".to_string())?;
@@ -478,6 +568,14 @@ impl SyncService {
         let mut reach = HostReachability::new();
         let mut sleep = |delay: Duration| std::thread::sleep(delay);
         let report = run_task(&client, &request, &mut reach, &mut sleep)?;
+        if !dry_run && report.status == RunStatus::Success {
+            let _ = form_history::record_success(
+                &self.state_dir,
+                task.backend,
+                &task.host,
+                task.port,
+            );
+        }
         Ok(SyncRunReportView {
             status: run_status_text(report.status).to_string(),
             attempts: report.attempts,
@@ -595,7 +693,7 @@ impl SyncService {
                 let can_start = {
                     let mut inner = lock(&self.inner);
                     if inner.running >= inner.max_parallel_tasks {
-                        inner.scheduler.finish(&item.task_id);
+                        inner.scheduler.abandon_start(&item.task_id, now);
                         false
                     } else {
                         inner.running += 1;
@@ -699,11 +797,8 @@ fn run_status_text(status: RunStatus) -> &'static str {
 fn task_view(task: &SyncTask, state_dir: &Path, progress: Option<&SyncProgress>) -> SyncTaskView {
     let host_keys_ready = task.backend != SyncBackend::Sftp
         || sftp_keys::stored_host_keys(state_dir, task).is_some();
-    let fallback_port = SyncBackend::Webdav.fallback_port().unwrap_or(task.port);
     let webdav_cert_ready = task.backend != SyncBackend::Webdav
-        || webdav_cert::has_cert(state_dir, &task.host, task.port)
-        || (task.port == SyncBackend::Webdav.default_port()
-            && webdav_cert::has_cert(state_dir, &task.host, fallback_port));
+        || !webdav_cert::trusted_fingerprints(state_dir).is_empty();
     let progress = progress.map(|item| SyncProgressView {
         state: item.state.clone(),
         message: item.message.clone(),

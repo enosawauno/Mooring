@@ -9,6 +9,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::time::Duration;
 
+use mooring_cli::SyncBackend;
 use serde_json::{json, Value};
 
 use super::htpasswd::{base64_encode, RC_USER};
@@ -203,6 +204,7 @@ pub struct CopyRequest {
     pub task_id: String,
     pub src_fs: String,
     pub dst_fs: String,
+    pub backend: SyncBackend,
     pub dry_run: bool,
     pub transfers: u8,
     pub filter_rules: Vec<String>,
@@ -221,6 +223,7 @@ impl CopyRequest {
             task_id: task.id.clone(),
             src_fs: task.source.display().to_string(),
             dst_fs: connection_string(task, state_dir, auth)?,
+            backend: task.backend,
             dry_run,
             transfers: task.transfers,
             filter_rules,
@@ -228,6 +231,13 @@ impl CopyRequest {
     }
 
     pub fn to_json(&self) -> Value {
+        // WebDAV 服务端在并发认证下会把部分请求回成 401；单传输单检查避免撞这个路径。
+        // 重试 401 无法区分凭据被拒与瞬时拒绝，会把账号推向锁定，所以不在这里重试。
+        let (transfers, checkers) = if self.backend == SyncBackend::Webdav {
+            (1, 1)
+        } else {
+            (self.transfers, 8)
+        };
         json!({
             "srcFs": self.src_fs,
             "dstFs": self.dst_fs,
@@ -236,8 +246,8 @@ impl CopyRequest {
             "createEmptySrcDirs": true,
             "_config": {
                 "DryRun": self.dry_run,
-                "Transfers": self.transfers,
-                "Checkers": 8
+                "Transfers": transfers,
+                "Checkers": checkers
             },
             "_filter": { "FilterRule": self.filter_rules }
         })

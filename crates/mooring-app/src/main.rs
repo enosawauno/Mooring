@@ -326,7 +326,11 @@ fn main() {
             commands::sync_confirm_host_keys,
             commands::sync_browse_dir,
             commands::sync_credential_hint,
+            commands::sync_form_history,
+            commands::sync_preview_excluded,
+            commands::sync_preview_dismiss,
             commands::sync_browse_remote,
+            commands::sync_check_connection,
             commands::sync_scan_webdav_cert,
             commands::sync_confirm_webdav_cert,
             commands::pick_sync_source_folder

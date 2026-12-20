@@ -1,13 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use mooring_cli::SyncBackend;
-
 use super::service::{CredentialLookup, SyncService};
 use super::trigger::WatchFn;
 use super::webdav_cert::{
-    all_cert_args, cert_args_for, cert_covers_host, cert_path, fingerprint_of_pem, has_cert,
-    pem_to_der, san_text_covers_host, save_cert, scan_webdav_cert, WEBDAV_CERT_DIR,
+    add_trusted, cert_covers_host, fingerprint_of_pem, is_trusted, pem_to_der,
+    san_text_covers_host, scan_failure_message, scan_webdav_cert, trust_path,
+    trusted_fingerprints, verify_webdav_trust, WEBDAV_CERT_DIR,
 };
 use crate::dto::SyncRemoteBrowseDraft;
 
@@ -47,38 +46,33 @@ fn make_self_signed(dir: &Path, cn: &str) -> (PathBuf, PathBuf) {
 }
 
 #[test]
-fn confirmed_cert_is_saved_privately_and_passed_to_rclone() {
-    let dir = scratch("save");
-    assert!(!has_cert(&dir, "NAS.Lan", 5006));
-    assert!(cert_args_for(&dir, SyncBackend::Webdav, "nas.lan", 5006).is_empty());
-    assert!(all_cert_args(&dir).is_empty());
+fn trusted_fingerprints_are_global_and_survive_an_ip_change() {
+    let dir = scratch("trust");
+    assert!(trusted_fingerprints(&dir).is_empty());
+    assert!(!is_trusted(&dir, "SHA256:AA:BB"));
 
-    let pem = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
-    let path = save_cert(&dir, "NAS.Lan", 5006, pem).expect("应当保存");
-    assert_eq!(path, cert_path(&dir, "nas.lan", 5006));
-    assert!(has_cert(&dir, "nas.lan", 5006));
+    let fp = "SHA256:AA:BB:CC";
+    add_trusted(&dir, fp).expect("应当保存指纹");
+    add_trusted(&dir, fp).expect("重复确认应当幂等");
+    assert!(is_trusted(&dir, fp));
+    assert_eq!(trusted_fingerprints(&dir), vec![fp.to_string()]);
+
+    let path = trust_path(&dir);
     assert!(path.starts_with(dir.join(WEBDAV_CERT_DIR)));
-    assert!(!pem_to_der(pem).unwrap().is_empty());
-
-    assert_eq!(
-        cert_args_for(&dir, SyncBackend::Webdav, "nas.lan", 5006),
-        vec!["--ca-cert".to_string(), path.display().to_string()]
-    );
-    assert!(cert_args_for(&dir, SyncBackend::Smb, "nas.lan", 5006).is_empty());
-    assert!(
-        cert_args_for(&dir, SyncBackend::Webdav, "nas.lan", 5005).is_empty(),
-        "证书按 host:port 分开"
-    );
-    assert_eq!(
-        all_cert_args(&dir),
-        vec!["--ca-cert".to_string(), path.display().to_string()]
-    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_changed_certificate_is_no_longer_trusted() {
+    let dir = scratch("changed");
+    add_trusted(&dir, "SHA256:AA:BB:CC").expect("应当保存指纹");
+    assert!(!is_trusted(&dir, "SHA256:DD:EE:FF"), "证书换了指纹不再命中");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -112,6 +106,39 @@ fn fingerprint_matches_openssl_sha256() {
     assert_eq!(fingerprint, expected);
     assert!(pem_to_der(&pem).unwrap().len() > 100);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scan_failure_messages_are_readable_and_omit_openssl_dump() {
+    let refused = "openssl 执行失败：40E2730902000000:error:8000003D:system library::BIO_connect:Connection refused:crypto/bio/bio_sock2.c:183:calling connect()\n40E2730902000000:error:10000067:BIO routines::BIO_connect:connect error:crypto/bio/bio_sock2.c:185:\nconnect:errno=61";
+    let msg = scan_failure_message(refused, "192.0.2.148", 19996);
+    assert!(msg.contains("192.0.2.148:19996"), "{msg}");
+    assert!(msg.contains("拒绝"), "应说明连接被拒绝：{msg}");
+    assert!(!msg.contains("BIO_connect"), "不应透传 openssl 原始错误：{msg}");
+    assert!(!msg.contains("x509"), "连接失败不应触发证书确认：{msg}");
+
+    let plain_http = "openssl 执行失败：40E2730902000000:error:0A00010B:SSL routines:tls_validate_record_header:wrong version number:ssl/record/methods/tlsany_meth.c:71:";
+    let msg = scan_failure_message(plain_http, "192.0.2.148", 5005);
+    assert!(msg.contains("192.0.2.148:5005") && msg.contains("不是 HTTPS 服务"), "{msg}");
+
+    let msg = scan_failure_message("读取服务器证书超时", "192.0.2.148", 19996);
+    assert!(msg.contains("192.0.2.148:19996") && msg.contains("超时"), "{msg}");
+
+    let msg = scan_failure_message("起不了 openssl：No such file or directory", "192.0.2.148", 19996);
+    assert!(msg.contains("openssl"), "{msg}");
+}
+
+#[cfg(unix)]
+#[test]
+fn scan_of_closed_port_reports_plain_reason_with_target() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let err = scan_webdav_cert("127.0.0.1", port).expect_err("端口未监听应报错");
+    assert!(err.contains(&format!("127.0.0.1:{port}")), "{err}");
+    assert!(err.contains("拒绝"), "应说明连接被拒绝：{err}");
+    assert!(!err.contains("BIO_connect"), "不应透传 openssl 原始错误：{err}");
+    assert!(!err.contains("x509"), "连接失败不应触发证书确认：{err}");
 }
 
 #[cfg(unix)]
@@ -153,6 +180,15 @@ fn scan_reads_the_server_certificate() {
     assert_eq!(scanned.fingerprint, fingerprint_of_pem(&scanned.pem).unwrap());
     assert!(scanned.not_after.contains("GMT"), "{}", scanned.not_after);
 
+    // 未确认的指纹不放行，错误文案含 x509 以触发界面的证书确认弹窗。
+    let err = verify_webdav_trust(&dir, "127.0.0.1", port).expect_err("未确认应拒绝");
+    assert!(err.contains("x509"), "{err}");
+    add_trusted(&dir, &scanned.fingerprint).expect("应当保存指纹");
+    verify_webdav_trust(&dir, "127.0.0.1", port).expect("确认过的指纹应放行");
+    // 换 IP 只是换地址，服务端仍是同一张证书：指纹命中，照样放行。
+    add_trusted(&dir, "SHA256:FF:00").expect("额外的信任指纹不应影响命中");
+    verify_webdav_trust(&dir, "127.0.0.1", port).expect("信任集合里有多张证书也应放行");
+
     let _ = server.kill();
     let _ = server.wait();
     let _ = std::fs::remove_dir_all(&dir);
@@ -160,10 +196,43 @@ fn scan_reads_the_server_certificate() {
 
 #[cfg(unix)]
 #[test]
-fn webdav_browse_passes_confirmed_certificate_to_rclone() {
+fn webdav_browse_skips_tls_verification_in_the_connection_string() {
+    use std::net::{SocketAddr, TcpListener, TcpStream};
     use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
 
-    let dir = scratch("browse-ca");
+    let dir = scratch("browse-override");
+    let (cert, key) = make_self_signed(&dir, "browse.local");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let mut server = Command::new("openssl")
+        .args(["s_server", "-accept", &format!("127.0.0.1:{port}"), "-cert"])
+        .arg(&cert)
+        .arg("-key")
+        .arg(&key)
+        .arg("-www")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("起不了 openssl s_server");
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let mut ready = false;
+    for _ in 0..80 {
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok() {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(ready, "openssl s_server 没有起来");
+
+    let pem = std::fs::read_to_string(&cert).unwrap();
+    let fp = fingerprint_of_pem(&pem).unwrap();
+    add_trusted(&dir, &fp).expect("写不进指纹");
+
     let args_file = dir.join("args.txt");
     let script = format!(
         "#!/bin/sh\nif [ \"$1\" = \"obscure\" ]; then cat >/dev/null; echo OBSCURED; exit 0; fi\nprintf '%s\\n' \"$@\" > '{}'\nprintf 'Music/\\n'\n",
@@ -176,27 +245,27 @@ fn webdav_browse_passes_confirmed_certificate_to_rclone() {
     let creds: CredentialLookup = Arc::new(|_| None);
     let svc = SyncService::new(dir.join("mooring.json"), dir.clone(), creds, watch);
     svc.set_resources(Some(dir.clone()));
-    let pem = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
-    save_cert(&dir, "nas.lan", 5006, pem).expect("写不进证书");
 
     let view = svc
         .browse_remote(&SyncRemoteBrowseDraft {
             backend: "webdav".to_string(),
-            host: "nas.lan".to_string(),
-            port: Some(5006),
+            host: "127.0.0.1".to_string(),
+            port: Some(port),
             credential_host: String::new(),
             username: "u".to_string(),
             password: TEST_PASSWORD.to_string(),
             path: "/".to_string(),
         })
-        .expect("应当列出 WebDAV 根目录");
+        .expect("指纹命中的证书应当通过校验并列出 WebDAV 根目录");
     assert_eq!(view.entries[0].path, "/Music");
     let args = std::fs::read_to_string(&args_file).unwrap();
-    assert!(args.contains("--ca-cert\n"), "{args}");
+    assert!(!args.contains("--ca-cert"), "不再依赖 ca-cert：{args}");
     assert!(
-        args.contains(&cert_path(&dir, "nas.lan", 5006).display().to_string()),
-        "{args}"
+        args.contains("override.no_check_certificate=true"),
+        "连接串必须让 rclone 跳过它那套过不了的 SAN 校验：{args}"
     );
+    let _ = server.kill();
+    let _ = server.wait();
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -265,24 +334,25 @@ fn cert_covers_host_follows_san_not_common_name() {
 
 #[cfg(unix)]
 #[test]
-fn confirm_rejects_certificate_that_does_not_cover_host() {
+fn confirm_accepts_a_certificate_without_a_matching_san() {
     let dir = scratch("confirm-san");
     let watch: WatchFn = Arc::new(|_| Err(mooring_core::WatchError("测试不启动监听".to_string())));
     let creds: CredentialLookup = Arc::new(|_| None);
     let svc = SyncService::new(dir.join("mooring.json"), dir.clone(), creds, watch);
 
-    let bad = make_self_signed(&dir, "fnOS").0;
-    let bad_pem = std::fs::read_to_string(&bad).unwrap();
-    let err = svc
-        .confirm_webdav_cert("192.0.2.10", 443, &bad_pem)
-        .expect_err("不覆盖当前主机的证书不能保存");
-    assert!(err.contains("不包含 192.0.2.10"), "{err}");
-    assert!(!has_cert(&dir, "192.0.2.10", 443));
+    // 没有 SAN、只有 CN 的证书过去无法按 IP 确认；现在信任按指纹，SAN 不再拦人。
+    let cn_only = make_self_signed(&dir, "fnOS").0;
+    let cn_only_pem = std::fs::read_to_string(&cn_only).unwrap();
+    let fp = fingerprint_of_pem(&cn_only_pem).unwrap();
+    svc.confirm_webdav_cert("192.0.2.10", 443, &cn_only_pem)
+        .expect("无 SAN 证书也应按指纹被信任");
+    assert!(is_trusted(&dir, &fp));
 
     let good = make_cert_with_san(&dir, "good", "IP:192.0.2.10");
     let good_pem = std::fs::read_to_string(&good).unwrap();
+    let good_fp = fingerprint_of_pem(&good_pem).unwrap();
     svc.confirm_webdav_cert("192.0.2.10", 5006, &good_pem)
-        .expect("覆盖当前地址的证书应当保存");
-    assert!(has_cert(&dir, "192.0.2.10", 5006));
+        .expect("带 SAN 的证书同样应当保存");
+    assert!(is_trusted(&dir, &good_fp));
     let _ = std::fs::remove_dir_all(&dir);
 }
