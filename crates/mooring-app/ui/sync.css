@@ -107,20 +107,24 @@
 .sync-form-panel {
   /* 四步共用同一尺寸：高度固定、不随步骤内容伸缩，矮屏时不超过视口剩余空间。 */
   width: min(760px, calc(100vw - 80px));
-  height: min(560px, calc(100vh - 60px));
+  height: min(470px, calc(100vh - 60px));
   max-height: calc(100vh - 60px);
   display: flex;
   flex-direction: column;
+}
+
+.sync-form-panel .add-head {
+  margin-bottom: 12px;
 }
 
 .sync-form-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 0 24px 18px;
+  padding: 0 24px 14px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .sync-form-grid {
@@ -482,7 +486,7 @@
 .sync-tree-block {
   border: var(--hairline) solid var(--border-subtle);
   border-radius: var(--radius-control);
-  padding: 12px;
+  padding: 10px;
   background: var(--surface-raised);
 }
 
@@ -493,7 +497,7 @@
   gap: 12px;
   font-size: var(--text-small);
   color: var(--text-secondary);
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .sync-browse-cur {
@@ -509,7 +513,7 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-  max-height: 160px;
+  max-height: 100px;
   overflow: auto;
 }
 
@@ -581,7 +585,8 @@
 
 .sync-form-foot {
   align-items: center;
-  padding: 14px 24px 20px;
+  margin-top: 10px;
+  padding: 10px 24px 16px;
 }
 
 .sync-preview-panel {
