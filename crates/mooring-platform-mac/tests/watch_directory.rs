@@ -199,6 +199,20 @@ fn deleting_the_watched_directory_reports_closed_and_stays_closed() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn dropping_while_events_are_in_flight_does_not_crash() {
+    let scratch = Scratch::new("flood");
+    let source = watch_directory(scratch.path()).expect("应当能监听");
+    for index in 0..30 {
+        let _ = fs::write(scratch.path().join(format!("f{index}.txt")), b"x");
+    }
+    // 让系统把回调排进派发队列，再在回调可能尚未跑完时立刻 Drop：
+    // Drop 里先用 dispatch_sync_f 排空队列再释放上下文，否则会踩到已释放的发送端。
+    std::thread::sleep(Duration::from_millis(80));
+    drop(source);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn dropping_the_watcher_does_not_hang() {
     let scratch = Scratch::new("drop");
     let source = watch_directory(scratch.path()).expect("应当能监听");

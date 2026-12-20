@@ -119,8 +119,15 @@ mod macos_impl {
     #[link(name = "System")]
     extern "C" {
         fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> DispatchQueue;
+        fn dispatch_sync_f(
+            queue: DispatchQueue,
+            context: *mut c_void,
+            work: unsafe extern "C" fn(*mut c_void),
+        );
         fn dispatch_release(object: *mut c_void);
     }
+
+    unsafe extern "C" fn drain_marker(_: *mut c_void) {}
 
     /// 从当前时刻开始收事件，不补历史。
     const SINCE_NOW: u64 = 0xFFFF_FFFF_FFFF_FFFF;
@@ -210,11 +217,15 @@ mod macos_impl {
                 self.stream = ptr::null_mut();
             }
             if !self.queue.is_null() {
-                unsafe { dispatch_release(self.queue) };
+                // Invalidate 之后不会再有新回调入队，但队列里可能还压着已经在途的块。
+                // 先同步排空，再释放队列与上下文，否则回调踩到已释放的发送端会崩。
+                unsafe {
+                    dispatch_sync_f(self.queue, ptr::null_mut(), drain_marker);
+                    dispatch_release(self.queue);
+                }
                 self.queue = ptr::null_mut();
             }
             if !self.context.is_null() {
-                // `Invalidate` 返回后不会再回调，这时收回上下文才安全。
                 unsafe { drop(Box::from_raw(self.context)) };
                 self.context = ptr::null_mut();
             }
