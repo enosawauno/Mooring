@@ -54,6 +54,12 @@
   margin-top: 16px;
 }
 
+/* 同步详情同时放失败、冲突、历史、日志多个事件块。基础 .events 是给单块吃满
+   剩余高度设计的，原样套用会让多块一起收缩、内容溢出压在下一块上。 */
+.sync-detail .events {
+  flex: 0 0 auto;
+}
+
 .sync-block .events-head {
   margin-bottom: 8px;
 }
@@ -97,8 +103,11 @@
 .sync-form-body {
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  padding: 0 24px 14px;
+  /* 滚动槽常驻：拖高文本框出现滚动条时不能挤窄内容，否则整张表单横跳 9px。
+     右侧内边距扣掉滚动条宽度，内容左右仍与原来对称。 */
+  overflow-y: scroll;
+  overflow-x: hidden;
+  padding: 0 15px 14px 24px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -381,6 +390,43 @@
   display: block;
 }
 
+.sync-suggest-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 95;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--surface-raised);
+  border: var(--hairline) solid var(--border-strong);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-menu);
+}
+
+.sync-suggest-item {
+  display: block;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-body);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sync-suggest-item:hover,
+.sync-suggest-item:focus-visible {
+  background: var(--surface-hover);
+  outline: none;
+}
+
 .sync-select-option {
   display: flex;
   align-items: center;
@@ -610,9 +656,59 @@
   margin: 0;
 }
 
+.sync-preview-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sync-preview-sub {
+  font-size: var(--text-small);
+  color: var(--text-tertiary);
+  line-height: 1.3;
+}
+
+/* 固定高度：环是 108 高、对勾只有 52，若随内容定高切换瞬间会把下方卡片顶起 6px。 */
+.sync-preview-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 108px;
+  padding: 0;
+}
+
+.sync-preview-stage .add-ring {
+  position: static;
+  inset: auto;
+  flex: none;
+}
+
+/* QV 成功标记（与安装器完成页同形）：品牌绿圆盘 + 圆头对勾，52 视口；
+   对勾前景取品牌绿上的反白色（on-accent），不沿用 QV 在更深绿上的白勾。 */
+/* 与旋转环外径一致：r=37、描边 6 → 2*37+6 = 80px。 */
+.sync-preview-tick {
+  width: 80px;
+  height: 80px;
+  display: block;
+}
+
+.sync-preview-tick-disc {
+  fill: var(--accent-green);
+}
+
+.sync-preview-tick-line {
+  fill: none;
+  stroke: var(--on-accent);
+  stroke-width: 4.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .sync-preview-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 10px;
 }
 
@@ -622,6 +718,8 @@
   background: var(--surface-raised);
   display: flex;
   flex-direction: column;
+  align-items: center;
+  text-align: center;
   gap: 4px;
   font-size: var(--text-small);
   color: var(--text-faint);
@@ -631,6 +729,8 @@
   font-size: var(--text-title);
   color: var(--text-primary);
   font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
 }
 
 .sync-preview-note {
@@ -678,6 +778,7 @@
 .sync-tree-cols::-webkit-scrollbar,
 .sync-preview-body::-webkit-scrollbar,
 .sync-select-menu::-webkit-scrollbar,
+.sync-suggest-menu::-webkit-scrollbar,
 .sync-field textarea::-webkit-scrollbar {
   width: 9px;
 }
@@ -686,6 +787,7 @@
 .sync-tree-cols::-webkit-scrollbar-track,
 .sync-preview-body::-webkit-scrollbar-track,
 .sync-select-menu::-webkit-scrollbar-track,
+.sync-suggest-menu::-webkit-scrollbar-track,
 .sync-field textarea::-webkit-scrollbar-track {
   background: transparent;
 }
@@ -694,6 +796,7 @@
 .sync-tree-cols::-webkit-scrollbar-thumb,
 .sync-preview-body::-webkit-scrollbar-thumb,
 .sync-select-menu::-webkit-scrollbar-thumb,
+.sync-suggest-menu::-webkit-scrollbar-thumb,
 .sync-field textarea::-webkit-scrollbar-thumb {
   background: var(--ui-track);
   background-clip: content-box;
@@ -705,6 +808,7 @@
 .sync-tree-cols::-webkit-scrollbar-thumb:hover,
 .sync-preview-body::-webkit-scrollbar-thumb:hover,
 .sync-select-menu::-webkit-scrollbar-thumb:hover,
+.sync-suggest-menu::-webkit-scrollbar-thumb:hover,
 .sync-field textarea::-webkit-scrollbar-thumb:hover {
   background: var(--border-strong);
   background-clip: content-box;

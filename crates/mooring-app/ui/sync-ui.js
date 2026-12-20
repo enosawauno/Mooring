@@ -13,6 +13,7 @@ function syncState() {
       hostKey: null,
       webdavCert: null,
       remoteBrowse: null,
+      history: { hosts: [], ports: {}, last_success_ports: {} },
       busy: false,
       pendingDelete: null
     };
@@ -236,8 +237,6 @@ function syncDetailHTML(task, detail) {
         <button class="btn" data-act="sync-preview" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>重新预览</button>
         <button class="btn" data-act="sync-recheck" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>重新检测冲突</button>
         <button class="btn" data-act="sync-edit" data-id="${esc(task.id)}">编辑任务</button>
-        ${task.backend === "sftp" ? `<button class="btn" data-act="sync-scan-keys" data-id="${esc(task.id)}">${task.host_keys_ready ? "重新确认指纹" : "确认主机指纹"}</button>` : ""}
-        ${task.backend === "webdav" ? `<button class="btn" data-act="sync-webdav-cert" data-id="${esc(task.id)}">${task.webdav_cert_ready ? "重新确认 WebDAV 证书" : "确认 WebDAV 证书"}</button>` : ""}
         <button class="btn" data-act="sync-delete" data-id="${esc(task.id)}">${state.sync.pendingDelete === task.id ? "确认删除" : "删除任务"}</button>
       </div>
 
@@ -388,11 +387,11 @@ function syncFormOverlayHTML() {
     </div>`;
   const stepFour = `<div class="sync-field sync-rules">
       <label>自定义排除规则（每行一条）</label>
-      <textarea data-sync-field="exclude" rows="3" placeholder="*.tmp&#10;node_modules/**">${esc(v.excludeText || "")}</textarea>
+      <textarea data-sync-field="excludeText" rows="3" placeholder="*.tmp&#10;node_modules/**">${esc(v.excludeText || "")}</textarea>
     </div>
     <div class="sync-field sync-rules">
       <label>自定义包含规则（每行一条）</label>
-      <textarea data-sync-field="include" rows="3" placeholder="*.md&#10;photos/**">${esc(v.includeText || "")}</textarea>
+      <textarea data-sync-field="includeText" rows="3" placeholder="*.md&#10;photos/**">${esc(v.includeText || "")}</textarea>
     </div>`;
   const body = step === 1 ? stepOne : step === 2 ? stepTwo : step === 3 ? stepThree : stepFour;
   const isLast = step >= 4;
@@ -416,40 +415,205 @@ function syncFormOverlayHTML() {
           </div>
           <div class="sync-foot-end">
             <button class="btn" data-act="sync-form-close" ${form.busy ? "disabled" : ""}>取消</button>
-            <button class="btn primary" data-act="${isLast ? "sync-form-submit" : "sync-form-next"}" ${form.busy ? "disabled" : ""}>${form.busy ? "正在保存" : isLast ? "保存并预览" : "下一步"}</button>
+            <button class="btn primary" data-act="${isLast ? "sync-form-submit" : "sync-form-next"}" ${form.busy ? "disabled" : ""}>${form.busy ? (step === 1 ? "正在检测…" : "正在保存") : isLast ? "保存并预览" : step === 1 ? "检测连通性并继续" : "下一步"}</button>
           </div>
         </div>
       </div>
     </div>`;
 }
 
+const syncPreviewAnim = {
+  taskId: null,
+  current: { files: 0, bytes: 0, excluded: 0, failures: 0 },
+  raf: 0,
+  last: 0
+};
+
+function syncPreviewResetAnim(taskId) {
+  syncPreviewAnim.taskId = taskId;
+  syncPreviewAnim.current = { files: 0, bytes: 0, excluded: 0, failures: 0 };
+  syncPreviewAnim.last = 0;
+}
+
+/* 数字目标值：运行中读实时进度，完成后读最终报告与异步排除数。 */
+function syncPreviewTarget(preview) {
+  if (!preview.loading && preview.report) {
+    const r = preview.report;
+    return {
+      files: Number(r.files) || 0,
+      bytes: Number(r.bytes) || 0,
+      excluded: preview.excluded == null ? null : Number(preview.excluded) || 0,
+      failures: (r.failures && r.failures.length) || 0
+    };
+  }
+  const task = syncTaskOf(preview.taskId);
+  const p = task && task.progress;
+  const live = p && (p.state === "dry_run" || p.state === "running") ? p : null;
+  return {
+    files: live ? Number(live.transfers) || 0 : 0,
+    bytes: live ? Number(live.bytes) || 0 : 0,
+    excluded: null,
+    failures: live ? Number((live.failures && live.failures.length) || live.errors || 0) : 0
+  };
+}
+
+/* 等宽 figure space 对称补位：字符串总宽恒定，滚动时居中字形不横向跳。 */
+function syncPreviewPad(text, width) {
+  const s = String(text);
+  if (s.length >= width) return s;
+  const gap = width - s.length;
+  const left = Math.floor(gap / 2);
+  return "\u2007".repeat(left) + s + "\u2007".repeat(gap - left);
+}
+
+function syncPreviewShown(preview) {
+  const cur = syncPreviewAnim.taskId === preview.taskId
+    ? syncPreviewAnim.current
+    : { files: 0, bytes: 0, excluded: 0, failures: 0 };
+  return {
+    files: syncPreviewPad(Math.round(cur.files), 8),
+    bytes: syncPreviewPad(fmtSyncBytes(Math.round(cur.bytes)), 11),
+    excluded: preview.excludedFailed
+      ? syncPreviewPad("—", 8)
+      : preview.excluded == null
+        ? syncPreviewPad("…", 8)
+        : syncPreviewPad(Math.round(cur.excluded), 8),
+    failures: syncPreviewPad(Math.round(cur.failures), 8)
+  };
+}
+
+function syncPreviewWriteDom(preview) {
+  const shown = syncPreviewShown(preview);
+  document.querySelectorAll("[data-sync-preview-stat]").forEach((node) => {
+    const key = node.dataset.syncPreviewStat;
+    if (key in shown && node.textContent !== shown[key]) node.textContent = shown[key];
+  });
+}
+
+/* 每次预览从 0 滚向目标值；只改文本不重绘 DOM，避免打断顶部旋转动画。 */
+function syncPreviewAnimStep(now) {
+  const sync = state.sync;
+  const preview = sync && sync.preview;
+  const anim = syncPreviewAnim;
+  if (!preview) {
+    anim.raf = 0;
+    anim.taskId = null;
+    return;
+  }
+  if (anim.taskId !== preview.taskId) syncPreviewResetAnim(preview.taskId);
+  const target = syncPreviewTarget(preview);
+  const dt = anim.last ? Math.min(120, now - anim.last) : 16;
+  anim.last = now;
+  const k = 1 - Math.exp(-dt / 180);
+  let moving = false;
+  for (const key of ["files", "bytes", "failures", "excluded"]) {
+    const to = target[key];
+    if (to == null) continue;
+    const diff = to - anim.current[key];
+    const snap = Math.max(0.5, Math.abs(to) * 0.0001);
+    if (Math.abs(diff) < snap) {
+      anim.current[key] = to;
+    } else {
+      anim.current[key] += diff * k;
+      moving = true;
+    }
+  }
+  syncPreviewWriteDom(preview);
+  const excludedReady = preview.excluded != null || !!preview.excludedFailed;
+  const allSettled = !preview.loading && !!preview.report && excludedReady && !moving;
+  if (allSettled) {
+    anim.raf = 0;
+    anim.last = 0;
+    if (!preview.settled) {
+      preview.settled = true;
+      // 只就地换图标，不整窗重绘，否则切对勾那一下会闪。
+      const stage = document.querySelector(".sync-preview-stage");
+      if (stage) stage.outerHTML = syncPreviewSuccessHTML();
+    }
+    return;
+  }
+  if (moving) {
+    anim.raf = requestAnimationFrame(syncPreviewAnimStep);
+  } else {
+    anim.raf = 0;
+    anim.last = 0;
+  }
+}
+
+function syncKickPreviewAnim() {
+  const anim = syncPreviewAnim;
+  if (anim.raf) return;
+  anim.last = 0;
+  anim.raf = requestAnimationFrame(syncPreviewAnimStep);
+}
+
+/* 预览运行中只就地改数字，不重绘 DOM，否则顶部旋转动画每秒会重新起转。 */
+function syncPatchPreviewLive() {
+  const sync = state.sync;
+  if (!sync || !sync.preview) return;
+  syncKickPreviewAnim();
+}
+
+function syncPreviewRingHTML() {
+  return `<div class="sync-preview-stage">
+        <div class="add-ring" role="status" aria-label="正在预览">
+          <div class="add-ring-halo" aria-hidden="true"></div>
+        <div class="add-ring-spin">
+          <svg viewBox="0 0 108 108" aria-hidden="true">
+            <circle class="add-ring-track" cx="54" cy="54" r="37"></circle>
+            <circle class="add-ring-arc" cx="54" cy="54" r="37"></circle>
+          </svg>
+        </div>
+        </div>
+      </div>`;
+}
+
+function syncPreviewSuccessHTML() {
+  return `<div class="sync-preview-stage is-success">
+        <svg class="sync-preview-tick" viewBox="0 0 52 52" width="52" height="52" role="img" aria-label="预览完成">
+          <circle class="sync-preview-tick-disc" cx="26" cy="26" r="26"></circle>
+          <path class="sync-preview-tick-line" d="M 14 27 L 22 35 L 38 18"></path>
+        </svg>
+      </div>`;
+}
+
 function syncPreviewOverlayHTML() {
   const sync = syncState();
   const preview = sync.preview;
   if (!preview) return "";
-  const r = preview.report || {};
   const loading = !!preview.loading;
   const error = preview.error || "";
   const conflicts = preview.conflicts || [];
   const skipped = preview.skippedDirs || [];
   const canRun = !loading && !error;
-  const body = loading
-    ? `<p class="sync-preview-lead">正在检查连接、冲突与将执行的操作，不会改动源目录或远端文件…</p>`
-    : error
-      ? `<p class="sync-preview-lead">预览未完成：${esc(error)}</p><div class="detail-note">任务已保存，可稍后在详情里重新预览。</div>`
-      : `<p class="sync-preview-lead">${esc(preview.taskName || preview.taskId)}：以下为预览结果，仅检查将执行的操作，不会改动源目录或远端文件；确认后才会开始同步。</p>
-        <div class="sync-preview-stats">
-          <div><span>将传输文件</span><b>${r.files ?? 0}</b></div>
-          <div><span>将传输字节</span><b>${esc(fmtSyncBytes(r.bytes ?? 0))}</b></div>
-          <div><span>失败/跳过</span><b>${(r.failures && r.failures.length) || 0}</b></div>
-        </div>
-        ${conflicts.length ? `<div class="sync-preview-note"><b>发现 ${conflicts.length} 组大小写冲突，已加入排除</b>${conflicts.slice(0, 6).map((group) => `<span>${esc(group.join(" / "))}</span>`).join("")}</div>` : ""}
-        ${skipped.length ? `<div class="detail-note">以下目录条目超过上限，已跳过冲突检测：${esc(skipped.join("、"))}</div>` : ""}
-        ${preview.warning ? `<div class="detail-note">${esc(preview.warning)}</div>` : ""}
-        ${r.message ? `<div class="detail-note">${esc(r.message)}</div>` : ""}`;
+  // 对勾只在预览结束且下方数字滚完（含异步排除数落定）后出现；滚动期间环继续转。
+  const spinning = loading || !preview.settled;
+  const stats = syncPreviewShown(preview);
+  const title = preview.taskName || preview.taskId || "";
+  const ring = syncPreviewRingHTML();
+  const success = syncPreviewSuccessHTML();
+  const cards = `<div class="sync-preview-stats">
+          <div><span>将传输文件</span><b data-sync-preview-stat="files">${esc(stats.files)}</b></div>
+          <div><span>将传输字节</span><b data-sync-preview-stat="bytes">${esc(stats.bytes)}</b></div>
+          <div><span>按规则排除</span><b data-sync-preview-stat="excluded">${esc(stats.excluded)}</b></div>
+          <div><span>失败/跳过</span><b data-sync-preview-stat="failures">${esc(stats.failures)}</b></div>
+        </div>`;
+  const body = error
+    ? `<p class="sync-preview-lead">预览未完成：${esc(error)}</p><div class="detail-note">任务已保存，可稍后在详情里重新预览。</div>`
+    : `${spinning ? ring : success}
+        ${cards}
+        ${!loading && conflicts.length ? `<div class="sync-preview-note"><b>发现 ${conflicts.length} 组大小写冲突，已加入排除</b>${conflicts.slice(0, 6).map((group) => `<span>${esc(group.join(" / "))}</span>`).join("")}</div>` : ""}
+        ${!loading && skipped.length ? `<div class="detail-note">以下目录条目超过上限，已跳过冲突检测：${esc(skipped.join("、"))}</div>` : ""}
+        ${!loading && preview.warning ? `<div class="detail-note">${esc(preview.warning)}</div>` : ""}
+        ${!loading && preview.report && preview.report.message ? `<div class="detail-note">${esc(preview.report.message)}</div>` : ""}`;
+  syncKickPreviewAnim();
   return `<div class="overlay">
     <div class="add-panel sync-preview-panel" role="dialog" aria-modal="true" aria-label="任务预览">
-      <div class="add-head"><span class="add-title">任务预览</span>
+      <div class="add-head sync-preview-head">
+        <div class="sync-preview-title">
+          <span class="add-title">任务预览</span>
+          <span class="sync-preview-sub">${esc(title)}${title ? " · " : ""}仅检查，不写入任何文件</span>
+        </div>
         <button class="fb-close" data-act="sync-preview-cancel" aria-label="关闭"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
       <div class="sync-preview-body">
         ${body}
@@ -533,6 +697,7 @@ function syncRemoteBrowseOverlayHTML() {
   const view = browse.view;
   const backend = browse.draft.backend;
   const current = view ? view.path : String(browse.draft.path || "");
+  const rootLabel = backend === "smb" ? "共享根目录" : "/";
   const entries = (view && view.entries) || [];
   const canChoose = Boolean(view) && !browse.loading && !browse.error && !(backend === "smb" && !current);
   const hasParent = Boolean(view) && view.parent !== null && view.parent !== undefined;
@@ -542,7 +707,7 @@ function syncRemoteBrowseOverlayHTML() {
         <button class="fb-close" data-act="sync-remote-cancel" aria-label="关闭"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
       <div class="sync-preview-body">
         <div class="sync-remote-bar">
-          <span class="sync-remote-current" title="${esc(current || "共享根目录")}">${esc(current || "共享根目录")}</span>
+          <span class="sync-remote-current" title="${esc(current || rootLabel)}">${esc(current || rootLabel)}</span>
           <button class="btn" data-act="sync-remote-root" ${sync.form.busy ? "disabled" : ""}>根目录</button>
           ${hasParent ? `<button class="btn" data-act="sync-remote-up" ${sync.form.busy ? "disabled" : ""}>上一级</button>` : ""}
         </div>
@@ -567,16 +732,14 @@ function syncWebdavCertOverlayHTML() {
   const item = sync.webdavCert;
   if (!item) return "";
   const cert = item.cert;
-  const uncovered = Boolean(cert && cert.host_covered === false);
   return `<div class="overlay">
     <div class="add-panel sync-preview-panel" role="dialog" aria-modal="true" aria-label="确认 WebDAV 服务器证书">
       <div class="add-head"><span class="add-title">确认 WebDAV 服务器证书</span>
         <button class="fb-close" data-act="sync-webdavcert-cancel" aria-label="关闭"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
       <div class="sync-preview-body">
-        <p class="sync-preview-lead">${esc(item.host)}:${item.port} 的 HTTPS 证书不受系统信任。请先确认主机与端口指向的是 WebDAV 服务，再核对下面的指纹与 NAS 上的证书一致后确认；确认后只信任这一张证书，不跳过校验。</p>
+        <p class="sync-preview-lead">${esc(item.host)}:${item.port} 的 HTTPS 证书不受系统信任。请核对下面的指纹与 NAS 上的证书一致后确认；确认后按证书指纹信任，换 IP 地址只要证书没变就不再要求确认，证书更换后会重新提示。</p>
         ${item.loading ? `<p class="sync-preview-lead">正在读取服务器证书…</p>` : ""}
         ${item.error ? `<div class="detail-note s-snagged sync-remote-error">${esc(item.error)}</div>` : ""}
-        ${uncovered ? `<div class="detail-note s-snagged sync-remote-error">该证书不包含 ${esc(item.host)} 的地址或域名，按当前地址访问无法通过校验。请确认端口是否填写正确，或改用证书覆盖的地址/域名。</div>` : ""}
         ${cert ? `<div class="sync-key-list">
             <div class="sync-key-row"><b>主体</b><code>${esc(cert.subject || "—")}</code></div>
             <div class="sync-key-row"><b>SHA256 指纹</b><code>${esc(cert.fingerprint)}</code></div>
@@ -586,7 +749,7 @@ function syncWebdavCertOverlayHTML() {
       <div class="add-foot">
         <button class="btn" data-act="sync-webdavcert-cancel">取消</button>
         ${item.error ? `<button class="btn" data-act="sync-webdavcert-retry" ${sync.busy ? "disabled" : ""}>重新读取</button>` : ""}
-        <button class="btn primary" data-act="sync-webdavcert-confirm" ${cert && !item.loading && !uncovered ? "" : "disabled"}>确认并信任</button>
+        <button class="btn primary" data-act="sync-webdavcert-confirm" ${cert && !item.loading ? "" : "disabled"}>确认并信任</button>
       </div>
     </div>
   </div>`;
@@ -619,8 +782,17 @@ function emptySyncDraft() {
   };
 }
 
-function openSyncForm(task) {
+async function openSyncForm(task) {
   const sync = syncState();
+  if (state.live) {
+    try {
+      const history = await bridge.syncFormHistory();
+      if (history) sync.history = history;
+    } catch (err) {
+      /* 历史建议读不到只影响补全，不挡新建与编辑。 */
+    }
+  }
+  const history = sync.history || {};
   const values = emptySyncDraft();
   let tree = [];
   if (task) {
@@ -643,7 +815,10 @@ function openSyncForm(task) {
     tree = (task.tree || []).map((e) => ({ path: e.path, included: !!e.included, dir: e.dir !== false }));
   } else {
     tree = [{ path: "/", included: true, dir: true }];
+    const lastPort = (history.last_success_ports || {})[values.backend];
+    if (lastPort) values.port = String(lastPort);
   }
+  syncHideSuggest();
   sync.form = { open: true, editingId: task ? task.id : null, step: 1, values, tree, browse: { rel: "", items: [], error: "", loading: false }, error: "", busy: false, hasSavedCredential: false, autoUser: "" };
   render();
   syncLookupCredential();
@@ -698,6 +873,7 @@ async function syncLookupCredential() {
 function closeSyncForm() {
   const sync = syncState();
   if (sync.form.busy) return;
+  syncHideSuggest();
   sync.form.open = false;
   render();
 }
@@ -822,6 +998,34 @@ function syncStepError(form, step) {
   return "";
 }
 
+function syncDismissPreviewForRetry(retry) {
+  if (!retry || !retry.taskId) return;
+  const sync = syncState();
+  if (retry.type === "preview" && sync.preview && sync.preview.taskId === retry.taskId) return;
+  if (retry.type === "preview" || (retry.type === "trigger" && retry.previewOnly)) {
+    bridge.syncPreviewDismiss(retry.taskId).catch(() => {});
+  }
+}
+
+async function syncFetchPreviewExcluded(taskId) {
+  const sync = syncState();
+  const pending = sync.preview;
+  if (!pending || pending.taskId !== taskId) return;
+  try {
+    const count = await bridge.syncPreviewExcluded(taskId);
+    const current = syncState().preview;
+    if (!current || current.taskId !== taskId) return;
+    current.excluded = Number(count) || 0;
+    current.excludedFailed = false;
+  } catch (err) {
+    const current = syncState().preview;
+    if (!current || current.taskId !== taskId) return;
+    current.excluded = null;
+    current.excludedFailed = true;
+  }
+  syncKickPreviewAnim();
+}
+
 async function syncTriggerTask(taskId, previewOnly, allowCertPrompt) {
   const sync = syncState();
   const task = syncTaskOf(taskId);
@@ -831,6 +1035,22 @@ async function syncTriggerTask(taskId, previewOnly, allowCertPrompt) {
     sync.hostKey = { taskId, host: task.host, keys: [], scanned: false, error: "" };
     render();
     return;
+  }
+  if (previewOnly) {
+    syncPreviewResetAnim(taskId);
+    sync.preview = {
+      taskId,
+      taskName: task.name || taskId,
+      loading: true,
+      report: null,
+      conflicts: (sync.detail && sync.detail.conflict_groups) || [],
+      skippedDirs: (sync.detail && sync.detail.skipped_dirs) || [],
+      warning: "",
+      error: "",
+      excluded: null,
+      excludedFailed: false,
+      settled: false
+    };
   }
   sync.busy = true;
   render();
@@ -856,6 +1076,7 @@ async function syncTriggerTask(taskId, previewOnly, allowCertPrompt) {
       return;
     }
     if (report.preview_required) {
+      if (!sync.preview || sync.preview.taskId !== taskId) syncPreviewResetAnim(taskId);
       sync.preview = {
         taskId,
         taskName: task.name || taskId,
@@ -864,8 +1085,12 @@ async function syncTriggerTask(taskId, previewOnly, allowCertPrompt) {
         conflicts: (sync.detail && sync.detail.conflict_groups) || [],
         skippedDirs: (sync.detail && sync.detail.skipped_dirs) || [],
         warning: "",
-        error: ""
+        error: "",
+        excluded: null,
+        excludedFailed: false,
+        settled: false
       };
+      syncFetchPreviewExcluded(taskId);
     } else {
       toast(report.status === "success" ? "同步完成" : report.message || `同步结束：${report.status}`);
     }
@@ -892,7 +1117,11 @@ async function syncTriggerTask(taskId, previewOnly, allowCertPrompt) {
       render();
       return;
     }
-    toast(message);
+    if (previewOnly && sync.preview && sync.preview.taskId === taskId) {
+      sync.preview = { ...sync.preview, loading: false, error: message };
+    } else {
+      toast(message);
+    }
   }
   render();
 }
@@ -902,6 +1131,7 @@ async function syncRetryPreview(taskId, allowCertPrompt) {
   const task = syncTaskOf(taskId);
   if (!task) return;
   if (allowCertPrompt === undefined) allowCertPrompt = true;
+  syncPreviewResetAnim(taskId);
   sync.preview = {
     taskId,
     taskName: task.name || taskId,
@@ -910,7 +1140,10 @@ async function syncRetryPreview(taskId, allowCertPrompt) {
     conflicts: (sync.detail && sync.detail.conflict_groups) || [],
     skippedDirs: (sync.detail && sync.detail.skipped_dirs) || [],
     warning: "",
-    error: ""
+    error: "",
+    excluded: null,
+    excludedFailed: false,
+    settled: false
   };
   render();
   try {
@@ -931,7 +1164,8 @@ async function syncRetryPreview(taskId, allowCertPrompt) {
       return;
     }
     if (sync.preview && sync.preview.taskId === taskId) {
-      sync.preview = { ...sync.preview, loading: false, report };
+      sync.preview = { ...sync.preview, loading: false, report, excluded: null, excludedFailed: false, settled: false };
+      syncFetchPreviewExcluded(taskId);
     }
     await refreshSyncSnapshot();
     await loadSyncDetail(taskId);
@@ -962,9 +1196,58 @@ async function syncRetryPreview(taskId, allowCertPrompt) {
   render();
 }
 
+/* 第一步「检测连通性并继续」：先本地校验，再按草稿实际连远端；通过才进第二步，失败停在原地显示原因。 */
+async function syncCheckConnectionStep(allowCertPrompt) {
+  const sync = syncState();
+  const form = sync.form;
+  if (!form.open || form.busy) return;
+  if ((form.step || 1) !== 1) return;
+  await syncLookupCredential();
+  const err = syncStepError(form, 1);
+  if (err) {
+    form.error = err;
+    render();
+    return;
+  }
+  form.error = "";
+  form.busy = true;
+  render();
+  const draft = syncRemoteDraft();
+  try {
+    await bridge.syncCheckConnection(draft);
+    const current = syncState().form;
+    if (!current.open) return;
+    current.busy = false;
+    if (JSON.stringify(syncRemoteDraft()) !== JSON.stringify(draft)) {
+      current.error = "检测期间连接信息已修改，请重新检测";
+      render();
+      return;
+    }
+    current.error = "";
+    current.step = 2;
+    render();
+  } catch (checkErr) {
+    const current = syncState().form;
+    current.busy = false;
+    const message = String(checkErr);
+    if (allowCertPrompt !== false && draft.backend === "webdav" && syncRemoteCertError(message)) {
+      render();
+      await syncOpenWebdavCert(draft.host, syncEffectivePort(draft), { type: "check" });
+      return;
+    }
+    current.error = message;
+    render();
+  }
+}
+
 async function syncFinishWebdavCertRetry(retry) {
   const sync = syncState();
   await refreshSyncSnapshot();
+  if (retry && retry.type === "check") {
+    render();
+    await syncCheckConnectionStep(false);
+    return;
+  }
   if (retry && retry.type === "browse" && sync.remoteBrowse) {
     render();
     await syncLoadRemoteDir(sync.remoteBrowse.draft.path, { allowCertPrompt: false });
@@ -987,7 +1270,7 @@ async function syncFinishWebdavCertRetry(retry) {
 async function handleSyncAction(action, id) {
   const sync = syncState();
   if (action === "sync-new") {
-    openSyncForm(null);
+    await openSyncForm(null);
     return true;
   }
   if (action === "sync-form-close") {
@@ -997,7 +1280,10 @@ async function handleSyncAction(action, id) {
   if (action === "sync-form-next") {
     if (!sync.form.open || sync.form.busy) return true;
     const step = sync.form.step || 1;
-    if (step === 1) await syncLookupCredential();
+    if (step === 1) {
+      await syncCheckConnectionStep();
+      return true;
+    }
     const err = syncStepError(sync.form, step);
     if (err) {
       sync.form.error = err;
@@ -1068,6 +1354,10 @@ async function handleSyncAction(action, id) {
     if (item && item.retry && item.retry.type === "preview" && sync.preview) {
       sync.preview = { ...sync.preview, loading: false, error: "WebDAV 服务器证书未确认，预览已暂停" };
     }
+    if (item && item.retry && item.retry.type === "check" && sync.form && sync.form.open) {
+      sync.form.error = "WebDAV 服务器证书未确认，未继续";
+    }
+    syncDismissPreviewForRetry(item && item.retry);
     render();
     return true;
   }
@@ -1113,7 +1403,7 @@ async function handleSyncAction(action, id) {
   }
   if (action === "sync-edit") {
     const task = syncTaskOf(id || sync.selected);
-    if (task) openSyncForm(task);
+    if (task) await openSyncForm(task);
     return true;
   }
   if (action === "sync-tree-load") {
@@ -1156,6 +1446,7 @@ async function handleSyncAction(action, id) {
     sync.detailId = null;
     await refreshSyncSnapshot();
     await loadSyncDetail(taskId);
+    syncPreviewResetAnim(taskId);
     sync.preview = {
       taskId,
       taskName: (syncTaskOf(taskId) || {}).name || taskId || "",
@@ -1164,7 +1455,10 @@ async function handleSyncAction(action, id) {
       conflicts: saved.conflict_groups || [],
       skippedDirs: saved.skipped_dirs || [],
       warning: saved.warning || "",
-      error: ""
+      error: "",
+      excluded: null,
+      excludedFailed: false,
+      settled: false
     };
     render();
     const submitTask = syncTaskOf(taskId);
@@ -1175,7 +1469,8 @@ async function handleSyncAction(action, id) {
         return true;
       }
       if (sync.preview && sync.preview.taskId === taskId) {
-        sync.preview = { ...sync.preview, loading: false, report };
+        sync.preview = { ...sync.preview, loading: false, report, excluded: null, excludedFailed: false, settled: false };
+        syncFetchPreviewExcluded(taskId);
       }
       await refreshSyncSnapshot();
       await loadSyncDetail(taskId);
@@ -1215,18 +1510,27 @@ async function handleSyncAction(action, id) {
     return true;
   }
   if (action === "sync-preview-cancel") {
+    const taskId = sync.preview && sync.preview.taskId;
     sync.preview = null;
     render();
+    if (taskId) {
+      try {
+        await bridge.syncPreviewDismiss(taskId);
+      } catch (err) {
+        /* 取消失败只影响自动触发恢复时机，不挡关闭窗口。 */
+      }
+    }
     return true;
   }
   if (action === "sync-preview-confirm") {
     const taskId = id || (sync.preview && sync.preview.taskId);
     if (!taskId) return true;
+    // syncConfirm 要等整轮同步跑完才返回；先关预览弹窗，让详情页按轮询显示同步进度。
+    sync.preview = null;
     sync.busy = true;
     render();
     try {
       const report = await bridge.syncConfirm(taskId);
-      sync.preview = null;
       sync.busy = false;
       toast(report.status === "success" ? "同步完成" : report.message || `同步结束：${report.status}`);
       await refreshSyncSnapshot();
@@ -1234,6 +1538,8 @@ async function handleSyncAction(action, id) {
     } catch (err) {
       sync.busy = false;
       toast(String(err));
+      await refreshSyncSnapshot();
+      await loadSyncDetail(taskId);
     }
     render();
     return true;
@@ -1395,6 +1701,114 @@ document.addEventListener(
   true
 );
 
+/* 主机/端口历史建议：浮层挂 body 上，不参与整窗重绘，输入时不会丢焦点。 */
+function syncSuggestItems(field, raw) {
+  const sync = syncState();
+  const history = sync.history || {};
+  const query = String(raw || "").trim().toLowerCase();
+  let all = [];
+  if (field === "host") {
+    all = (history.hosts || []).map(String);
+  } else if (field === "port") {
+    const backend = (sync.form && sync.form.values && sync.form.values.backend) || "";
+    all = ((history.ports || {})[backend] || []).map(String);
+    const last = ((history.last_success_ports || {})[backend]);
+    if (last && !all.includes(String(last))) all.unshift(String(last));
+  } else {
+    return [];
+  }
+  const seen = new Set();
+  const matched = [];
+  for (const value of all) {
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    const lower = value.toLowerCase();
+    if (query && !lower.includes(query)) continue;
+    if (query && lower === query) continue;
+    matched.push({ value, starts: query ? lower.startsWith(query) : true });
+  }
+  matched.sort((a, b) => Number(b.starts) - Number(a.starts));
+  return matched.slice(0, 8).map((item) => item.value);
+}
+
+function syncHideSuggest() {
+  const menu = document.getElementById("sync-suggest-menu");
+  if (menu) menu.remove();
+}
+
+function syncPositionSuggest(input, menu) {
+  const rect = input.getBoundingClientRect();
+  const gap = 4;
+  const margin = 8;
+  const width = Math.min(Math.max(rect.width, 140), window.innerWidth - margin * 2);
+  menu.style.width = `${Math.round(width)}px`;
+  const height = menu.offsetHeight;
+  const below = window.innerHeight - rect.bottom - gap - margin;
+  const above = rect.top - gap - margin;
+  let top = rect.bottom + gap;
+  if (height > below && above > below) top = Math.max(margin, rect.top - gap - height);
+  else if (height > below) menu.style.maxHeight = `${Math.max(80, below)}px`;
+  const left = Math.max(margin, Math.min(rect.left, window.innerWidth - margin - width));
+  menu.style.top = `${Math.round(top)}px`;
+  menu.style.left = `${Math.round(left)}px`;
+}
+
+function syncShowSuggest(input) {
+  const field = input && input.dataset ? input.dataset.syncField : "";
+  if (!state.sync || !state.sync.form.open || (field !== "host" && field !== "port")) return;
+  const items = syncSuggestItems(field, input.value);
+  if (!items.length) {
+    syncHideSuggest();
+    return;
+  }
+  let menu = document.getElementById("sync-suggest-menu");
+  if (!menu) {
+    menu = document.createElement("div");
+    menu.id = "sync-suggest-menu";
+    menu.className = "sync-suggest-menu";
+    menu.setAttribute("role", "listbox");
+    document.body.appendChild(menu);
+  }
+  menu.dataset.field = field;
+  menu.innerHTML = items
+    .map((value) => `<button type="button" class="sync-suggest-item" role="option" data-sync-suggest="${esc(value)}">${esc(value)}</button>`)
+    .join("");
+  syncPositionSuggest(input, menu);
+}
+
+function syncPickSuggest(value) {
+  const sync = syncState();
+  const menu = document.getElementById("sync-suggest-menu");
+  const field = menu ? menu.dataset.field : "";
+  if (!sync.form.open || (field !== "host" && field !== "port")) return;
+  sync.form.values[field] = value;
+  const input = document.querySelector(`[data-sync-field='${field}']`);
+  if (input) input.value = value;
+  syncHideSuggest();
+  if (field === "host") syncLookupCredential();
+}
+
+document.addEventListener("mousedown", (event) => {
+  const item = event.target.closest && event.target.closest("[data-sync-suggest]");
+  if (!item) return;
+  event.preventDefault();
+  syncPickSuggest(item.dataset.syncSuggest);
+}, true);
+
+document.addEventListener("focusin", (event) => {
+  const field = event.target.closest && event.target.closest("[data-sync-field]");
+  if (!field || !state.sync || !state.sync.form.open) return;
+  const key = field.dataset.syncField;
+  if (key === "host" || key === "port") syncShowSuggest(field);
+});
+
+document.addEventListener("focusout", (event) => {
+  const field = event.target.closest && event.target.closest("[data-sync-field]");
+  if (!field || !state.sync || !state.sync.form.open) return;
+  const key = field.dataset.syncField;
+  if (key === "host" || key === "port") syncHideSuggest();
+});
+
 function closeSyncSelects(except) {
   document.querySelectorAll(".sync-select.open").forEach((node) => {
     if (node === except) return;
@@ -1437,6 +1851,10 @@ document.addEventListener("click", (event) => {
   const trigger = event.target.closest && event.target.closest("[data-sync-select-trigger]");
   const option = event.target.closest && event.target.closest("[data-sync-select-option]");
   const sync = syncState();
+  const inSuggest =
+    event.target.closest &&
+    event.target.closest("#sync-suggest-menu, [data-sync-field='host'], [data-sync-field='port']");
+  if (!inSuggest) syncHideSuggest();
   if (!sync.form.open) {
     closeSyncSelects();
     return;
@@ -1464,7 +1882,13 @@ document.addEventListener("click", (event) => {
       const pathInput = document.querySelector("[data-sync-field='path']");
       if (pathInput) pathInput.placeholder = syncRemotePathHint(sync.form.values.backend);
       const portInput = document.querySelector("[data-sync-field='port']");
-      if (portInput) portInput.placeholder = syncPortHint(sync.form.values.backend);
+      if (portInput) {
+        portInput.placeholder = syncPortHint(sync.form.values.backend);
+        const lastPort = ((sync.history || {}).last_success_ports || {})[sync.form.values.backend];
+        sync.form.values.port = lastPort ? String(lastPort) : "";
+        portInput.value = sync.form.values.port;
+      }
+      syncHideSuggest();
     }
     const text = option.querySelector("span");
     const label = wrap.querySelector(".sync-select-label");
@@ -1481,12 +1905,14 @@ document.addEventListener("click", (event) => {
 });
 
 window.addEventListener("resize", () => {
+  syncHideSuggest();
   document.querySelectorAll(".sync-select.open").forEach(positionSyncSelectMenu);
 });
 
 document.addEventListener(
   "scroll",
-  () => {
+  (event) => {
+    if (!event.target || event.target.id !== "sync-suggest-menu") syncHideSuggest();
     document.querySelectorAll(".sync-select.open").forEach(positionSyncSelectMenu);
   },
   true
@@ -1502,6 +1928,7 @@ document.addEventListener("input", (event) => {
     field.value = value;
   }
   state.sync.form.values[key] = value;
+  if (key === "host" || key === "port") syncShowSuggest(field);
 });
 
 document.addEventListener("focusin", (event) => {
@@ -1540,6 +1967,11 @@ document.addEventListener("change", (event) => {
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   const sync = syncState();
+  if (document.getElementById("sync-suggest-menu")) {
+    event.preventDefault();
+    syncHideSuggest();
+    return;
+  }
   if (document.querySelector(".sync-select.open")) {
     event.preventDefault();
     closeSyncSelects();
@@ -1552,6 +1984,10 @@ document.addEventListener("keydown", (event) => {
     if (item && item.retry && item.retry.type === "preview" && sync.preview) {
       sync.preview = { ...sync.preview, loading: false, error: "WebDAV 服务器证书未确认，预览已暂停" };
     }
+    if (item && item.retry && item.retry.type === "check" && sync.form && sync.form.open) {
+      sync.form.error = "WebDAV 服务器证书未确认，未继续";
+    }
+    syncDismissPreviewForRetry(item && item.retry);
     render();
     return;
   }
@@ -1563,8 +1999,10 @@ document.addEventListener("keydown", (event) => {
   }
   if (sync.preview) {
     event.preventDefault();
+    const taskId = sync.preview.taskId;
     sync.preview = null;
     render();
+    if (taskId) bridge.syncPreviewDismiss(taskId).catch(() => {});
     return;
   }
   if (sync.hostKey) {

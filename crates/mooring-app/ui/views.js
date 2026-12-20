@@ -1026,10 +1026,12 @@ function addOverlayHTML() {
   const ring = `
     <div class="add-ring" role="status" aria-label="正在连接">
       <div class="add-ring-halo" aria-hidden="true"></div>
-      <svg viewBox="0 0 108 108" aria-hidden="true">
-        <circle class="add-ring-track" cx="54" cy="54" r="37"></circle>
-        <g class="add-ring-spin"><circle class="add-ring-arc" cx="54" cy="54" r="37"></circle></g>
-      </svg>
+      <div class="add-ring-spin">
+        <svg viewBox="0 0 108 108" aria-hidden="true">
+          <circle class="add-ring-track" cx="54" cy="54" r="37"></circle>
+          <circle class="add-ring-arc" cx="54" cy="54" r="37"></circle>
+        </svg>
+      </div>
     </div>`;
 
   return `

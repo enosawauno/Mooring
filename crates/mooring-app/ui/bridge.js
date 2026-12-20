@@ -267,6 +267,10 @@ const bridge = {
     return TAURI.core.invoke("sync_browse_remote", { draft });
   },
 
+  async syncCheckConnection(draft) {
+    return TAURI.core.invoke("sync_check_connection", { draft });
+  },
+
   async syncScanWebdavCert(hostName, port) {
     return TAURI.core.invoke("sync_scan_webdav_cert", { hostName, port });
   },
@@ -277,6 +281,18 @@ const bridge = {
 
   async syncCredentialHint(hostName) {
     return TAURI.core.invoke("sync_credential_hint", { hostName });
+  },
+
+  async syncFormHistory() {
+    return TAURI.core.invoke("sync_form_history");
+  },
+
+  async syncPreviewExcluded(id) {
+    return TAURI.core.invoke("sync_preview_excluded", { id });
+  },
+
+  async syncPreviewDismiss(id) {
+    return TAURI.core.invoke("sync_preview_dismiss", { id });
   },
 
   async pickSyncSourceFolder(initial) {

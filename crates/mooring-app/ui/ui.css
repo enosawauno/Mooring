@@ -957,14 +957,16 @@ body.is-row-dragging {
   width: 96px;
   height: 96px;
   border-radius: 50%;
+  /* closest-side：让渐变在 96px 盒子边缘正好降到 0；默认 farthest-corner 到边缘还有透明度，被圆角裁出生硬一圈。 */
   background: radial-gradient(
-    circle,
+    circle closest-side,
     color-mix(in srgb, var(--accent-green) 11%, transparent) 0%,
-    transparent 100%
+    color-mix(in srgb, var(--accent-green) 0%, transparent) 100%
   );
 }
 
 .add-ring svg {
+  display: block;
   width: 108px;
   height: 108px;
 }
@@ -985,9 +987,14 @@ body.is-row-dragging {
   stroke-dasharray: 174.36 58.12;
 }
 
+/* 旋转放在普通 HTML 盒子这一层，由合成层做变换；转在 SVG 内部的 g 上每帧都要
+   主线程重画矢量，而数字同时在滚动，掉帧时看着就是抖的。轨道是整圆，跟着转看不出来。 */
 .add-ring-spin {
-  transform-box: view-box;
-  transform-origin: 54px 54px;
+  width: 108px;
+  height: 108px;
+  transform-origin: 50% 50%;
+  will-change: transform;
+  backface-visibility: hidden;
   animation: add-spin 1050ms linear infinite;
 }
 

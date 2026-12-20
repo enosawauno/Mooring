@@ -345,6 +345,7 @@ function patchLive() {
   if (note && model.uptime !== null) {
     note.textContent = `进程已运行 ${model.uptime} 秒 · 每 ${model.interval || 60} 秒探测`;
   }
+  if (typeof syncPatchPreviewLive === "function") syncPatchPreviewLive();
 }
 
 async function pull() {
