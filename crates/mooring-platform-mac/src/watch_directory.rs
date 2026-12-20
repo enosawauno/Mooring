@@ -11,14 +11,7 @@
 //! 回调跑在系统派发队列上，跨 FFI 边界只做一次 `send`，不解析也不展开。上下文指向堆上的
 //! 发送端，`Drop` 里先停流再释放，保证回调不再碰已释放内存。
 
-use mooring_core::{DirPoll, WatchError};
-
-/// 反斜杠之类的非 UTF-8 路径字节原样传给系统，不经过 `String`。
-pub fn path_to_c_string(path: &std::path::Path) -> Result<std::ffi::CString, WatchError> {
-    use std::os::unix::ffi::OsStrExt;
-    std::ffi::CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| WatchError("路径里含 NUL 字节".to_string()))
-}
+use mooring_core::DirPoll;
 
 /// 把 FSEvents 的事件标志翻成三态。
 ///
@@ -236,7 +229,9 @@ mod macos_impl {
                 path.display()
             )));
         }
-        let c_path = super::path_to_c_string(path)?;
+        // 非 UTF-8 路径字节原样传给系统，不经过 `String`。
+        let c_path = CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| WatchError("路径里含 NUL 字节".to_string()))?;
         unsafe {
             let cf_path = CFStringCreateWithFileSystemRepresentation(ptr::null(), c_path.as_ptr());
             if cf_path.is_null() {
@@ -311,7 +306,7 @@ pub use macos_impl::{watch_directory, FsDirectoryWatcher};
 
 /// 非 macOS 构建（例如为另一端做静态检查）没有 FSEvents，如实报错。
 #[cfg(not(target_os = "macos"))]
-pub fn watch_directory(path: &std::path::Path) -> Result<Box<dyn mooring_core::DirEventSource>, WatchError> {
+pub fn watch_directory(path: &std::path::Path) -> Result<Box<dyn mooring_core::DirEventSource>, mooring_core::WatchError> {
     let _ = path;
-    Err(WatchError("FSEvents 只在 macOS 上可用".to_string()))
+    Err(mooring_core::WatchError("FSEvents 只在 macOS 上可用".to_string()))
 }
