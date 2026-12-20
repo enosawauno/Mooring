@@ -565,7 +565,7 @@ function syncWebdavCertOverlayHTML() {
       <div class="add-head"><span class="add-title">确认 WebDAV 服务器证书</span>
         <button class="fb-close" data-act="sync-webdavcert-cancel" aria-label="关闭"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
       <div class="sync-preview-body">
-        <p class="sync-preview-lead">${esc(item.host)}:${item.port} 的 HTTPS 证书不受系统信任。请核对下面的指纹与 NAS 上的证书一致后再确认；确认后只信任这一张证书，不跳过校验。</p>
+        <p class="sync-preview-lead">${esc(item.host)}:${item.port} 的 HTTPS 证书不受系统信任。请先确认主机与端口指向的是 WebDAV 服务，再核对下面的指纹与 NAS 上的证书一致后确认；确认后只信任这一张证书，不跳过校验。</p>
         ${item.loading ? `<p class="sync-preview-lead">正在读取服务器证书…</p>` : ""}
         ${item.error ? `<div class="detail-note s-snagged sync-remote-error">${esc(item.error)}</div>` : ""}
         ${cert ? `<div class="sync-key-list">
