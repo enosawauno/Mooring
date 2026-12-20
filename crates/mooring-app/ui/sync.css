@@ -106,12 +106,15 @@
 
 .sync-form-panel {
   width: min(760px, calc(100vw - 80px));
+  height: auto;
   max-height: calc(100vh - 80px);
   display: flex;
   flex-direction: column;
 }
 
 .sync-form-body {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   padding: 0 24px 18px;
   display: flex;
@@ -268,6 +271,9 @@
 
 .sync-preview-panel {
   width: min(460px, calc(100vw - 80px));
+  height: auto;
+  max-height: calc(100vh - 80px);
+  overflow: auto;
 }
 
 .sync-preview-body {
