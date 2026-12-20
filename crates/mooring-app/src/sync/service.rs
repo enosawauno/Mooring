@@ -288,6 +288,11 @@ impl SyncService {
         self.refresh_tasks()
     }
 
+    pub fn reorder_tasks(&self, ids: &[String]) -> Result<(), String> {
+        crate::config_write::sync_reorder(&self.config_path, ids)?;
+        self.refresh_tasks()
+    }
+
     fn precheck_task_inner(&self, task: &SyncTask) -> Result<CaseScan, String> {
         if task.backend == SyncBackend::Sftp && sftp_keys::stored_host_keys(&self.state_dir, task).is_none()
         {

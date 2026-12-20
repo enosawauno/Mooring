@@ -235,6 +235,10 @@ const bridge = {
     return TAURI.core.invoke("sync_remove", { id });
   },
 
+  async syncReorder(ids) {
+    return TAURI.core.invoke("sync_reorder", { ids });
+  },
+
   async syncTrigger(id, previewOnly) {
     return TAURI.core.invoke("sync_trigger", { id, previewOnly: Boolean(previewOnly) });
   },

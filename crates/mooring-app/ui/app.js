@@ -283,6 +283,7 @@ function signatureOf(model) {
       ? model.sync.tasks.map((t) => [
           t.id,
           t.backend,
+          t.mode,
           t.host,
           t.path,
           t.trigger,
@@ -1768,7 +1769,9 @@ const ROW_SLIDE_MS = 190;
 const ROW_SLIDE_EASE = "cubic-bezier(.22,.9,.24,1.16)";
 
 function rowOrderNow() {
-  return [...document.querySelectorAll(".list .row-wrap .row")].map((row) => row.dataset.id);
+  return [...document.querySelectorAll(".list .row-wrap .row")].map(
+    (row) => row.dataset.syncId || row.dataset.id
+  );
 }
 
 function cancelRowDrag() {
@@ -1915,6 +1918,28 @@ function landGhost(drag, done) {
 /* 落盘的是 id 顺序，不是索引：配置里顺序一变，索引就会指到别人身上。
    停用的行不参与拖拽，按原顺序接在末尾——它们在列表里本来就排最后。 */
 async function commitRowOrder(activeIds) {
+  if (state.view === "sync") {
+    const tasks = (state.model && state.model.sync && state.model.sync.tasks) || [];
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    const before = tasks.map((task) => task.id);
+    const changed = activeIds.join("|") !== before.join("|");
+    if (changed) state.model.sync.tasks = activeIds.map((id) => byId.get(id)).filter(Boolean);
+    rowDragBusy = false;
+    render();
+    if (!changed) return;
+    if (!state.live) {
+      toast("演示模式：不会写配置");
+      return;
+    }
+    try {
+      await bridge.syncReorder(activeIds);
+    } catch (err) {
+      toast(String(err));
+    }
+    await pull();
+    render();
+    return;
+  }
   const disabled = ((state.model && state.model.disabled) || []).map((t) => t.id);
   const order = activeIds.concat(disabled);
   const before = ((state.model && state.model.targets) || []).map((t) => t.id).concat(disabled);

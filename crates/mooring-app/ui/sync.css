@@ -1,9 +1,5 @@
 /* 同步任务界面。颜色一律取 theme.css 的变量，不写色值字面量。 */
 
-.list .sync-row {
-  padding-left: 12px;
-}
-
 .sync-detail .detail-title {
   margin-bottom: 4px;
 }

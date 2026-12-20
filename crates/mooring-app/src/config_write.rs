@@ -309,6 +309,34 @@ pub fn sync_remove(path: &Path, id: &str) -> Result<(), String> {
     save(path, &checked)
 }
 
+/// 按 id 顺序重排同步任务。id 必须与现有任务一一对应，缺项、重复或多余项都拒绝。
+pub fn sync_reorder(path: &Path, ids: &[String]) -> Result<(), String> {
+    let mut config = load(path)?;
+    if ids.len() != config.sync.tasks.len() {
+        return Err(format!(
+            "任务顺序与配置不一致：配置里有 {} 个任务，收到 {} 个",
+            config.sync.tasks.len(),
+            ids.len()
+        ));
+    }
+    let mut ordered = Vec::with_capacity(ids.len());
+    for id in ids {
+        if ordered.iter().any(|task: &mooring_cli::SyncTask| &task.id == id) {
+            return Err(format!("任务顺序里有重复的 id：{id}"));
+        }
+        let task = config
+            .sync
+            .tasks
+            .iter()
+            .find(|task| &task.id == id)
+            .ok_or_else(|| format!("任务顺序里有不存在的 id：{id}"))?;
+        ordered.push(task.clone());
+    }
+    config.sync.tasks = ordered;
+    let checked = parse(&render(&config)).map_err(|err| format!("同步任务不合法：{err}"))?;
+    save(path, &checked)
+}
+
 fn interval_of(secs: u64) -> Result<Interval, String> {
     match secs {
         15 => Ok(Interval::Secs15),
@@ -925,5 +953,30 @@ mod tests {
         set_notify(&path, false).expect("应当改成功");
         let text = std::fs::read_to_string(&path).expect("读不回文件");
         assert!(!text.contains("\"sync\""), "老配置不该多出空同步段：\n{text}");
+    }
+
+    const SYNC_TWO: &str = r#"{
+      "targets": [],
+      "sync": {
+        "tasks": [
+          {"id":"a","source":"/s","backend":"smb","host":"h","path":"p","tree":[{"path":"x","included":true,"dir":true}],"mode":"copy"},
+          {"id":"b","source":"/t","backend":"smb","host":"h","path":"q","tree":[{"path":"y","included":true,"dir":true}],"mode":"copy"}
+        ]
+      }
+    }"#;
+
+    #[test]
+    fn reordering_sync_tasks_only_changes_their_sequence() {
+        let dir = workspace("sync-reorder");
+        let path = dir.join("mooring.json");
+        std::fs::write(&path, SYNC_TWO).expect("写不进配置");
+
+        sync_reorder(&path, &["b".to_string(), "a".to_string()]).expect("应能重排");
+        let after = load(&path).expect("读不回来");
+        let ids: Vec<String> = after.sync.tasks.iter().map(|task| task.id.clone()).collect();
+        assert_eq!(ids, ["b", "a"]);
+        assert!(sync_reorder(&path, &["b".to_string()]).is_err());
+        assert!(sync_reorder(&path, &["b".to_string(), "b".to_string()]).is_err());
+        assert!(sync_reorder(&path, &["b".to_string(), "c".to_string()]).is_err());
     }
 }

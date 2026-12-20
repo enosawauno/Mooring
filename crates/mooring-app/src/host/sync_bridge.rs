@@ -92,6 +92,10 @@ impl Host {
         self.sync.remove_task(task_id)
     }
 
+    pub fn sync_reorder(&self, ids: &[String]) -> Result<(), String> {
+        self.sync.reorder_tasks(ids)
+    }
+
     pub fn sync_trigger(
         &self,
         task_id: &str,

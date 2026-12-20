@@ -318,6 +318,7 @@ fn main() {
             commands::sync_detail,
             commands::sync_save,
             commands::sync_remove,
+            commands::sync_reorder,
             commands::sync_trigger,
             commands::sync_confirm,
             commands::sync_recheck,

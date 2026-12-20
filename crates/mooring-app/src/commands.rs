@@ -45,6 +45,11 @@ pub fn sync_remove(host: State<'_, Arc<Host>>, id: String) -> Result<(), String>
 }
 
 #[tauri::command]
+pub fn sync_reorder(host: State<'_, Arc<Host>>, ids: Vec<String>) -> Result<(), String> {
+    host.sync_reorder(&ids)
+}
+
+#[tauri::command]
 pub async fn sync_trigger(
     host: State<'_, Arc<Host>>,
     id: String,

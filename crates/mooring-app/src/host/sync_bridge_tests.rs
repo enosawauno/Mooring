@@ -120,3 +120,32 @@ fn sync_save_requires_username_and_password_without_saved_credentials() {
     assert!(!config.contains("\"sync\""), "被拒绝时不能写入配置：{config}");
     let _ = std::fs::remove_dir_all(&host.state_dir);
 }
+
+#[test]
+fn sync_reorder_changes_task_sequence_and_rejects_mismatch() {
+    let host = host_at("reorder");
+    let mut first = draft("first");
+    first.username = "alice".to_string();
+    first.password = SAMPLE_SECRET.to_string();
+    let mut second = draft("second");
+    second.username = "alice".to_string();
+    second.password = SAMPLE_SECRET.to_string();
+    host.sync_save(&first).expect("保存第一条");
+    host.sync_save(&second).expect("保存第二条");
+
+    host.sync_reorder(&["second".to_string(), "first".to_string()])
+        .expect("应当重排成功");
+    let ids: Vec<String> = host
+        .sync_snapshot()
+        .tasks
+        .iter()
+        .map(|task| task.id.clone())
+        .collect();
+    assert_eq!(ids, ["second", "first"]);
+
+    let err = host
+        .sync_reorder(&["second".to_string()])
+        .expect_err("项数不一致应当拒绝");
+    assert!(err.contains("不一致"), "{err}");
+    let _ = std::fs::remove_dir_all(&host.state_dir);
+}

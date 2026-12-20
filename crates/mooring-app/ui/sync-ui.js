@@ -133,7 +133,7 @@ function syncRowHTML(task, card) {
       rowState: { text: stateText, cls, act: null, actText: "" }
     },
     card,
-    false
+    true
   );
 }
 
