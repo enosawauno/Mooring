@@ -585,13 +585,18 @@
 }
 
 .sync-preview-panel {
-  width: min(460px, calc(100vw - 80px));
-  height: auto;
-  max-height: calc(100vh - 80px);
-  overflow: auto;
+  width: min(760px, calc(100vw - 80px));
+  height: min(470px, calc(100vh - 60px));
+  max-height: calc(100vh - 60px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .sync-preview-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
   padding: 4px 24px 16px;
   display: flex;
   flex-direction: column;
@@ -671,7 +676,7 @@
 
 .sync-form-body::-webkit-scrollbar,
 .sync-tree-cols::-webkit-scrollbar,
-.sync-preview-panel::-webkit-scrollbar,
+.sync-preview-body::-webkit-scrollbar,
 .sync-select-menu::-webkit-scrollbar,
 .sync-field textarea::-webkit-scrollbar {
   width: 9px;
@@ -679,7 +684,7 @@
 
 .sync-form-body::-webkit-scrollbar-track,
 .sync-tree-cols::-webkit-scrollbar-track,
-.sync-preview-panel::-webkit-scrollbar-track,
+.sync-preview-body::-webkit-scrollbar-track,
 .sync-select-menu::-webkit-scrollbar-track,
 .sync-field textarea::-webkit-scrollbar-track {
   background: transparent;
@@ -687,7 +692,7 @@
 
 .sync-form-body::-webkit-scrollbar-thumb,
 .sync-tree-cols::-webkit-scrollbar-thumb,
-.sync-preview-panel::-webkit-scrollbar-thumb,
+.sync-preview-body::-webkit-scrollbar-thumb,
 .sync-select-menu::-webkit-scrollbar-thumb,
 .sync-field textarea::-webkit-scrollbar-thumb {
   background: var(--ui-track);
@@ -698,7 +703,7 @@
 
 .sync-form-body::-webkit-scrollbar-thumb:hover,
 .sync-tree-cols::-webkit-scrollbar-thumb:hover,
-.sync-preview-panel::-webkit-scrollbar-thumb:hover,
+.sync-preview-body::-webkit-scrollbar-thumb:hover,
 .sync-select-menu::-webkit-scrollbar-thumb:hover,
 .sync-field textarea::-webkit-scrollbar-thumb:hover {
   background: var(--border-strong);
