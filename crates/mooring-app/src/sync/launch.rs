@@ -14,6 +14,8 @@ pub const REMOTE_NAME: &str = "mooring";
 const REMOTE_ENV_PREFIX: &str = "RCLONE_CONFIG_MOORING_";
 /// rclone 启动日志里报告 RC 端口的标记。
 pub const RC_PORT_MARKER: &str = "Serving remote control on http://127.0.0.1:";
+/// 一次性 remote 配置文件：目前只承载 `host_keys`（环境变量实测无效）。
+pub const REMOTE_CONFIG_FILE: &str = "rclone-remote.conf";
 /// obscure 子进程硬超时。
 pub const OBSCURE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -85,6 +87,72 @@ pub fn remote_env(
         }
     }
     out
+}
+
+/// 把确认过的 known_hosts 路径写进一次性配置文件；返回该文件路径。
+pub fn write_host_keys_config(state_dir: &Path, host_keys: &Path) -> Result<PathBuf, String> {
+    let text = format!("[mooring]\nhost_keys = {}\n", host_keys.display());
+    let path = state_dir.join(REMOTE_CONFIG_FILE);
+    std::fs::create_dir_all(state_dir).map_err(|err| format!("建不了状态目录：{err}"))?;
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text).map_err(|err| format!("写不了 remote 配置：{err}"))?;
+    std::fs::rename(&tmp, &path).map_err(|err| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("保存 remote 配置失败：{err}")
+    })?;
+    Ok(path)
+}
+
+/// 需要额外配置文件的 backend（目前只有 SFTP 的 host_keys）。SFTP 缺已确认指纹就报错，
+/// 不让 rclone 在不校验主机密钥的情况下连出去。
+pub fn host_keys_config(task: &SyncTask, state_dir: &Path) -> Result<Option<PathBuf>, String> {
+    if task.backend != SyncBackend::Sftp {
+        return Ok(None);
+    }
+    let keys = super::sftp_keys::stored_host_keys(state_dir, task)
+        .ok_or_else(|| "SFTP 任务还没有确认主机指纹".to_string())?;
+    write_host_keys_config(state_dir, &keys).map(Some)
+}
+
+/// 引擎参数加上一次性配置文件。`--config` 是全局选项，必须排在 `rcd` 子命令前。
+pub fn engine_args_with_config(state_dir: &Path, config: Option<&Path>) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(path) = config {
+        args.push("--config".to_string());
+        args.push(path.display().to_string());
+    }
+    args.extend(engine_args(state_dir));
+    args
+}
+
+/// rclone 命令行（目前给 `lsf -R` 预检用）需要的东西：程序路径、全局参数、remote 环境变量。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RcloneCli {
+    pub program: PathBuf,
+    pub global_args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+/// 组装某个任务的 rclone CLI 上下文：密码只放环境变量里的 obscure 值，
+/// host_keys 走 `--config` 指向的一次性配置文件，环境变量里不出现 HOST_KEYS。
+pub fn task_cli(
+    task: &SyncTask,
+    state_dir: &Path,
+    rclone: &Path,
+    username: &str,
+    obscured_password: &str,
+) -> Result<RcloneCli, String> {
+    let config = host_keys_config(task, state_dir)?;
+    let mut global_args = Vec::new();
+    if let Some(path) = config {
+        global_args.push("--config".to_string());
+        global_args.push(path.display().to_string());
+    }
+    Ok(RcloneCli {
+        program: rclone.to_path_buf(),
+        global_args,
+        env: remote_env(task, username, obscured_password),
+    })
 }
 
 /// rclone 引擎启动参数：`rcd` 子命令提供 RC API（`rcd` 不接受 `--rc`），

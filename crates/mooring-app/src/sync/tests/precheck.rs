@@ -1,0 +1,225 @@
+use mooring_cli::sync::CaseScan;
+use mooring_cli::{parse, SyncBackend, SyncTask};
+
+use super::precheck::{
+    clear_case_exclusions, detect_case_conflicts, excluded_paths, read_case_exclusions,
+    run_precheck, save_case_exclusions, task_case_exclusions,
+};
+use super::sftp_keys::{write_host_keys, HostKey};
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("mooring-precheck-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("建不出临时目录");
+    dir
+}
+
+fn lines(items: &[&str]) -> std::vec::IntoIter<String> {
+    items.iter().map(|item| item.to_string()).collect::<Vec<_>>().into_iter()
+}
+
+fn has_group(scan: &CaseScan, group: &[&str]) -> bool {
+    let wanted: Vec<String> = group.iter().map(|item| item.to_string()).collect();
+    scan.collisions.contains(&wanted)
+}
+
+#[test]
+fn conflicts_are_found_within_and_across_both_sides_by_directory() {
+    let mut source = lines(&[
+        "A.txt",
+        "a.txt",
+        "Docs/",
+        "docs/",
+        "sub/",
+        "Docs/a.md",
+        "docs/b.md",
+        "sub/File.TXT",
+        "sub/file.txt",
+    ]);
+    let mut target = lines(&["A.txt", "Docs/", "docs/", "Only/", "Only/x.txt", "docs/b.md"]);
+    let scan = detect_case_conflicts(&mut source, &mut target, 100_000);
+
+    assert!(has_group(&scan, &["A.txt", "a.txt"]), "{:?}", scan.collisions);
+    assert!(has_group(&scan, &["Docs", "docs"]), "{:?}", scan.collisions);
+    assert!(
+        has_group(&scan, &["sub/File.TXT", "sub/file.txt"]),
+        "{:?}",
+        scan.collisions
+    );
+    assert!(scan.skipped_dirs.is_empty());
+    assert_eq!(scan.collisions.len(), 3, "{:?}", scan.collisions);
+}
+
+#[test]
+fn a_name_only_on_one_side_versus_the_other_still_collides() {
+    let mut source = lines(&["Readme.md"]);
+    let mut target = lines(&["readme.md"]);
+    let scan = detect_case_conflicts(&mut source, &mut target, 100_000);
+    assert!(has_group(&scan, &["Readme.md", "readme.md"]), "{:?}", scan.collisions);
+}
+
+#[test]
+fn identical_names_on_both_sides_are_not_a_conflict() {
+    let mut source = lines(&["same.txt", "Docs/", "Docs/x.md"]);
+    let mut target = lines(&["same.txt", "Docs/", "Docs/x.md"]);
+    let scan = detect_case_conflicts(&mut source, &mut target, 100_000);
+    assert!(scan.collisions.is_empty(), "{:?}", scan.collisions);
+}
+
+#[test]
+fn a_directory_over_the_entry_limit_is_skipped_and_reported() {
+    let mut source = lines(&["big/", "big/a", "big/b", "big/c", "small/", "small/x"]);
+    let mut target = lines(&[]);
+    let scan = detect_case_conflicts(&mut source, &mut target, 2);
+    assert!(scan.collisions.is_empty());
+    assert_eq!(scan.skipped_dirs, vec!["big".to_string()]);
+}
+
+#[test]
+fn directory_entries_with_trailing_slashes_keep_their_names() {
+    let mut source = lines(&["Foo/", "foo/"]);
+    let mut target = lines(&[]);
+    let scan = detect_case_conflicts(&mut source, &mut target, 100_000);
+    assert!(has_group(&scan, &["Foo", "foo"]), "{:?}", scan.collisions);
+}
+
+#[test]
+fn exclusions_round_trip_and_flatten_to_paths() {
+    let dir = scratch("persist");
+    let scan = CaseScan {
+        collisions: vec![
+            vec!["A.txt".into(), "a.txt".into()],
+            vec!["sub/Foo".into(), "sub/foo".into()],
+        ],
+        skipped_dirs: vec!["big".into()],
+    };
+    save_case_exclusions(&dir, "t", &scan, 1234).expect("应当存得进");
+    let task = task_case_exclusions(&dir, "t");
+    assert_eq!(task.groups, scan.collisions);
+    assert_eq!(task.skipped_dirs, vec!["big".to_string()]);
+    assert_eq!(task.at_ms, 1234);
+    assert_eq!(
+        excluded_paths(&dir, "t"),
+        vec![
+            "A.txt".to_string(),
+            "a.txt".to_string(),
+            "sub/Foo".to_string(),
+            "sub/foo".to_string()
+        ]
+    );
+
+    // 新结果整体替换旧排除表（用户改名后重检解除）。
+    let empty = CaseScan::default();
+    save_case_exclusions(&dir, "t", &empty, 2000).expect("应当存得进");
+    assert!(read_case_exclusions(&dir)["t"].groups.is_empty());
+    assert!(excluded_paths(&dir, "t").is_empty());
+
+    clear_case_exclusions(&dir, "t").expect("应当清得掉");
+    assert!(!read_case_exclusions(&dir).contains_key("t"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn sftp_task(host: &str, port: u16) -> SyncTask {
+    let text = format!(
+        r#"{{"targets":[],"sync":{{"tasks":[{{
+            "id":"t","source":"/src","backend":"sftp","host":"{host}","port":{port},"path":"docs",
+            "tree":[{{"path":"docs","included":true,"dir":true}}]
+        }}]}}}}"#
+    );
+    parse(&text).expect("配置应当解析成功").sync.tasks.into_iter().next().expect("有一个任务")
+}
+
+fn sample_key() -> HostKey {
+    HostKey {
+        key_type: "ssh-ed25519".to_string(),
+        key: "AAAAC3NzaC1lZDI1NTE5AAAAIAHgP0bm3aWOc0G6awvB0kNZ+osFhgyIhBcvFrIGRTky".to_string(),
+        line: "nas ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAHgP0bm3aWOc0G6awvB0kNZ+osFhgyIhBcvFrIGRTky"
+            .to_string(),
+        fingerprint: "SHA256:Re4dXPn5htMnd7PJOxKzXPjSRgmK8qOJrhFwQB7WH/s".to_string(),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn run_precheck_streams_lists_through_rclone_with_host_keys_config_and_persists() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::launch::task_cli;
+
+    let dir = scratch("e2e");
+    let task = sftp_task("nas.lan", 2222);
+    assert_eq!(task.backend, SyncBackend::Sftp);
+    write_host_keys(&dir, "nas.lan", 2222, &[sample_key()]).expect("写不进主机密钥");
+
+    let script = dir.join("rclone");
+    let body = r#"#!/bin/sh
+cfg=""
+prev=""
+target=""
+for a in "$@"; do
+  if [ "$prev" = "--config" ]; then cfg="$a"; fi
+  prev="$a"
+  target="$a"
+done
+if [ -z "$cfg" ]; then echo "missing --config" >&2; exit 6; fi
+grep -q '^\[mooring\]$' "$cfg" || { echo "missing section" >&2; exit 7; }
+grep -q '^host_keys = ' "$cfg" || { echo "missing host_keys" >&2; exit 8; }
+if [ -n "$RCLONE_CONFIG_MOORING_HOST_KEYS" ]; then echo "env host_keys leaked" >&2; exit 9; fi
+case "$target" in
+  mooring:*) printf 'A.txt\n' ;;
+  *) printf 'A.txt\na.txt\nDocs/\ndocs/\n' ;;
+esac
+"#;
+    std::fs::write(&script, body).expect("写不进假 rclone");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let cli = task_cli(&task, &dir, &script, "u", "OBSCURED").expect("组装 CLI 上下文");
+    assert!(
+        cli.env.iter().all(|(key, _)| key != "RCLONE_CONFIG_MOORING_HOST_KEYS"),
+        "host_keys 不能走环境变量"
+    );
+    let scan = run_precheck(&task, &cli, &dir, 777).expect("预检应当通过");
+    assert!(has_group(&scan, &["A.txt", "a.txt"]), "{:?}", scan.collisions);
+    assert!(has_group(&scan, &["Docs", "docs"]), "{:?}", scan.collisions);
+    assert_eq!(task_case_exclusions(&dir, "t").at_ms, 777);
+    assert_eq!(
+        excluded_paths(&dir, "t"),
+        vec![
+            "A.txt".to_string(),
+            "Docs".to_string(),
+            "a.txt".to_string(),
+            "docs".to_string()
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn run_precheck_reports_a_failing_lsf_process() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::launch::RcloneCli;
+
+    let dir = scratch("e2e-fail");
+    let script = dir.join("rclone");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho 'connection refused' >&2\nexit 3\n",
+    )
+    .expect("写不进假 rclone");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let task = sftp_task("nas.lan", 22);
+    let cli = RcloneCli {
+        program: script,
+        global_args: Vec::new(),
+        env: Vec::new(),
+    };
+    let err = match run_precheck(&task, &cli, &dir, 1) {
+        Ok(_) => panic!("lsf 失败应当报错"),
+        Err(err) => err,
+    };
+    assert!(err.contains("rclone lsf"), "{err}");
+    assert!(read_case_exclusions(&dir).get("t").is_none(), "失败不应该写排除表");
+    let _ = std::fs::remove_dir_all(&dir);
+}

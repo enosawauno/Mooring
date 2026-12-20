@@ -102,3 +102,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-cli/tests/config.rs` | 42 例，勾选树可省略 dir、自定义规则不校验 | 44 例：勾选树必须显式 dir（既有用例补字段），新增缺 dir 拒绝与危险/畸形规则拒绝 2 例；既有断言未改 | 审计修复：dir 不再静默猜默认值、Q10 自定义规则校验落地；只补字段与新用例
 `scripts/test_fetch_rclone.py` | 9 例，版本断言硬编码 1.76.1、指纹用例 mkdtemp 不清理 | 9 例不变：版本断言改 semver 且要求 archive 含版本，指纹用例改用 TemporaryDirectory | 版本升级不再改测试，临时目录不泄漏
 `crates/mooring-core/tests/platform_contract.rs` | 9 例，无目录监听契约用例 | 10 例，新增 `a_platform_without_directory_watching_reports_an_error`；既有断言未改 | S5 新增 `Platform::watch_directory` 默认实现，必须锁住「没实现的平台显式报错、不返回永远关闭的源」；只加用例
+`crates/mooring-app/src/sync/tests/sync.rs` | 34 例，run_task 不传持久排除表（传空数组） | 35 例，新增 `run_task_applies_persisted_case_exclusions_to_the_filter_rules`，验证预检落盘的排除路径进入过滤规则第 3 层且在树勾中之前；既有 34 例未改 | S6 预检持久排除表要参与每次同步，必须锁住接线；只加用例，不改既有断言

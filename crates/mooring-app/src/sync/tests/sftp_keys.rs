@@ -1,0 +1,217 @@
+use std::path::Path;
+use std::time::Duration;
+
+use mooring_cli::parse;
+
+use super::launch::{engine_args_with_config, host_keys_config, task_cli};
+use super::sftp_keys::{
+    ensure_host_keys, fingerprint_of, parse_keyscan, scan_host_keys_with, stored_host_keys,
+    write_host_keys, HostKey,
+};
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("mooring-sftp-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("建不出临时目录");
+    dir
+}
+
+fn task(backend: &str, host: &str, port: u16) -> mooring_cli::SyncTask {
+    let text = format!(
+        r#"{{"targets":[],"sync":{{"tasks":[{{
+            "id":"t","source":"/src","backend":"{backend}","host":"{host}","port":{port},"path":"docs",
+            "tree":[{{"path":"docs","included":true,"dir":true}}]
+        }}]}}}}"#
+    );
+    parse(&text).expect("配置应当解析成功").sync.tasks.into_iter().next().expect("有一个任务")
+}
+
+const NAS_ED25519_KEY: &str =
+    "AAAAC3NzaC1lZDI1NTE5AAAAIAHgP0bm3aWOc0G6awvB0kNZ+osFhgyIhBcvFrIGRTky";
+const NAS_ED25519_FPR: &str = "SHA256:Re4dXPn5htMnd7PJOxKzXPjSRgmK8qOJrhFwQB7WH/s";
+
+fn nas_key() -> HostKey {
+    HostKey {
+        key_type: "ssh-ed25519".to_string(),
+        key: NAS_ED25519_KEY.to_string(),
+        line: format!("nas.lan ssh-ed25519 {NAS_ED25519_KEY}"),
+        fingerprint: NAS_ED25519_FPR.to_string(),
+    }
+}
+
+#[test]
+fn fingerprint_matches_the_nas_ed25519_vector() {
+    assert_eq!(fingerprint_of(NAS_ED25519_KEY).unwrap(), NAS_ED25519_FPR);
+    assert!(fingerprint_of("!!!not-base64!!!").is_err());
+}
+
+#[test]
+fn keyscan_output_is_parsed_and_bad_lines_are_ignored() {
+    let sample = "\
+# nas.lan:22 SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u7
+nas.lan ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAHgP0bm3aWOc0G6awvB0kNZ+osFhgyIhBcvFrIGRTky
+nas.lan: Connection timed out
+nas.lan bogus !!!broken!!!
+";
+    let keys = parse_keyscan(sample);
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].key_type, "ssh-ed25519");
+    assert_eq!(keys[0].fingerprint, NAS_ED25519_FPR);
+    assert_eq!(
+        keys[0].line,
+        format!("nas.lan ssh-ed25519 {NAS_ED25519_KEY}")
+    );
+}
+
+#[test]
+fn ensure_requires_confirmation_and_does_not_rescan_once_stored() {
+    let dir = scratch("ensure");
+    let sftp = task("sftp", "nas.lan", 2222);
+    let mut scans = 0;
+
+    let err = ensure_host_keys(
+        &dir,
+        &sftp,
+        |_, _| {
+            scans += 1;
+            Ok(vec![nas_key()])
+        },
+        |_| false,
+    )
+    .expect_err("没确认必须失败");
+    assert!(err.contains("确认"), "{err}");
+    assert_eq!(scans, 1);
+    assert!(stored_host_keys(&dir, &sftp).is_none(), "取消不能落盘");
+
+    let path = ensure_host_keys(
+        &dir,
+        &sftp,
+        |_, _| {
+            scans += 1;
+            Ok(vec![nas_key()])
+        },
+        |keys| {
+            assert_eq!(keys[0].fingerprint, NAS_ED25519_FPR);
+            true
+        },
+    )
+    .expect("确认后应当落盘");
+    assert_eq!(scans, 2);
+    assert!(path.is_file());
+
+    let again = ensure_host_keys(
+        &dir,
+        &sftp,
+        |_, _| panic!("已有确认文件不该重新扫描"),
+        |_| panic!("已有确认文件不该再问"),
+    )
+    .expect("应当复用");
+    assert_eq!(again, path);
+
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(NAS_ED25519_KEY));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stored_keys_are_scoped_to_host_and_port() {
+    let dir = scratch("scope");
+    let one = task("sftp", "nas.lan", 2222);
+    let other_port = task("sftp", "nas.lan", 22);
+    let smb = task("smb", "nas.lan", 445);
+    write_host_keys(&dir, "nas.lan", 2222, &[nas_key()]).unwrap();
+    assert!(stored_host_keys(&dir, &one).is_some());
+    assert!(stored_host_keys(&dir, &other_port).is_none());
+    assert!(stored_host_keys(&dir, &smb).is_none());
+    let cross = task("sftp", "other.lan", 2222);
+    assert!(stored_host_keys(&dir, &cross).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sftp_launch_uses_a_config_file_for_host_keys_and_refuses_without_confirmation() {
+    let dir = scratch("launch");
+    let sftp = task("sftp", "nas.lan", 2222);
+    let err = host_keys_config(&sftp, &dir).expect_err("没确认指纹不能启动");
+    assert!(err.contains("指纹"), "{err}");
+
+    let keys_path = write_host_keys(&dir, "nas.lan", 2222, &[nas_key()]).unwrap();
+    let conf = host_keys_config(&sftp, &dir)
+        .expect("应当写出配置")
+        .expect("SFTP 需要配置");
+    let text = std::fs::read_to_string(&conf).unwrap();
+    assert_eq!(
+        text,
+        format!("[mooring]\nhost_keys = {}\n", keys_path.display())
+    );
+
+    let cli = task_cli(&sftp, &dir, Path::new("rclone"), "u", "OBSCURED").unwrap();
+    assert_eq!(
+        cli.global_args,
+        vec!["--config".to_string(), conf.display().to_string()]
+    );
+    assert!(cli
+        .env
+        .iter()
+        .all(|(key, _)| key != "RCLONE_CONFIG_MOORING_HOST_KEYS"));
+    assert!(cli
+        .env
+        .iter()
+        .any(|(key, value)| key == "RCLONE_CONFIG_MOORING_PASS" && value == "OBSCURED"));
+
+    let engine = engine_args_with_config(&dir, Some(&conf));
+    assert_eq!(engine[0], "--config");
+    assert_eq!(engine[1], conf.display().to_string());
+    assert_eq!(engine[2], "rcd");
+    assert!(engine.windows(2).any(|pair| pair == ["--rc-addr", "127.0.0.1:0"]));
+    assert!(!engine.iter().any(|arg| arg.contains("OBSCURED")));
+
+    let smb = task("smb", "nas.lan", 445);
+    assert!(host_keys_config(&smb, &dir).unwrap().is_none());
+    let cli = task_cli(&smb, &dir, Path::new("rclone"), "u", "OBSCURED").unwrap();
+    assert!(cli.global_args.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn scan_runs_the_keyscan_binary_and_reports_its_keys() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = scratch("keyscan");
+    let fake = dir.join("ssh-keyscan");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\necho '# banner'\necho 'nas.lan ssh-ed25519 {NAS_ED25519_KEY}'\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let keys = scan_host_keys_with(&fake, "nas.lan", 2222, Duration::from_secs(2))
+        .expect("应当取到指纹");
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].fingerprint, NAS_ED25519_FPR);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn scan_is_killed_after_the_timeout() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = scratch("keyscan-timeout");
+    let fake = dir.join("ssh-keyscan");
+    std::fs::write(&fake, "#!/bin/sh\nexec sleep 10\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let err = scan_host_keys_with(&fake, "nas.lan", 22, Duration::from_millis(120))
+        .expect_err("应当超时");
+    assert!(err.contains("超时"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

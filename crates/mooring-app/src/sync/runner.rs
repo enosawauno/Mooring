@@ -345,7 +345,8 @@ pub fn run_task(
         });
     }
 
-    let filter_rules = build_filter_rules(task, &[]);
+    let case_exclusions = super::precheck::excluded_paths(request.state_dir, &task.id);
+    let filter_rules = build_filter_rules(task, &case_exclusions);
     let initial_state = if request.dry_run { "dry_run" } else { "running" };
     set_progress(
         request.state_dir,

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use mooring_cli::sync::CaseScan;
 use mooring_cli::{parse, SyncBackend};
 use serde_json::json;
 
@@ -23,6 +24,7 @@ use super::persist::{
     read_history, read_logs, read_progress, set_progress, timeline_event_line, SyncFailure,
     SyncHistoryEntry, SyncLogEntry, SyncProgress,
 };
+use super::precheck::save_case_exclusions;
 use super::rc::{CopyRequest, JobStatus, RcClient, RcError};
 use super::reachability::{probe_tcp, HostReachability};
 use super::record::{
@@ -1143,4 +1145,56 @@ fn stats_query_encodes_arbitrary_task_ids() {
         records.lock().unwrap()[0].path,
         "/core/stats?group=job%2F%E6%B5%8B%E8%AF%95%20a%26b"
     );
+}
+
+#[test]
+fn run_task_applies_persisted_case_exclusions_to_the_filter_rules() {
+    let dir = scratch("run-case-exclusions");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let task = sync_task("smb", "127.0.0.1", listener.local_addr().unwrap().port());
+    save_case_exclusions(
+        &dir,
+        "t",
+        &CaseScan {
+            collisions: vec![vec!["A.txt".into(), "a.txt".into()]],
+            skipped_dirs: Vec::new(),
+        },
+        9,
+    )
+    .unwrap();
+    let (rport, records, handle) = fake_rc(3, |index, _| match index {
+        0 => (200, r#"{"jobid":7}"#.to_string()),
+        1 => (200, r#"{"finished":true,"success":true,"error":""}"#.to_string()),
+        _ => (200, r#"{"bytes":1}"#.to_string()),
+    });
+    let client = RcClient::new(rport, "pw");
+    let request = TaskRunRequest {
+        task: &task,
+        state_dir: &dir,
+        dry_run: false,
+        run_id: 1,
+        now_ms: 5000,
+        poll_interval: Duration::from_millis(1),
+        max_polls: 5,
+        engine_log: None,
+    };
+    let mut reach = HostReachability::new();
+    run_task(&client, &request, &mut reach, &mut |_| {}).expect("任务应当完成");
+    handle.join().unwrap();
+
+    let seen = records.lock().unwrap();
+    let rules = seen[0].body["_filter"]["FilterRule"]
+        .as_array()
+        .expect("过滤规则是数组");
+    let rules: Vec<&str> = rules.iter().filter_map(|value| value.as_str()).collect();
+    assert!(rules.contains(&"- /A.txt"), "{rules:?}");
+    assert!(rules.contains(&"- /a.txt"), "{rules:?}");
+    // 冲突排除必须在树勾中之前生效，否则会被放行。
+    let conflict_at = rules.iter().position(|rule| *rule == "- /A.txt").unwrap();
+    let include_at = rules
+        .iter()
+        .position(|rule| *rule == "+ /docs/")
+        .expect("树勾中规则存在");
+    assert!(conflict_at < include_at, "{rules:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -7,12 +7,27 @@ pub mod guard;
 pub mod htpasswd;
 pub mod launch;
 pub mod persist;
+pub mod precheck;
 pub mod rc;
 pub mod reachability;
 pub mod record;
 pub mod retry;
 pub mod runner;
+pub mod sftp_keys;
+pub mod trigger;
 
 #[cfg(test)]
 #[path = "tests/sync.rs"]
 mod sync_test;
+
+#[cfg(test)]
+#[path = "tests/trigger.rs"]
+mod trigger_test;
+
+#[cfg(test)]
+#[path = "tests/precheck.rs"]
+mod precheck_test;
+
+#[cfg(test)]
+#[path = "tests/sftp_keys.rs"]
+mod sftp_keys_test;

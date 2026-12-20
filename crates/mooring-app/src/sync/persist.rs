@@ -96,7 +96,7 @@ pub struct SyncLogEntry {
     pub reason: Option<String>,
 }
 
-fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| format!("建不了目录：{err}"))?;
     }
