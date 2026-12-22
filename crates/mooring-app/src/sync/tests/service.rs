@@ -164,9 +164,13 @@ fn detail_returns_only_that_tasks_history_logs_and_exclusions() {
     precheck::save_case_exclusions(
         &dir,
         "t1",
-        &CaseScan {
+        &precheck::CasePlan {
             collisions: vec![vec!["A".into(), "a".into()]],
-            skipped_dirs: vec![],
+            renames: vec![precheck::CaseRename {
+                from: "A".into(),
+                to: "A_conflict".into(),
+            }],
+            ..precheck::CasePlan::default()
         },
         30,
     )
@@ -175,6 +179,8 @@ fn detail_returns_only_that_tasks_history_logs_and_exclusions() {
     assert_eq!(detail.history.len(), 1);
     assert_eq!(detail.history[0].result, "success");
     assert_eq!(detail.conflict_groups, vec![vec!["A".to_string(), "a".to_string()]]);
+    assert_eq!(detail.conflict_renames.len(), 1);
+    assert_eq!(detail.conflict_renames[0].to, "A_conflict");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -235,6 +241,169 @@ fn manual_trigger_respects_the_shared_concurrency_limit() {
         assert!(!inner.scheduler.is_running("b"), "失败后必须释放任务运行标记");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn changing_the_destination_path_resets_policy_and_real_history() {
+    use crate::sync::conflict::{load_policy, save_policy, ConflictPolicy};
+    use crate::sync::persist::{append_history, has_real_history, SyncHistoryEntry};
+
+    let dir = scratch("route-reset");
+    let svc = service(&dir);
+    let mut first = draft();
+    first.id = "t1".to_string();
+    svc.save_task(&first).expect("应当保存成功");
+    save_policy(&dir, "t1", ConflictPolicy::Ignore).expect("写入策略");
+    append_history(
+        &dir,
+        SyncHistoryEntry {
+            task_id: "t1".to_string(),
+            run_id: 1,
+            at_ms: 1000,
+            result: "success".to_string(),
+            bytes: 10,
+            files: 1,
+            failures: 0,
+            message: String::new(),
+        },
+    )
+    .expect("写入历史");
+    assert!(has_real_history(&dir, "t1"));
+
+    let mut renamed = first.clone();
+    renamed.name = "改了名字".to_string();
+    svc.save_task(&renamed).expect("改名但路径没变应保存成功");
+    assert_eq!(
+        load_policy(&dir, "t1"),
+        Some(ConflictPolicy::Ignore),
+        "只改名字不能丢策略"
+    );
+    assert!(has_real_history(&dir, "t1"), "只改名字不能清历史");
+
+    let mut moved = renamed.clone();
+    moved.path = "other".to_string();
+    svc.save_task(&moved).expect("应当保存成功");
+    assert_eq!(load_policy(&dir, "t1"), None, "目标路径变了要清掉旧策略");
+    assert!(
+        !has_real_history(&dir, "t1"),
+        "目标路径变了要清真实历史，下次重新预演并询问"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn preview_choice_is_required_only_for_same_name_conflicts_without_policy_or_history() {
+    let target_only = conflict::PreviewDiff {
+        target_files: 2,
+        same_name: 0,
+        new_files: 1,
+        ..conflict::PreviewDiff::default()
+    };
+    assert!(
+        !preview_choice_required(&target_only, None, false),
+        "目标只有独有文件、没有同名文件时不该弹选择"
+    );
+    let has_conflict = conflict::PreviewDiff {
+        target_files: 2,
+        same_name: 1,
+        ..conflict::PreviewDiff::default()
+    };
+    assert!(preview_choice_required(&has_conflict, None, false));
+    assert!(
+        !preview_choice_required(&has_conflict, Some(ConflictPolicy::Compare), false),
+        "已经保存过策略就不再询问"
+    );
+    assert!(
+        !preview_choice_required(&has_conflict, None, true),
+        "有真实历史后不再当作首次执行"
+    );
+}
+
+#[test]
+fn conflict_choice_maps_saved_policy_and_preview_stays_compare() {
+    assert_eq!(
+        conflict_choice_for(ConflictPolicy::Compare, false),
+        ConflictChoice::Compare
+    );
+    assert_eq!(
+        conflict_choice_for(ConflictPolicy::Ignore, false),
+        ConflictChoice::IgnoreExisting
+    );
+    assert_eq!(
+        conflict_choice_for(ConflictPolicy::Cutoff { cutoff_ms: 99 }, false),
+        ConflictChoice::Cutoff { cutoff_ms: 99 }
+    );
+    assert_eq!(
+        conflict_choice_for(ConflictPolicy::Ignore, true),
+        ConflictChoice::Compare,
+        "预演不叠加实际执行策略"
+    );
+}
+
+#[test]
+fn saved_policy_fields_echo_mode_and_cutoff_to_preview_report() {
+    assert_eq!(stored_policy_fields(None), (None, None));
+    assert_eq!(
+        stored_policy_fields(Some(ConflictPolicy::Ignore)),
+        (Some("ignore".to_string()), None)
+    );
+    assert_eq!(
+        stored_policy_fields(Some(ConflictPolicy::Cutoff { cutoff_ms: 1234 })),
+        (Some("cutoff".to_string()), Some(1234))
+    );
+}
+
+#[test]
+fn confirm_rejects_pause_and_persists_a_valid_choice_before_execution() {
+    use crate::sync::conflict::{load_policy, ConflictPolicy};
+
+    let dir = scratch("confirm-policy");
+    let svc = service(&dir);
+    svc.save_task(&draft()).expect("应当保存成功");
+    assert!(svc.confirm("t1", Some("pause"), None).is_err());
+    assert_eq!(load_policy(&dir, "t1"), None, "暂不执行不能落盘策略");
+    assert!(
+        svc.confirm("t1", Some("ignore"), None).is_err(),
+        "测试环境没有凭据，执行阶段应失败"
+    );
+    assert_eq!(
+        load_policy(&dir, "t1"),
+        Some(ConflictPolicy::Ignore),
+        "界面回传的策略要在执行前落盘"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn preview_report_carries_diff_and_failure_fields() {
+    let diff = conflict::PreviewDiff {
+        target_files: 2,
+        same_name: 1,
+        new_files: 1,
+        new_bytes: 5,
+        same_files: 0,
+        target_only: 1,
+        overwrite: vec![conflict::OverwriteEntry {
+            modified_ms: 123,
+            size: 20,
+        }],
+    };
+    let view: crate::dto::SyncPreviewDiffView = diff.into();
+    assert_eq!(view.target_files, 2);
+    assert_eq!(view.same_name, 1);
+    assert_eq!(view.overwrite.len(), 1);
+    assert_eq!(view.overwrite[0].modified_ms, 123);
+    assert_eq!(view.overwrite[0].size, 20);
+    let report = crate::dto::SyncRunReportView {
+        preview_diff: Some(view),
+        preview_diff_error: Some("读取目录列表超时".to_string()),
+        conflict_policy: Some("ignore".to_string()),
+        ..crate::dto::SyncRunReportView::default()
+    };
+    let json = serde_json::to_value(&report).expect("报告要能序列化");
+    assert_eq!(json["preview_diff_error"], "读取目录列表超时");
+    assert_eq!(json["preview_diff"]["same_name"], 1);
+    assert_eq!(json["conflict_policy"], "ignore");
 }
 
 #[test]

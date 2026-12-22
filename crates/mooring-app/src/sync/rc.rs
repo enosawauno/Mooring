@@ -149,6 +149,14 @@ impl RcClient {
             .ok_or_else(|| RcError::Malformed("sync/copy 响应缺 jobid".to_string()))
     }
 
+    pub fn start_copyfile(&self, request: &CopyFileRequest) -> Result<u64, RcError> {
+        let value = self.call("operations/copyfile", &request.to_json())?;
+        value
+            .get("jobid")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| RcError::Malformed("operations/copyfile 响应缺 jobid".to_string()))
+    }
+
     pub fn job_status(&self, jobid: u64) -> Result<JobStatus, RcError> {
         let value = self.call("job/status", &json!({ "jobid": jobid }))?;
         Ok(JobStatus::from_value(&value))
@@ -204,6 +212,47 @@ fn percent_encode(value: &str) -> String {
     out
 }
 
+/// 单个冲突文件按目标端新名字复制：走 `operations/copyfile`，和主任务共用统计分组。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyFileRequest {
+    pub src_fs: String,
+    pub src_remote: String,
+    pub dst_fs: String,
+    pub dst_remote: String,
+    pub backend: SyncBackend,
+    pub group: String,
+}
+
+impl CopyFileRequest {
+    pub fn to_json(&self) -> Value {
+        let mut config = json!({});
+        if self.backend == SyncBackend::Smb {
+            config["Inplace"] = json!(true);
+        }
+        json!({
+            "srcFs": self.src_fs,
+            "srcRemote": self.src_remote,
+            "dstFs": self.dst_fs,
+            "dstRemote": self.dst_remote,
+            "_async": true,
+            "_group": self.group,
+            "_config": config
+        })
+    }
+}
+
+/// SMB 并行同步共用的连接总预算。Windows 客户端版入站 SMB 会话总上限约 20，任务连接池
+/// 按并发持有会话，多线程上传的每个写流还要再占一条；本机其它挂载与别的机器也会占位，
+/// 所以所有并行任务共用 8 条，留出足够空位避免被服务端拒连。
+const SMB_SESSION_BUDGET: u8 = 8;
+
+/// 按任务并发上限把 SMB 连接预算分给每个任务：不同任务各拼各的连接串、各建连接池，
+/// 合起来不能超过总预算，否则多任务并发时仍会把对端会话打满。
+pub fn smb_budget_per_task(max_parallel_tasks: usize) -> u8 {
+    let tasks = max_parallel_tasks.clamp(1, 4) as u8;
+    (SMB_SESSION_BUDGET / tasks).max(2)
+}
+
 /// 一次 `sync/copy` 请求。v1 只做单向 copy。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyRequest {
@@ -213,6 +262,9 @@ pub struct CopyRequest {
     pub backend: SyncBackend,
     pub dry_run: bool,
     pub transfers: u8,
+    pub smb_budget: u8,
+    pub ignore_existing: bool,
+    pub max_age_ns: Option<u64>,
     pub filter_rules: Vec<String>,
     pub group: String,
 }
@@ -233,6 +285,9 @@ impl CopyRequest {
             backend: task.backend,
             dry_run,
             transfers: task.transfers,
+            smb_budget: SMB_SESSION_BUDGET,
+            ignore_existing: false,
+            max_age_ns: None,
             filter_rules,
             group: format!("{GROUP_PREFIX}{}", task.id),
         })
@@ -243,23 +298,55 @@ impl CopyRequest {
         self
     }
 
+    pub fn with_smb_budget(mut self, budget: u8) -> Self {
+        self.smb_budget = budget;
+        self
+    }
+
+    /// 不覆盖目标已有的同名文件：只传目标没有的新增。
+    pub fn with_ignore_existing(mut self, ignore: bool) -> Self {
+        self.ignore_existing = ignore;
+        self
+    }
+
+    /// 只传输源端修改时间晚于 `当前时间 - max_age_ns` 的文件。
+    pub fn with_max_age_ns(mut self, max_age_ns: Option<u64>) -> Self {
+        self.max_age_ns = max_age_ns;
+        self
+    }
+
     pub fn to_json(&self) -> Value {
         // WebDAV 服务端在并发认证下会把部分请求回成 401；单传输单检查避免撞这个路径。
         // 重试 401 无法区分凭据被拒与瞬时拒绝，会把账号推向锁定，所以不在这里重试。
-        let (transfers, checkers) = if self.backend == SyncBackend::Webdav {
-            (1, 1)
-        } else {
-            (self.transfers, 8)
+        let (transfers, checkers) = match self.backend {
+            SyncBackend::Webdav => (1, 1),
+            SyncBackend::Smb => {
+                let budget = self.smb_budget.clamp(2, SMB_SESSION_BUDGET);
+                let transfers = self.transfers.clamp(1, budget - 1);
+                (transfers, budget - transfers)
+            }
+            SyncBackend::Sftp => (self.transfers, 8),
         };
         let mut config = json!({
             "DryRun": self.dry_run,
             "Transfers": transfers,
             "Checkers": checkers
         });
-        // SMB 写 .partial 再改名，会在目标被索引/杀毒等句柄短暂占用时被服务端判成共享冲突；
-        // 直接写正式文件名，跳过这次改名。
-        if self.backend == SyncBackend::Smb && !self.dry_run {
-            config["Inplace"] = json!(true);
+        if self.ignore_existing {
+            config["IgnoreExisting"] = json!(true);
+        }
+        if self.backend == SyncBackend::Smb {
+            // 大文件多线程上传每个写流各持一条 SMB 会话，会把连接数再乘上流数。
+            config["MultiThreadStreams"] = json!(1);
+            // SMB 写 .partial 再改名，会在目标被索引/杀毒等句柄短暂占用时被服务端判成共享冲突；
+            // 直接写正式文件名，跳过这次改名。
+            if !self.dry_run {
+                config["Inplace"] = json!(true);
+            }
+        }
+        let mut filter = json!({ "FilterRule": self.filter_rules });
+        if let Some(max_age_ns) = self.max_age_ns {
+            filter["MaxAge"] = json!(max_age_ns);
         }
         json!({
             "srcFs": self.src_fs,
@@ -268,7 +355,7 @@ impl CopyRequest {
             "_group": self.group,
             "createEmptySrcDirs": true,
             "_config": config,
-            "_filter": { "FilterRule": self.filter_rules }
+            "_filter": filter
         })
     }
 }

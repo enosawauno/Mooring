@@ -13,6 +13,8 @@ pub const PRESET_EXCLUDES: &[&str] = &[
     ".git",
     ".cache",
     "*.tmp",
+    "System Volume Information/",
+    "$RECYCLE.BIN/",
 ];
 
 const FALLBACK_EXCLUDE: &str = "- **";

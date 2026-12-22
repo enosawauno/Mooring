@@ -218,6 +218,18 @@ pub fn read_history(state_dir: &Path) -> Vec<SyncHistoryEntry> {
     read_jsonl(&state_dir.join(HISTORY_FILE))
 }
 
+/// 源或目标位置变更后清掉该任务的全部历史：下一次执行回到首次预演并重新询问冲突处理方式。
+pub fn reset_task_history(state_dir: &Path, task_id: &str) -> Result<(), String> {
+    let _guard = state_lock();
+    let path = state_dir.join(HISTORY_FILE);
+    let entries = read_jsonl::<SyncHistoryEntry>(&path);
+    let kept: Vec<SyncHistoryEntry> = entries
+        .into_iter()
+        .filter(|entry| entry.task_id != task_id)
+        .collect();
+    write_jsonl(&path, &kept)
+}
+
 fn fnv1a(text: &str) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in text.as_bytes() {

@@ -73,13 +73,13 @@ pub fn count_excluded_files(
     Ok(total.saturating_sub(included))
 }
 
-/// 用任务当前的完整过滤规则（含已落盘的大小写冲突排除）统计被排除文件数。
+/// 用任务当前的完整过滤规则（只含目录冲突整组排除，改名的文件仍会传）统计被排除文件数。
 pub fn count_excluded_for_task(
     rclone: &Path,
     task: &SyncTask,
     state_dir: &Path,
 ) -> Result<u64, String> {
-    let exclusions = super::precheck::excluded_paths(state_dir, &task.id);
+    let exclusions = super::precheck::preview_excluded_paths(state_dir, &task.id);
     let rules = mooring_cli::sync::build_filter_rules(task, &exclusions);
     count_excluded_files(rclone, &task.source, &rules)
 }

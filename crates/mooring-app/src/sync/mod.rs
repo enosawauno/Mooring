@@ -3,6 +3,7 @@
 //! 凭据只在真正启动/访问目标端时才被读入并经环境变量注入，启动入口不经过这些函数。
 
 pub mod bwlimit;
+pub mod conflict;
 pub mod form_history;
 pub mod guard;
 pub mod htpasswd;
@@ -61,3 +62,7 @@ mod form_history_test;
 #[cfg(test)]
 #[path = "tests/preview_stats.rs"]
 mod preview_stats_test;
+
+#[cfg(test)]
+#[path = "tests/conflict.rs"]
+mod conflict_test;

@@ -14,19 +14,19 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use mooring_cli::sync::CaseScan;
 use mooring_cli::{
     parse, SyncBackend, SyncConfig, SyncMode, SyncRules, SyncTask, SyncTrigger, TreeEntry,
 };
 
 use super::bwlimit::BandwidthApplier;
+use super::conflict::{self, ConflictChoice, ConflictPolicy};
 use super::form_history;
 use super::guard::{GuardSpec, ENGINE_LOG_FILE};
 use super::htpasswd::{htpasswd_line, random_password, remove_htpasswd, write_htpasswd, HTPASSWD_FILE};
 use super::launch::{engine_args, locate_rclone, obscure_password, RemoteAuth};
 use super::persist::{
     append_timeline_event, has_real_history, read_history, read_logs, read_progress,
-    record_failure, SyncProgress,
+    record_failure, reset_task_history, SyncProgress,
 };
 use super::precheck;
 use super::preview_stats;
@@ -267,6 +267,14 @@ impl SyncService {
             history,
             logs,
             conflict_groups: exclusions.groups,
+            conflict_renames: exclusions
+                .renames
+                .into_iter()
+                .map(|item| crate::dto::SyncConflictRenameView {
+                    from: item.from,
+                    to: item.to,
+                })
+                .collect(),
             skipped_dirs: exclusions.skipped_dirs,
         }
     }
@@ -281,7 +289,23 @@ impl SyncService {
             .bandwidth_limit_mb
             .unwrap_or(current.bandwidth_limit_mb);
         let id = task.id.clone();
+        let route_changed = current
+            .tasks
+            .iter()
+            .find(|old| old.id == id)
+            .is_some_and(|old| {
+                old.source != task.source
+                    || old.backend != task.backend
+                    || old.host != task.host
+                    || old.port != task.port
+                    || old.path != task.path
+            });
         crate::config_write::sync_upsert(&self.config_path, task.clone(), max_parallel, bandwidth)?;
+        if route_changed {
+            // 源或目标换了地方：旧历史与旧的同名文件处理策略都不再适用，下次从头预演并重新询问。
+            let _ = reset_task_history(&self.state_dir, &id);
+            let _ = conflict::clear_policy(&self.state_dir, &id);
+        }
         let _ = form_history::record_task(&self.state_dir, &task);
         self.refresh_tasks()?;
         let mut result = SyncSaveResult {
@@ -289,12 +313,23 @@ impl SyncService {
             ..SyncSaveResult::default()
         };
         match self.precheck_task_inner(&task) {
-            Ok(scan) => {
-                result.conflict_groups = scan.collisions;
-                result.skipped_dirs = scan.skipped_dirs;
+            Ok(plan) => {
+                result.conflict_groups = plan.collisions;
+                result.conflict_renames = plan
+                    .renames
+                    .into_iter()
+                    .map(|item| crate::dto::SyncConflictRenameView {
+                        from: item.from,
+                        to: item.to,
+                    })
+                    .collect();
+                result.skipped_dirs = plan.skipped_dirs;
             }
             Err(err) => {
-                result.warning = Some(format!("任务已保存，但大小写冲突检测未完成：{err}"));
+                result.warning = Some(format!(
+                    "任务已保存，但{}",
+                    precheck::precheck_warning(&err)
+                ));
             }
         }
         Ok(result)
@@ -303,6 +338,7 @@ impl SyncService {
     pub fn remove_task(&self, task_id: &str) -> Result<(), String> {
         crate::config_write::sync_remove(&self.config_path, task_id)?;
         let _ = precheck::clear_case_exclusions(&self.state_dir, task_id);
+        let _ = conflict::clear_policy(&self.state_dir, task_id);
         self.refresh_tasks()
     }
 
@@ -399,7 +435,7 @@ impl SyncService {
         })
     }
 
-    fn precheck_task_inner(&self, task: &SyncTask) -> Result<CaseScan, String> {
+    fn precheck_task_inner(&self, task: &SyncTask) -> Result<precheck::CasePlan, String> {
         let mut resolved = task.clone();
         resolved.port = super::routing::effective_port(task.backend, &task.host, task.port);
         let task = &resolved;
@@ -419,7 +455,7 @@ impl SyncService {
         precheck::run_precheck(task, &self.state_dir, &auth, &rclone, now_ms())
     }
 
-    pub fn recheck_conflicts(&self, task_id: &str) -> Result<CaseScan, String> {
+    pub fn recheck_conflicts(&self, task_id: &str) -> Result<precheck::CasePlan, String> {
         self.refresh_tasks()?;
         let task = self.find_task(task_id)?;
         self.precheck_task_inner(&task)
@@ -464,7 +500,18 @@ impl SyncService {
         self.manual_guard(task_id, || self.run_task_inner(&task, dry_run), dry_run, dry_run)
     }
 
-    pub fn confirm(&self, task_id: &str) -> Result<SyncRunReportView, String> {
+    /// 预览确认执行。首次目标非空时界面会带上所选的同名文件处理方式；
+    /// 选定后按任务持久化，后续执行直接沿用，不再询问。
+    pub fn confirm(
+        &self,
+        task_id: &str,
+        policy: Option<&str>,
+        cutoff_ms: Option<u64>,
+    ) -> Result<SyncRunReportView, String> {
+        let chosen = match policy {
+            Some(mode) => Some(ConflictPolicy::from_choice(mode, cutoff_ms)?),
+            None => None,
+        };
         self.refresh_tasks()?;
         let task = self.find_task(task_id)?;
         {
@@ -472,7 +519,17 @@ impl SyncService {
             inner.scheduler.release_preview(task_id);
             inner.scheduler.clear_pending(task_id);
         }
-        self.manual_guard(task_id, || self.run_task_inner(&task, false), false, false)
+        self.manual_guard(
+            task_id,
+            || {
+                if let Some(item) = chosen {
+                    conflict::save_policy(&self.state_dir, task_id, item)?;
+                }
+                self.run_task_inner(&task, false)
+            },
+            false,
+            false,
+        )
     }
 
     /// 预览关闭/暂不执行：放行自动触发，并丢弃预览期间积攒的触发事件。
@@ -552,6 +609,10 @@ impl SyncService {
             obscured_password: obscured,
         };
         let client = self.ensure_engine(&rclone)?;
+        let max_parallel_tasks = lock(&self.inner).max_parallel_tasks;
+        let stored_policy = conflict::load_policy(&self.state_dir, &task.id);
+        let policy = stored_policy.unwrap_or_default();
+        let conflict_choice = conflict_choice_for(policy, dry_run);
         let run_id = self.seq.fetch_add(1, Ordering::SeqCst);
         let log_path = self.state_dir.join(ENGINE_LOG_FILE);
         let request = TaskRunRequest {
@@ -564,10 +625,30 @@ impl SyncService {
             poll_interval: Duration::from_millis(500),
             max_polls: 43_200,
             engine_log: Some(&log_path),
+            max_parallel_tasks,
+            conflict: &conflict_choice,
         };
         let mut reach = HostReachability::new();
         let mut sleep = |delay: Duration| std::thread::sleep(delay);
         let report = run_task(&client, &request, &mut reach, &mut sleep)?;
+        let mut preview_diff = None;
+        let mut preview_diff_error = None;
+        let mut conflict_choice_required = false;
+        if dry_run {
+            let case = precheck::task_case_exclusions(&self.state_dir, &task.id);
+            let filters = mooring_cli::sync::build_filter_rules(task, &case.preview_excluded());
+            match conflict::scan_diff(&rclone, task, &self.state_dir, &auth, &filters) {
+                Ok(diff) => {
+                    conflict_choice_required = preview_choice_required(
+                        &diff,
+                        stored_policy,
+                        has_real_history(&self.state_dir, &task.id),
+                    );
+                    preview_diff = Some(diff.into());
+                }
+                Err(err) => preview_diff_error = Some(err),
+            }
+        }
         if !dry_run && report.status == RunStatus::Success {
             let _ = form_history::record_success(
                 &self.state_dir,
@@ -576,6 +657,7 @@ impl SyncService {
                 task.port,
             );
         }
+        let (conflict_policy, conflict_cutoff_ms) = stored_policy_fields(stored_policy);
         Ok(SyncRunReportView {
             status: run_status_text(report.status).to_string(),
             attempts: report.attempts,
@@ -592,6 +674,11 @@ impl SyncService {
                 .collect(),
             message: report.message,
             preview_required: dry_run,
+            preview_diff,
+            preview_diff_error,
+            conflict_choice_required,
+            conflict_policy,
+            conflict_cutoff_ms,
         })
     }
 
@@ -784,217 +871,9 @@ impl SyncService {
     }
 }
 
-fn run_status_text(status: RunStatus) -> &'static str {
-    match status {
-        RunStatus::Success => "success",
-        RunStatus::Previewed => "previewed",
-        RunStatus::AuthRejected => "snagged",
-        RunStatus::Failed => "failed",
-        RunStatus::SkippedUnreachable => "skipped",
-    }
-}
-
-fn task_view(task: &SyncTask, state_dir: &Path, progress: Option<&SyncProgress>) -> SyncTaskView {
-    let host_keys_ready = task.backend != SyncBackend::Sftp
-        || sftp_keys::stored_host_keys(state_dir, task).is_some();
-    let webdav_cert_ready = task.backend != SyncBackend::Webdav
-        || !webdav_cert::trusted_fingerprints(state_dir).is_empty();
-    let progress = progress.map(|item| SyncProgressView {
-        state: item.state.clone(),
-        message: item.message.clone(),
-        at_ms: item.at_ms,
-        bytes: item.bytes,
-        total_bytes: item.total_bytes,
-        speed: item.speed,
-        speed_samples: item.speed_samples.clone(),
-        elapsed_ms: item.elapsed_ms,
-        transfers: item.transfers,
-        total_transfers: item.total_transfers,
-        errors: item.errors,
-        eta_secs: item.eta_secs,
-        failures: item
-            .failures
-            .iter()
-            .map(|failure| SyncFailureView {
-                path: failure.path.clone(),
-                reason: failure.reason.clone(),
-                at_ms: failure.at_ms,
-            })
-            .collect(),
-    });
-    let realtime_unavailable = progress.as_ref().and_then(|item| {
-        if item.state == "realtime_unavailable" {
-            Some(item.message.clone())
-        } else {
-            None
-        }
-    });
-    SyncTaskView {
-        id: task.id.clone(),
-        name: task.name.clone(),
-        source: task.source.display().to_string(),
-        backend: task.backend.as_str().to_string(),
-        host: task.host.clone(),
-        port: task.port,
-        path: task.path.clone(),
-        credential_host: task.credential_host.clone(),
-        trigger: task.trigger.as_str().to_string(),
-        interval: task.interval,
-        tree: task
-            .tree
-            .iter()
-            .map(|entry| SyncTreeView {
-                path: entry.path.clone(),
-                included: entry.included,
-                dir: entry.dir,
-            })
-            .collect(),
-        include: task.rules.include.clone(),
-        exclude: task.rules.exclude.clone(),
-        transfers: task.transfers,
-        mode: task.mode.as_str().to_string(),
-        host_keys_ready,
-        webdav_cert_ready,
-        progress,
-        realtime_unavailable,
-    }
-}
-
-fn backend_from_str(value: &str) -> Result<SyncBackend, String> {
-    match value.trim() {
-        "smb" => Ok(SyncBackend::Smb),
-        "webdav" => Ok(SyncBackend::Webdav),
-        "sftp" => Ok(SyncBackend::Sftp),
-        other => Err(format!("不支持的协议 `{other}`")),
-    }
-}
-
-fn trigger_from_str(value: &str) -> Result<SyncTrigger, String> {
-    match value.trim() {
-        "" | "manual" => Ok(SyncTrigger::Manual),
-        "interval" => Ok(SyncTrigger::Interval),
-        "realtime" => Ok(SyncTrigger::Realtime),
-        other => Err(format!("不支持的触发方式 `{other}`")),
-    }
-}
-
-fn task_from_draft(draft: &SyncTaskDraft) -> Result<SyncTask, String> {
-    let backend = backend_from_str(&draft.backend)?;
-    let trigger = trigger_from_str(&draft.trigger)?;
-    let host = draft.host.trim().to_string();
-    if host.is_empty() {
-        return Err("主机不能为空".to_string());
-    }
-    let id = if draft.id.trim().is_empty() {
-        format!("sync-{:x}", now_ms())
-    } else {
-        draft.id.trim().to_string()
-    };
-    let port = match draft.port.unwrap_or(0) {
-        0 => backend.default_port(),
-        value => value,
-    };
-    let credential_host = if draft.credential_host.trim().is_empty() {
-        host.clone()
-    } else {
-        draft.credential_host.trim().to_string()
-    };
-    let interval = if trigger == SyncTrigger::Interval {
-        Some(draft.interval.unwrap_or(0))
-    } else {
-        None
-    };
-    let tree: Vec<TreeEntry> = draft
-        .tree
-        .iter()
-        .filter(|entry| !entry.path.trim().is_empty())
-        .map(|entry| TreeEntry {
-            path: entry.path.trim().to_string(),
-            included: entry.included,
-            dir: entry.dir.unwrap_or(true),
-        })
-        .collect();
-    Ok(SyncTask {
-        id,
-        name: draft.name.trim().to_string(),
-        source: PathBuf::from(draft.source.trim()),
-        backend,
-        host,
-        port,
-        path: draft.path.trim().to_string(),
-        credential_host,
-        trigger,
-        interval,
-        tree,
-        rules: SyncRules {
-            include: draft
-                .include
-                .iter()
-                .map(|item| item.trim().to_string())
-                .filter(|item| !item.is_empty())
-                .collect(),
-            exclude: draft
-                .exclude
-                .iter()
-                .map(|item| item.trim().to_string())
-                .filter(|item| !item.is_empty())
-                .collect(),
-        },
-        transfers: draft.transfers.unwrap_or(4),
-        mode: SyncMode::Copy,
-    })
-}
-
-fn utc_seconds_of_day() -> u32 {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0);
-    (secs % 86_400) as u32
-}
+mod service_view;
+use service_view::*;
 
 #[cfg(test)]
 #[path = "tests/service.rs"]
 mod service_tests;
-
-/// 本机时区当日秒数：1:00–8:00 不限速的窗口按本机时间算，不是 UTC。
-fn local_seconds_of_day() -> u32 {
-    #[cfg(unix)]
-    {
-        if let Ok(output) = Command::new("date").arg("+%H %M %S").output() {
-            if output.status.success() {
-                let text = String::from_utf8_lossy(&output.stdout);
-                let parts: Vec<u32> = text
-                    .split_whitespace()
-                    .filter_map(|part| part.parse().ok())
-                    .collect();
-                if parts.len() == 3 {
-                    return parts[0] * 3600 + parts[1] * 60 + parts[2];
-                }
-            }
-        }
-    }
-    #[cfg(windows)]
-    {
-        let mut command = Command::new("powershell");
-        command.args([
-            "-NoProfile",
-            "-Command",
-            "$d=Get-Date; \"$($d.Hour) $($d.Minute) $($d.Second)\"",
-        ]);
-        mooring_platform_win::process::quiet(&mut command);
-        if let Ok(output) = command.output() {
-            if output.status.success() {
-                let text = String::from_utf8_lossy(&output.stdout);
-                let parts: Vec<u32> = text
-                    .split_whitespace()
-                    .filter_map(|part| part.parse().ok())
-                    .collect();
-                if parts.len() == 3 {
-                    return parts[0] * 3600 + parts[1] * 60 + parts[2];
-                }
-            }
-        }
-    }
-    utc_seconds_of_day()
-}

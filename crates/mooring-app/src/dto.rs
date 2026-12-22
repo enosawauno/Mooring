@@ -416,11 +416,60 @@ pub struct SyncLogRow {
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
+pub struct SyncConflictRenameView {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct SyncDetailView {
     pub history: Vec<SyncHistoryRow>,
     pub logs: Vec<SyncLogRow>,
     pub conflict_groups: Vec<Vec<String>>,
+    pub conflict_renames: Vec<SyncConflictRenameView>,
     pub skipped_dirs: Vec<String>,
+}
+
+/// 目标端已有同名差异项的源端元信息：界面切换冲突策略时按修改时间与大小直接重算覆盖数与字节。
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SyncPreviewOverwriteView {
+    pub modified_ms: u64,
+    pub size: u64,
+}
+
+/// 预览时两侧目录对比的结果；目标非空时界面按它显示新增 / 覆盖 / 相同跳过 / 目标独有。
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SyncPreviewDiffView {
+    pub target_files: u64,
+    pub same_name: u64,
+    pub new_files: u64,
+    pub new_bytes: u64,
+    pub same_files: u64,
+    pub target_only: u64,
+    pub overwrite: Vec<SyncPreviewOverwriteView>,
+}
+
+use crate::sync::conflict::{OverwriteEntry, PreviewDiff};
+
+impl From<PreviewDiff> for SyncPreviewDiffView {
+    fn from(diff: PreviewDiff) -> Self {
+        SyncPreviewDiffView {
+            target_files: diff.target_files,
+            same_name: diff.same_name,
+            new_files: diff.new_files,
+            new_bytes: diff.new_bytes,
+            same_files: diff.same_files,
+            target_only: diff.target_only,
+            overwrite: diff
+                .overwrite
+                .into_iter()
+                .map(|item: OverwriteEntry| SyncPreviewOverwriteView {
+                    modified_ms: item.modified_ms,
+                    size: item.size,
+                })
+                .collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -432,12 +481,21 @@ pub struct SyncRunReportView {
     pub failures: Vec<SyncFailureView>,
     pub message: String,
     pub preview_required: bool,
+    pub preview_diff: Option<SyncPreviewDiffView>,
+    /// 预览两侧对比没跑成时的可读原因，界面要显式提示而不是继续假装目标为空。
+    pub preview_diff_error: Option<String>,
+    /// 首次执行、目标存在同名文件且尚未选过同名文件处理方式：界面需要弹选择浮层。
+    pub conflict_choice_required: bool,
+    /// 已持久化的同名文件处理方式；未选过则为空，界面按默认比较处理。
+    pub conflict_policy: Option<String>,
+    pub conflict_cutoff_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct SyncSaveResult {
     pub warning: Option<String>,
     pub conflict_groups: Vec<Vec<String>>,
+    pub conflict_renames: Vec<SyncConflictRenameView>,
     pub skipped_dirs: Vec<String>,
     pub task_id: String,
 }

@@ -91,11 +91,15 @@ pub async fn sync_trigger(
 pub async fn sync_confirm(
     host: State<'_, Arc<Host>>,
     id: String,
+    policy: Option<String>,
+    cutoff_ms: Option<u64>,
 ) -> Result<SyncRunReportView, String> {
     let host = Arc::clone(host.inner());
-    tauri::async_runtime::spawn_blocking(move || host.sync_confirm(&id))
-        .await
-        .map_err(|err| format!("同步任务执行失败：{err}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        host.sync_confirm(&id, policy.as_deref(), cutoff_ms)
+    })
+    .await
+    .map_err(|err| format!("同步任务执行失败：{err}"))?
 }
 
 #[tauri::command]
@@ -105,11 +109,19 @@ pub async fn sync_recheck(
 ) -> Result<SyncSaveResult, String> {
     let host = Arc::clone(host.inner());
     tauri::async_runtime::spawn_blocking(move || {
-        let scan = host.sync_recheck(&id)?;
+        let plan = host.sync_recheck(&id)?;
         Ok(SyncSaveResult {
             warning: None,
-            conflict_groups: scan.collisions,
-            skipped_dirs: scan.skipped_dirs,
+            conflict_groups: plan.collisions,
+            conflict_renames: plan
+                .renames
+                .into_iter()
+                .map(|item| crate::dto::SyncConflictRenameView {
+                    from: item.from,
+                    to: item.to,
+                })
+                .collect(),
+            skipped_dirs: plan.skipped_dirs,
             task_id: id,
         })
     })

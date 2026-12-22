@@ -39,6 +39,8 @@ fn filter_rules_follow_the_eight_layer_golden_order() {
         "- .git",
         "- .cache",
         "- *.tmp",
+        "- System Volume Information/",
+        "- $RECYCLE.BIN/",
         "- /docs/cache/**",
         "- /docs/Photo.JPG",
         "- /docs/photo.jpg",

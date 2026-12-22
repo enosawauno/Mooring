@@ -145,11 +145,16 @@ impl Host {
         self.sync.trigger(task_id, preview_only)
     }
 
-    pub fn sync_confirm(&self, task_id: &str) -> Result<SyncRunReportView, String> {
-        self.sync.confirm(task_id)
+    pub fn sync_confirm(
+        &self,
+        task_id: &str,
+        policy: Option<&str>,
+        cutoff_ms: Option<u64>,
+    ) -> Result<SyncRunReportView, String> {
+        self.sync.confirm(task_id, policy, cutoff_ms)
     }
 
-    pub fn sync_recheck(&self, task_id: &str) -> Result<mooring_cli::sync::CaseScan, String> {
+    pub fn sync_recheck(&self, task_id: &str) -> Result<crate::sync::precheck::CasePlan, String> {
         self.sync.recheck_conflicts(task_id)
     }
 

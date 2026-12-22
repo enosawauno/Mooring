@@ -23,7 +23,7 @@ use mooring_core::{DirEventSource, DirPoll, WatchError};
 use super::persist::{append_timeline_event, set_progress, SyncProgress};
 
 /// 实时触发的防抖窗口：最后一个变更事件之后再安静这么久才触发。
-pub const REALTIME_DEBOUNCE_MS: u64 = 5_000;
+pub const REALTIME_DEBOUNCE_MS: u64 = 1_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TriggerReason {

@@ -98,16 +98,16 @@ fn realtime_debounces_bursts_into_one_trigger() {
     assert!(scheduler
         .on_watcher_event("rt", WatcherEvent::Dirty("/src/a".into()), 1_000)
         .is_none());
-    assert!(scheduler.tick(5_999).is_empty());
+    assert!(scheduler.tick(1_999).is_empty());
     // 防抖窗口内又来一条：窗口重新计时，合并成一次。
     assert!(scheduler
-        .on_watcher_event("rt", WatcherEvent::Dirty("/src/b".into()), 4_000)
+        .on_watcher_event("rt", WatcherEvent::Dirty("/src/b".into()), 1_500)
         .is_none());
-    assert!(scheduler.tick(8_999).is_empty());
-    let due = scheduler.tick(9_000);
+    assert!(scheduler.tick(2_499).is_empty());
+    let due = scheduler.tick(2_500);
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].reason, TriggerReason::Realtime);
-    assert!(scheduler.tick(9_000).is_empty());
+    assert!(scheduler.tick(2_500).is_empty());
     assert!(scheduler.tick(20_000).is_empty(), "触发后脏标记应清掉");
 }
 
@@ -116,16 +116,16 @@ fn realtime_events_during_a_run_trigger_one_follow_up_after_it_finishes() {
     let tasks = vec![task("rt", "realtime", None)];
     let mut scheduler = TriggerScheduler::new(&tasks, 0, REALTIME_DEBOUNCE_MS);
     scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/x".into()), 0);
-    assert_eq!(scheduler.tick(5_000).len(), 1);
+    assert_eq!(scheduler.tick(1_000).len(), 1);
     assert!(scheduler.is_running("rt"));
 
     // 上一轮还没跑完时又有变更：不并发开第二轮，但脏标记必须留着，
     // 否则上传期间改的文件不会进这一轮也不会再补，看起来就是「实时没反应」。
-    scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/y".into()), 6_000);
-    assert!(scheduler.tick(11_000).is_empty(), "在跑时不能并发开第二轮");
+    scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/y".into()), 2_000);
+    assert!(scheduler.tick(3_000).is_empty(), "在跑时不能并发开第二轮");
     assert!(scheduler.is_running("rt"));
     scheduler.finish("rt");
-    let follow = scheduler.tick(12_000);
+    let follow = scheduler.tick(3_000);
     assert_eq!(follow.len(), 1, "结束后的补跑必须发生");
     assert_eq!(follow[0].reason, TriggerReason::Realtime);
     assert!(scheduler.is_running("rt"));
@@ -134,13 +134,13 @@ fn realtime_events_during_a_run_trigger_one_follow_up_after_it_finishes() {
 
     // 在跑期间的连续多条变更只合并成一轮补跑，按最后一条重算防抖。
     scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/a".into()), 40_000);
-    assert_eq!(scheduler.tick(45_000).len(), 1);
-    scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/b".into()), 46_000);
-    scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/c".into()), 48_000);
-    assert!(scheduler.tick(53_000).is_empty());
+    assert_eq!(scheduler.tick(41_000).len(), 1);
+    scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/b".into()), 42_000);
+    scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/c".into()), 43_000);
+    assert!(scheduler.tick(44_000).is_empty());
     scheduler.finish("rt");
-    assert!(scheduler.tick(52_999).is_empty(), "按最后一次变更防抖");
-    let follow = scheduler.tick(53_000);
+    assert!(scheduler.tick(43_999).is_empty(), "按最后一次变更防抖");
+    let follow = scheduler.tick(44_000);
     assert_eq!(follow.len(), 1);
     scheduler.finish("rt");
     assert!(scheduler.tick(90_000).is_empty());
@@ -151,13 +151,13 @@ fn realtime_deferred_by_the_concurrency_limit_is_retried_not_lost() {
     let tasks = vec![task("rt", "realtime", None)];
     let mut scheduler = TriggerScheduler::new(&tasks, 0, REALTIME_DEBOUNCE_MS);
     scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/x".into()), 1_000);
-    assert_eq!(scheduler.tick(6_000).len(), 1);
+    assert_eq!(scheduler.tick(2_000).len(), 1);
 
     // 并发额度被其他任务占满：worker 没开起来这一轮，实时变更必须恢复成待补跑。
-    scheduler.abandon_start("rt", 6_000);
+    scheduler.abandon_start("rt", 2_000);
     assert!(!scheduler.is_running("rt"), "没启动就要释放运行标记");
-    assert!(scheduler.tick(10_999).is_empty(), "重新按防抖窗口等一次");
-    assert_eq!(scheduler.tick(11_000).len(), 1, "槽位空出后应重试");
+    assert!(scheduler.tick(2_999).is_empty(), "重新按防抖窗口等一次");
+    assert_eq!(scheduler.tick(3_000).len(), 1, "槽位空出后应重试");
 
     // 定时任务的跳拍语义不变：额度不足这一拍就跳过，不攒到下一拍。
     let tasks = vec![task("i", "interval", Some(60))];
@@ -178,7 +178,7 @@ fn a_pending_preview_holds_auto_triggers_until_confirmed_or_dismissed() {
 
     // 预览未确认前，实时变更与定时节拍都不许自动开跑。
     scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/x".into()), 1_000);
-    assert!(scheduler.tick(6_000).is_empty(), "预览期间不能自动触发实时任务");
+    assert!(scheduler.tick(2_000).is_empty(), "预览期间不能自动触发实时任务");
     assert!(scheduler.tick(20_000).is_empty(), "预览一直未确认就一直拦住");
     assert!(scheduler.tick(0).is_empty(), "预览期间也不能触发定时任务");
 
@@ -196,7 +196,7 @@ fn a_pending_preview_holds_auto_triggers_until_confirmed_or_dismissed() {
     scheduler.clear_pending("rt");
     assert!(scheduler.tick(30_000).is_empty(), "暂不执行后不立刻补跑旧变更");
     scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/z".into()), 31_000);
-    assert_eq!(scheduler.tick(36_000).len(), 1, "关闭预览后新变更仍应触发");
+    assert_eq!(scheduler.tick(32_000).len(), 1, "关闭预览后新变更仍应触发");
 
     // 定时任务预览期间错过的节拍不补跑，释放后按下一拍走。
     scheduler.release_preview("i");
@@ -211,8 +211,8 @@ fn an_overflow_marks_the_whole_task_dirty() {
     assert!(scheduler
         .on_watcher_event("rt", WatcherEvent::Overflow, 100)
         .is_none());
-    assert!(scheduler.tick(5_099).is_empty());
-    let due = scheduler.tick(5_100);
+    assert!(scheduler.tick(1_099).is_empty());
+    let due = scheduler.tick(1_100);
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].task_id, "rt");
 }
@@ -224,9 +224,9 @@ fn a_rename_as_two_events_still_triggers_one_copy() {
     let mut scheduler = TriggerScheduler::new(&tasks, 0, REALTIME_DEBOUNCE_MS);
     scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/old.txt".into()), 0);
     scheduler.on_watcher_event("rt", WatcherEvent::Dirty("/src/new.txt".into()), 100);
-    assert!(scheduler.tick(5_099).is_empty());
-    assert_eq!(scheduler.tick(5_100).len(), 1);
-    assert!(scheduler.tick(5_101).is_empty(), "整轮只触发一次");
+    assert!(scheduler.tick(1_099).is_empty());
+    assert_eq!(scheduler.tick(1_100).len(), 1);
+    assert!(scheduler.tick(1_101).is_empty(), "整轮只触发一次");
 }
 
 #[test]

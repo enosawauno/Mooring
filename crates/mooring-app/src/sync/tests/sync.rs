@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mooring_cli::sync::CaseScan;
 use mooring_cli::{parse, SyncBackend};
 use serde_json::json;
 
@@ -24,7 +23,7 @@ use super::persist::{
     push_speed_sample, read_history, read_logs, read_progress, set_progress, timeline_event_line,
     SyncFailure, SyncHistoryEntry, SyncLogEntry, SyncProgress, SPEED_SAMPLES_MAX,
 };
-use super::precheck::save_case_exclusions;
+use super::precheck::{save_case_exclusions, CasePlan};
 use super::rc::{stats_group, CopyRequest, JobStatus, RcClient, RcError};
 use super::reachability::{probe_tcp, HostReachability};
 use super::record::{
@@ -41,6 +40,9 @@ use super::runner::{
 
 #[path = "speed.rs"]
 mod speed;
+
+#[path = "run_task_flow.rs"]
+mod run_task_flow;
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("mooring-sync-{}-{name}", std::process::id()));
@@ -562,7 +564,8 @@ fn rc_copy_request_has_the_locked_shape_and_basic_auth() {
             "_config": {
                 "DryRun": true,
                 "Transfers": 4,
-                "Checkers": 8
+                "Checkers": 4,
+                "MultiThreadStreams": 1
             },
             "_filter": { "FilterRule": ["- .DS_Store", "- **"] }
         })
@@ -865,6 +868,18 @@ fn bandwidth_rates_follow_the_window_and_resend_on_force() {
 }
 
 #[test]
+fn smb_session_limit_error_is_retryable() {
+    let error = "couldn't connect SMB: No more connections can be made to this remote computer at this time because the computer has already accepted the maximum number of connections.";
+    assert_eq!(classify_job_error(error), TaskOutcome::Retryable);
+    let status = JobStatus {
+        finished: true,
+        success: false,
+        error: error.to_string(),
+    };
+    assert_eq!(outcome_of(&status, false, SyncBackend::Smb), TaskOutcome::Retryable);
+}
+
+#[test]
 fn runner_waits_for_job_and_classifies_outcomes_and_log_lines() {
     let task = sync_task("smb", "nas.lan", 445);
     let auth = RemoteAuth {
@@ -987,20 +1002,91 @@ fn system_probe_reads_current_process_and_parses_etime() {
 }
 
 #[test]
-fn run_task_end_to_end_persists_progress_history_logs_and_timeline() {
-    let dir = scratch("run-success");
+fn run_task_ignores_failures_written_before_the_run_started() {
+    let dir = scratch("run-skip-stale-failures");
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let task = sync_task("smb", "127.0.0.1", listener.local_addr().unwrap().port());
     let log_path = dir.join("engine-log.jsonl");
     std::fs::write(
         &log_path,
-        "{\"level\":\"error\",\"msg\":\"Failed to copy: errno -1\",\"object\":\"unreadable.txt\"}\n",
+        "{\"level\":\"error\",\"msg\":\"Failed to copy: stale\",\"object\":\"stale.txt\"}\n",
     )
     .unwrap();
 
-    let (rport, records, handle) = fake_rc(3, |index, _| match index {
+    let handler_log = log_path.clone();
+    let (rport, _records, handle) = fake_rc(3, move |index, _| match index {
         0 => (200, r#"{"jobid":7}"#.to_string()),
-        1 => (200, r#"{"finished":true,"success":true,"error":""}"#.to_string()),
+        1 => {
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&handler_log)
+                .expect("追加运行期日志");
+            writeln!(
+                file,
+                "{{\"level\":\"error\",\"msg\":\"Failed to copy: fresh\",\"object\":\"fresh.txt\"}}"
+            )
+            .unwrap();
+            (200, r#"{"finished":true,"success":true,"error":""}"#.to_string())
+        }
+        _ => (
+            200,
+            r#"{"bytes":10,"totalBytes":100,"speed":2.0,"transfers":2,"totalTransfers":2,"errors":0,"checks":4,"totalChecks":8,"elapsedTime":1.0}"#.to_string(),
+        ),
+    });
+    let client = RcClient::new(rport, "pw");
+    let auth = RemoteAuth {
+        username: "u".to_string(),
+        obscured_password: "OB".to_string(),
+    };
+    let request = TaskRunRequest {
+        task: &task,
+        state_dir: &dir,
+        auth: &auth,
+        dry_run: false,
+        run_id: 8,
+        now_ms: 5000,
+        poll_interval: Duration::from_millis(1),
+        max_polls: 5,
+        engine_log: Some(&log_path),
+        max_parallel_tasks: 1,
+        conflict: &crate::sync::conflict::NO_CONFLICT,
+    };
+    let mut reach = HostReachability::new();
+    let report = run_task(&client, &request, &mut reach, &mut |_| {}).expect("任务应当完成");
+    handle.join().unwrap();
+    assert_eq!(report.status, RunStatus::Success);
+    assert_eq!(
+        report.failures.len(),
+        1,
+        "只应看到本次运行期间写入的失败：{:?}",
+        report.failures
+    );
+    assert_eq!(report.failures[0].path, "fresh.txt");
+}
+
+#[test]
+fn run_task_end_to_end_persists_progress_history_logs_and_timeline() {
+    let dir = scratch("run-success");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let task = sync_task("smb", "127.0.0.1", listener.local_addr().unwrap().port());
+    let log_path = dir.join("engine-log.jsonl");
+    let handler_log = log_path.clone();
+
+    let (rport, records, handle) = fake_rc(3, move |index, _| match index {
+        0 => (200, r#"{"jobid":7}"#.to_string()),
+        1 => {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&handler_log)
+                .expect("追加运行期日志");
+            writeln!(
+                file,
+                "{{\"level\":\"error\",\"msg\":\"Failed to copy: errno -1\",\"object\":\"unreadable.txt\"}}"
+            )
+            .unwrap();
+            (200, r#"{"finished":true,"success":true,"error":""}"#.to_string())
+        }
         _ => (
             200,
             r#"{"bytes":10,"totalBytes":100,"speed":2.0,"transfers":2,"totalTransfers":2,"errors":0,"checks":4,"totalChecks":8,"elapsedTime":1.0}"#.to_string(),
@@ -1021,6 +1107,8 @@ fn run_task_end_to_end_persists_progress_history_logs_and_timeline() {
         poll_interval: Duration::from_millis(1),
         max_polls: 5,
         engine_log: Some(&log_path),
+        max_parallel_tasks: 1,
+        conflict: &crate::sync::conflict::NO_CONFLICT,
     };
     let mut reach = HostReachability::new();
     let mut sleeps = Vec::new();
@@ -1066,221 +1154,5 @@ fn run_task_end_to_end_persists_progress_history_logs_and_timeline() {
     assert!(timeline.contains("sync: started"), "{timeline}");
     assert!(timeline.contains("sync: done"), "{timeline}");
     drop(listener);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn run_task_retries_transient_failure_then_succeeds() {
-    let dir = scratch("run-retry");
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let task = sync_task("smb", "127.0.0.1", listener.local_addr().unwrap().port());
-    let (rport, records, handle) = fake_rc(6, |index, _| match index {
-        0 => (200, r#"{"jobid":1}"#.to_string()),
-        1 => (
-            200,
-            r#"{"finished":true,"success":false,"error":"couldn't connect SMB: dial tcp 127.0.0.1:1: connect: connection refused"}"#.to_string(),
-        ),
-        2 => (200, "{}".to_string()),
-        3 => (200, r#"{"jobid":2}"#.to_string()),
-        4 => (200, r#"{"finished":true,"success":true,"error":""}"#.to_string()),
-        _ => (
-            200,
-            r#"{"bytes":5,"totalBytes":5,"transfers":1,"totalTransfers":1}"#.to_string(),
-        ),
-    });
-    let client = RcClient::new(rport, "pw");
-    let auth = RemoteAuth {
-        username: "u".to_string(),
-        obscured_password: "OB".to_string(),
-    };
-    let request = TaskRunRequest {
-        task: &task,
-        state_dir: &dir,
-        auth: &auth,
-        dry_run: false,
-        run_id: 8,
-        now_ms: 6000,
-        poll_interval: Duration::from_millis(1),
-        max_polls: 5,
-        engine_log: None,
-    };
-    let mut reach = HostReachability::new();
-    let mut sleeps = Vec::new();
-    let report = run_task(&client, &request, &mut reach, &mut |delay| sleeps.push(delay))
-        .expect("重试后应当成功");
-    assert_eq!(report.status, RunStatus::Success);
-    assert_eq!(report.attempts, 2);
-    assert_eq!(report.bytes, 5);
-    assert_eq!(sleeps, vec![Duration::from_secs(1)]);
-    handle.join().unwrap();
-    let seen = records.lock().unwrap();
-    assert_eq!(seen.len(), 6);
-    assert_eq!(seen[0].body["_group"], "job/t/8/1");
-    assert_eq!(seen[3].body["_group"], "job/t/8/2");
-    assert_eq!(seen[2].path, "/core/stats?group=job%2Ft%2F8%2F1");
-    assert_eq!(seen[5].path, "/core/stats?group=job%2Ft%2F8%2F2");
-    assert_eq!(read_history(&dir)[0].result, "success");
-    drop(listener);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn run_task_stops_on_auth_failure_as_snagged() {
-    let dir = scratch("run-auth");
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let task = sync_task("smb", "127.0.0.1", listener.local_addr().unwrap().port());
-    let (rport, records, handle) = fake_rc(3, |index, _| match index {
-        0 => (200, r#"{"jobid":9}"#.to_string()),
-        1 => (
-            200,
-            r#"{"finished":true,"success":false,"error":"couldn't connect SMB: response error: The attempted logon is invalid. This is either due to a bad username or authentication information."}"#.to_string(),
-        ),
-        _ => (200, "{}".to_string()),
-    });
-    let client = RcClient::new(rport, "pw");
-    let auth = RemoteAuth {
-        username: "u".to_string(),
-        obscured_password: "OB".to_string(),
-    };
-    let request = TaskRunRequest {
-        task: &task,
-        state_dir: &dir,
-        auth: &auth,
-        dry_run: false,
-        run_id: 9,
-        now_ms: 7000,
-        poll_interval: Duration::from_millis(1),
-        max_polls: 5,
-        engine_log: None,
-    };
-    let mut reach = HostReachability::new();
-    let mut sleeps = Vec::new();
-    let report = run_task(&client, &request, &mut reach, &mut |delay| sleeps.push(delay))
-        .expect("认证失败应当停");
-    assert_eq!(report.status, RunStatus::AuthRejected);
-    assert_eq!(report.attempts, 1);
-    assert!(sleeps.is_empty(), "认证失败不重试");
-    handle.join().unwrap();
-    assert_eq!(records.lock().unwrap().len(), 3);
-    let progress = read_progress(&dir);
-    assert_eq!(progress.get("t").unwrap().state, "snagged");
-    assert_eq!(read_history(&dir)[0].result, "snagged");
-    drop(listener);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn run_task_skips_when_target_is_unreachable() {
-    let dir = scratch("run-unreachable");
-    let closed = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let port = closed.local_addr().unwrap().port();
-    drop(closed);
-    let task = sync_task("smb", "127.0.0.1", port);
-    let (rport, records, handle) = fake_rc(0, |_, _| (200, "{}".to_string()));
-    let client = RcClient::new(rport, "pw");
-    let auth = RemoteAuth {
-        username: "u".to_string(),
-        obscured_password: "OB".to_string(),
-    };
-    let request = TaskRunRequest {
-        task: &task,
-        state_dir: &dir,
-        auth: &auth,
-        dry_run: false,
-        run_id: 10,
-        now_ms: 8000,
-        poll_interval: Duration::from_millis(1),
-        max_polls: 5,
-        engine_log: None,
-    };
-    let mut reach = HostReachability::new();
-    let mut sleeps = Vec::new();
-    let report = run_task(&client, &request, &mut reach, &mut |delay| sleeps.push(delay))
-        .expect("不可达应当跳过");
-    assert_eq!(report.status, RunStatus::SkippedUnreachable);
-    assert_eq!(report.attempts, 0);
-    assert!(sleeps.is_empty());
-    handle.join().unwrap();
-    assert!(records.lock().unwrap().is_empty());
-    assert_eq!(read_progress(&dir).get("t").unwrap().state, "skipped");
-    assert!(read_history(&dir).is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn rc_client_decodes_chunked_responses() {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let port = listener.local_addr().unwrap().port();
-    let handle = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("accept");
-        let _ = read_http_request(&mut stream);
-        let body = r#"{"ok":true}"#;
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n{}\r\n0\r\n\r\n",
-            body.len(),
-            body
-        );
-        let _ = stream.write_all(response.as_bytes());
-    });
-    let client = RcClient::new(port, "pw");
-    let value = client.version().expect("应当解出分块响应");
-    assert_eq!(value["ok"], true);
-    handle.join().unwrap();
-}
-
-#[test]
-fn run_task_applies_persisted_case_exclusions_to_the_filter_rules() {
-    let dir = scratch("run-case-exclusions");
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let task = sync_task("smb", "127.0.0.1", listener.local_addr().unwrap().port());
-    save_case_exclusions(
-        &dir,
-        "t",
-        &CaseScan {
-            collisions: vec![vec!["A.txt".into(), "a.txt".into()]],
-            skipped_dirs: Vec::new(),
-        },
-        9,
-    )
-    .unwrap();
-    let (rport, records, handle) = fake_rc(3, |index, _| match index {
-        0 => (200, r#"{"jobid":7}"#.to_string()),
-        1 => (200, r#"{"finished":true,"success":true,"error":""}"#.to_string()),
-        _ => (200, r#"{"bytes":1}"#.to_string()),
-    });
-    let client = RcClient::new(rport, "pw");
-    let auth = RemoteAuth {
-        username: "u".to_string(),
-        obscured_password: "OB".to_string(),
-    };
-    let request = TaskRunRequest {
-        task: &task,
-        state_dir: &dir,
-        auth: &auth,
-        dry_run: false,
-        run_id: 1,
-        now_ms: 5000,
-        poll_interval: Duration::from_millis(1),
-        max_polls: 5,
-        engine_log: None,
-    };
-    let mut reach = HostReachability::new();
-    run_task(&client, &request, &mut reach, &mut |_| {}).expect("任务应当完成");
-    handle.join().unwrap();
-
-    let seen = records.lock().unwrap();
-    let rules = seen[0].body["_filter"]["FilterRule"]
-        .as_array()
-        .expect("过滤规则是数组");
-    let rules: Vec<&str> = rules.iter().filter_map(|value| value.as_str()).collect();
-    assert!(rules.contains(&"- /A.txt"), "{rules:?}");
-    assert!(rules.contains(&"- /a.txt"), "{rules:?}");
-    // 冲突排除必须在树勾中之前生效，否则会被放行。
-    let conflict_at = rules.iter().position(|rule| *rule == "- /A.txt").unwrap();
-    let include_at = rules
-        .iter()
-        .position(|rule| *rule == "+ /docs/")
-        .expect("树勾中规则存在");
-    assert!(conflict_at < include_at, "{rules:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
