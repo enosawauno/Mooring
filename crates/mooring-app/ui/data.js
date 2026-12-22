@@ -150,10 +150,10 @@ const SNAPSHOT = {
     target: "WindowsShare",
     host: "192.0.2.12",
     steps: [
-      { name: "名字解析", result: "ok", detail: "192.0.2.12 → 直连地址", cost: "0 ms" },
-      { name: "端口 445", result: "ok", detail: "TCP 已连通，11 ms", cost: "11 ms" },
-      { name: "共享列表", result: "fail", detail: "服务器可达，共享列表里没有 test", cost: "68 ms" },
-      { name: "凭据", result: "skip", detail: "共享不存在时不验凭据", cost: "—" }
+      { name: "地址解析", result: "ok", detail: "192.0.2.12 → 直连地址", cost: "0 ms" },
+      { name: "端口检测", result: "ok", detail: "TCP 已连通，11 ms", cost: "11 ms" },
+      { name: "连接成功", result: "fail", detail: "服务器可达，共享列表里没有 test", cost: "68 ms" },
+      { name: "探测进程", result: "probing", detail: "后台探测持续运行中", cost: "—" }
     ],
     verdict: {
       tone: "warn",

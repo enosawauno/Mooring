@@ -170,3 +170,4 @@ CI 照样是绿的。改断言等于改验收标准，必须留下"谁改的、�
 `crates/mooring-app/tests/ui_css.rs` | 无历史记录表列宽断言，表格 auto layout | 新增 `sync_history_table_has_fixed_column_widths`：`table-layout: fixed` + `<colgroup>` 五列 38/22/16/12/12% | 用户两张截图「列间距还不统一」→「不一样」；像素实测两图表头「结果」列差 7px（auto 布局按内容分配宽度所致）；固定列宽后表头与每行、各任务之间逐列对齐
 `crates/mooring-app/src/sync/tests/speed.rs` | 无 SMB 会话预算与冲突改名执行的测试 | 新增 9 个用例锁住 copyfile 关多线程上传、每任务连接预算分摊、ignore-existing 仅按需加 flag、cutoff 先新后旧、冲突改名逐个 copyfile | 同步引擎本轮新增能力配套的测试，随第 1 片提交并由登记表背书
 `crates/mooring-app/tests/ui_css.rs`、`crates/mooring-app/src/diagnose.rs` | 五个页签含连接诊断、首步「名字解析」、`stageFromHash` 无 timeline 兜底 | 改为四页签、首步「地址解析」、老 `#/timeline` 落共享页；后端 timeline 整条链删除 | 连接诊断 tab 整页删除，四步自检融入共享详情；登记表随本片提交背书断言反转
+`crates/mooring-app/tests/ui_css.rs` | 单文件承载 52 个测试、1871 行超 size 门禁上限 | 拆为 ui_css.rs / ui_css_sync.rs / ui_css_sync2.rs 三个独立测试目标，断言逐字不变 | 本轮界面改动累加使单文件超长，按主题拆分满足规模门禁，不改变任何断言期望值

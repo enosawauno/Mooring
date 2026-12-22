@@ -1,4 +1,4 @@
-/* 主窗口：标题栏、侧栏、共享列表、详情、时间线、诊断、设置。
+/* 主窗口：标题栏、侧栏、共享列表、详情、设置。
    标题栏是自己画的，两端同形：左上角三枚自绘交通灯，右侧只放页面级入口。
    窗口本身没有系统边框（decorations(false)），所以关闭与最小化只有这一处入口，
    Windows 上也不另画一套系统风格的「— ×」——两套控制语言并排就是这个界面最响的噪点。 */
@@ -193,6 +193,10 @@
    圆与文字谁也不能在悬停时消失——铺满之后仍要读得出点的是什么。
    放在标题栏而不是列表里，还有一条硬理由：内容区每轮巡检都会整块重绘，
    按钮在内容区时会被重建，悬停态跟着丢，看上去就是一直在闪。 */
+.add-pill[hidden] {
+  display: none;
+}
+
 .add-pill {
   position: relative;
   display: inline-flex;
@@ -472,8 +476,8 @@
   padding: 20px var(--frame-x) var(--frame-bottom) var(--gutter);
 }
 
-/* 空状态页收窄：诊断还没选中共享时只有一段说明与一个按钮，铺满内容区会散成
-   一条横贯整窗的空白行。有内容的页（共享、诊断、设置、关于）一律铺满，
+/* 空状态页收窄：只有一段说明与一个按钮，铺满内容区会散成一条横贯整窗的空白行。
+   有内容的页（共享、设置、关于）一律铺满，
    卡片右边缘因此对齐在同一条线上。
    flex 是给空状态用的：那块要在剩余高度里居中，不是贴在页头下面。 */
 .page.narrow {
@@ -496,8 +500,8 @@
      全给它，列表不跟着长，分栏宽度因此是可预期的一部分。
      minmax 的下限留 0：窗口被压窄时两条轨道一起缩，不产生横向滚动。 */
   grid-template-columns: minmax(0, 392px) minmax(0, 1fr);
-  /* 行高锁在页面高度里：默认 auto 会被详情内容顶高，整页跟着滚，底部内边距被推出窗口。 */
-  grid-template-rows: minmax(0, 1fr);
+  /* 第一行留给跨两列的页头，第二行吃满剩余高度；默认 auto 会被详情内容顶高，整页跟着滚。 */
+  grid-template-rows: auto minmax(0, 1fr);
   gap: var(--gutter);
   /* 与侧栏同一套外框；左 24 是侧栏到列表的那条缝，与列表到详情同值。 */
   padding: 20px var(--frame-x) var(--frame-bottom) var(--gutter);
@@ -536,8 +540,12 @@
   max-width: 640px;
 }
 
-/* 共享页没有页头：视图名由侧栏承担，标题与说明重复一遍只是把列表推下去，
-   三张卡的顶边就对不齐。加共享的入口在标题栏右上。 */
+/* 分栏页的页头跨两列占第一行，间距交给 grid 的 gap，不再叠 margin。 */
+.page.split > .page-head {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 .list-col {
   display: flex;
   flex-direction: column;
@@ -604,26 +612,6 @@
   box-shadow: inset 0 0 0 0.5px var(--ui-track);
 }
 
-/* 三列指标：不套小卡片，只画上下两条极淡的分隔线 + 列间竖线。
-   之前每格都有自己的底色，卡片里再长三个卡片，是「套娃感」的主要来源。 */
-.metrics {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  margin: 20px 0;
-  border-top: var(--hairline) solid var(--border-subtle);
-  border-bottom: var(--hairline) solid var(--border-subtle);
-}
-
-.metric {
-  background: transparent;
-  padding: 14px 20px;
-  min-width: 0;
-}
-
-.metric + .metric {
-  border-left: var(--hairline) solid var(--border-subtle);
-}
-
 /* ── 容量同心环 ──────────────────────────────────────────────────
    外环已用、中环可用、内环总容量。环宽 11、间距 6，三圈之间留得开才分得清；
    缺口从 12 点开始顺时针走，和系统里的容量图一致。 */
@@ -631,7 +619,9 @@
   display: flex;
   align-items: center;
   gap: 20px;
-  margin-top: 14px;
+  /* 整块（环、图例、下方动作栏）比连接状态区下移一档：改这里的 margin-top，
+     .detail-actions 跟在环后面，会一起走，不需要单独给按钮加位移。 */
+  margin-top: 24px;
   /* 环与图例必须同一色：之前弧混了卡片底色做柔化、图例点用满饱和原色，
      同一个「已用」在环上偏灰、在图例里发亮，两块对不上。
      现在三个色只在这里定义一次，弧和图例都从这里取。 */
@@ -747,105 +737,6 @@
 
 .dot.r-total {
   --dot: var(--ring-total);
-}
-
-/* 三列等宽，所以中列的中心就是整块的中线。 */
-/* 三列统一左对齐：标签与数值成组，读起来像一行行数据；
-   之前中间列居中、第三列右对齐，三列三种排法，眼睛要来回找基线。 */
-.metric {
-  text-align: left;
-}
-
-.metric-k {
-  font-size: 11px;
-  letter-spacing: 0.02em;
-  color: var(--text-tertiary);
-}
-
-.metric-v {
-  margin-top: 2px;
-  font-family: var(--font-numeric);
-  font-weight: 600;
-  font-size: 22px;
-  line-height: 26px;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-.metric-v span {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-tertiary);
-  margin-left: 3px;
-}
-
-/* 迷你折线：不套卡片，只一条顶线把它和上面的指标分开。 */
-.spark-card {
-  margin-top: 4px;
-  padding: 12px 0 4px;
-  border-top: var(--hairline) solid var(--border-subtle);
-}
-
-.spark-head {
-  display: flex;
-  align-items: center;
-  font-size: 12px;
-  color: var(--text-tertiary);
-  margin-bottom: 4px;
-}
-
-.spark-avg {
-  margin-left: auto;
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-}
-
-.spark {
-  display: block;
-  width: 100%;
-  height: 56px;
-  color: var(--text-faint);
-}
-
-.spark.s-moored {
-  color: var(--accent-green);
-}
-
-.spark.s-adrift {
-  color: var(--accent-red);
-}
-
-.spark.s-hauling {
-  color: var(--accent-blue);
-}
-
-.spark.s-snagged {
-  color: var(--accent-orange);
-}
-
-.spark-line {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-
-.spark-area {
-  fill: currentColor;
-  opacity: 0.1;
-  stroke: none;
-}
-
-.spark-axis {
-  display: flex;
-  justify-content: space-between;
-  font-size: 12px;
-  color: var(--text-faint);
-  margin-top: 2px;
-  font-variant-numeric: tabular-nums;
 }
 
 /* 详情卡的动作条：五个动作同一形态——静止 32 的圆，悬停长成 100 的胶囊。
@@ -1038,53 +929,6 @@
   }
 }
 
-/* ── 时间线 ───────────────────────────────────────────────────── */
-
-.stat-row {
-  display: flex;
-  gap: 4px;
-  margin: 24px 0;
-  border-top: var(--hairline) solid var(--border-subtle);
-  border-bottom: var(--hairline) solid var(--border-subtle);
-}
-
-.stat {
-  flex: 1;
-  padding: 10px 0 12px;
-}
-
-.stat-k {
-  font-size: 11px;
-  letter-spacing: 0.02em;
-  color: var(--text-tertiary);
-}
-
-.stat-v {
-  margin-top: 2px;
-  font-family: var(--font-numeric);
-  font-weight: 600;
-  font-size: 22px;
-  line-height: 26px;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
-}
-
-.stat-v span {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-tertiary);
-  margin-left: 3px;
-}
-
-.stat-v.small {
-  font-family: var(--font-numeric);
-  font-size: 15px;
-  line-height: 26px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  letter-spacing: 0;
-}
-
 .tl {
   width: 100%;
   border-collapse: collapse;
@@ -1133,115 +977,142 @@
   text-align: right;
 }
 
-/* ── 诊断 ─────────────────────────────────────────────────────── */
-
-.doctor-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 18px 0 12px;
-}
-
-.doctor-target {
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
-
-.doctor-target b {
-  color: var(--text-primary);
-  font-weight: 500;
-  margin-left: 4px;
-}
-
-.doctor-host {
-  font-size: 12px;
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-}
-
-.doctor-bar .btn {
-  margin-left: auto;
-}
-
+/* 四步横向流程：等宽节点平铺在卡片内，不另铺一层底色。
+   图标与步骤名承担层级，状态词用浅底胶囊；连线按前一步是否通过着色，
+   走到未检那步之前是实线，之后转虚线——一眼看出流程停在哪。 */
 .steps {
+  display: flex;
+  align-items: flex-start;
   list-style: none;
   margin: 0;
   padding: 0;
+  gap: 16px;
 }
 
 .step {
-  display: grid;
-  grid-template-columns: 22px 1fr auto;
-  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  padding: 11px 2px;
-  border-bottom: 0.5px solid var(--ui-line-soft);
+  gap: 12px;
+  position: relative;
+  text-align: center;
+}
+
+.step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 22px;
+  left: calc(50% + 26px);
+  right: calc(-50% + 26px);
+  height: 2px;
+  background: var(--accent-green-edge);
+}
+
+.step.skip:not(:last-child)::after,
+.step.fail:not(:last-child)::after,
+.step.hang:not(:last-child)::after {
+  height: 0;
+  background: none;
+  border-top: 1px dashed var(--ui-line-soft);
 }
 
 .step-i {
-  width: 22px;
-  height: 22px;
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
   display: grid;
   place-items: center;
-  font-size: 12px;
-  box-shadow: inset 0 0 0 0.5px var(--ui-track);
+  font-size: 18px;
+  background: var(--surface-card);
   color: var(--text-faint);
+  position: relative;
+  z-index: 1;
 }
 
 .step.ok .step-i {
   color: var(--accent-green);
-  box-shadow: inset 0 0 0 0.5px var(--accent-green-edge);
+  background: color-mix(in srgb, var(--accent-green) 18%, var(--surface-card));
 }
 
 .step.fail .step-i {
   color: var(--accent-red);
-  box-shadow: inset 0 0 0 0.5px var(--accent-red-deep);
-}
-
-.step-t {
-  font-size: 13px;
-  color: var(--text-primary);
-}
-
-.step-d {
-  font-size: 12px;
-  color: var(--text-tertiary);
-  margin-top: 2px;
-}
-
-.step-r {
-  font-size: 12px;
-  color: var(--text-faint);
-}
-
-.step.skip .step-t,
-.step.skip .step-d {
-  color: var(--text-faint);
+  background: color-mix(in srgb, var(--accent-red) 18%, var(--surface-card));
 }
 
 .step.hang .step-i {
   color: var(--accent-orange);
-  box-shadow: inset 0 0 0 0.5px var(--accent-orange);
+  background: color-mix(in srgb, var(--accent-orange) 18%, var(--surface-card));
 }
 
-.verdict {
-  margin-top: 18px;
-  padding: 12px 14px;
-  border-radius: var(--radius-control);
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--text-secondary);
-  background: var(--ui-inset);
+.step.probing .step-i {
+  color: var(--accent-blue);
+  background: color-mix(in srgb, var(--accent-blue) 18%, var(--surface-card));
 }
 
-.verdict.warn {
-  box-shadow: inset 2px 0 0 var(--accent-orange);
+.step-spin {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  transform-origin: 50% 50%;
+  will-change: transform;
+  backface-visibility: hidden;
+  /* 与同步预览共用 add-spin 关键帧，但周期翻倍：探测是持续状态，转太快会抢注意力。 */
+  animation: add-spin 2100ms linear infinite;
 }
 
-.verdict b {
+.step-spin svg {
+  display: block;
+  width: 44px;
+  height: 44px;
+}
+
+.step-spin .add-ring-track,
+.step-spin .add-ring-arc {
+  stroke: var(--accent-blue);
+}
+
+.step-t {
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-primary);
-  font-weight: 500;
+  white-space: nowrap;
+}
+
+.step-s {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  background: var(--surface-card);
+}
+
+.step.ok .step-s {
+  color: var(--accent-green);
+  background: color-mix(in srgb, var(--accent-green) 18%, var(--surface-card));
+}
+
+.step.fail .step-s {
+  color: var(--accent-red);
+  background: color-mix(in srgb, var(--accent-red) 18%, var(--surface-card));
+}
+
+.step.hang .step-s {
+  color: var(--accent-orange);
+  background: color-mix(in srgb, var(--accent-orange) 18%, var(--surface-card));
+}
+
+.step.probing .step-s {
+  color: var(--accent-blue);
+  background: color-mix(in srgb, var(--accent-blue) 18%, var(--surface-card));
+}
+
+/* 未检步骤只淡化状态词胶囊，步骤名与其他步骤同色——四个名字是一排同一层级的信息。 */
+.step.skip .step-s {
+  color: var(--text-faint);
 }
 
 /* 设置面板的行与分组在 settings.css：那张面板已按 QV 的通用设置重排，
@@ -1391,7 +1262,6 @@
 
 /* 边角信息：坐标轴、徽标、版本号、行地址。
    地址跟标题同档时只差两像素，读起来是「名字后面拖着一串」；再降一档才分得开。 */
-.spark-axis,
 .nav-badge,
 .row-addr {
   font-size: 12px;
@@ -1405,21 +1275,12 @@
 
 /* 说明、标签与元数据 */
 .group-label,
-.metric-k,
-.stat-k,
 .events-head,
 .tl th,
 .row-state,
 .head-summary,
 .panel-foot-note,
-.spark-head,
 .detail-sub,
-.metric-v span,
-.stat-v span,
-.doctor-host,
-.step-i,
-.step-r,
-.spark-empty,
 .field span,
 .form-note,
 .add-unit,
@@ -1457,9 +1318,6 @@
 .detail-meta div,
 .event,
 .tl,
-.doctor-target,
-.step-d,
-.verdict,
 .field input {
   font-size: 13px;
 }
@@ -1467,7 +1325,6 @@
 /* 行标题与小节标题 */
 .brand,
 .row-title,
-.stat-v.small,
 .about-card h2,
 .fb-text {
   font-size: 15px;

@@ -194,9 +194,19 @@
   color: var(--text-secondary);
 }
 
+/* 固定列宽：不加 table-layout 时浏览器按每行内容分配宽度，同一个任务不同时间、
+   或不同任务之间，时刻/传输的长短都会把「结果」列推得忽宽忽窄。宽度写死在 col 上，
+   表头与每一行、两张任务截图之间才会逐列对齐。 */
 .sync-table {
   width: 100%;
+  table-layout: fixed;
 }
+
+.sync-table col:nth-child(1) { width: 38%; }
+.sync-table col:nth-child(2) { width: 22%; }
+.sync-table col:nth-child(3) { width: 16%; }
+.sync-table col:nth-child(4) { width: 12%; }
+.sync-table col:nth-child(5) { width: 12%; }
 
 .sync-table th,
 .sync-table td {
@@ -812,6 +822,7 @@
 }
 
 .sync-preview-panel {
+  position: relative;
   width: min(760px, calc(100vw - 80px));
   height: min(470px, calc(100vh - 60px));
   max-height: calc(100vh - 60px);
@@ -890,28 +901,262 @@
 .sync-preview-stats {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
+  grid-auto-rows: 66px;
   gap: 10px;
 }
 
 .sync-preview-stats > div {
-  padding: 12px;
+  height: 66px;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 8px 12px;
   border-radius: var(--radius-card);
   background: var(--surface-raised);
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   text-align: center;
-  gap: 4px;
+  gap: 2px;
   font-size: var(--text-small);
   color: var(--text-faint);
 }
 
+.sync-preview-stats > div > span {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .sync-preview-stats b {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--text-title);
+  line-height: 1.3;
   color: var(--text-primary);
   font-family: var(--font-numeric);
   font-variant-numeric: tabular-nums;
   white-space: pre;
+}
+
+.sync-preview-stats .is-warn b {
+  color: var(--accent-orange);
+}
+
+.sync-preview-stats .is-muted b {
+  color: var(--text-faint);
+}
+
+.sync-preview-warn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  background: var(--banner-warn-bg);
+  color: var(--accent-orange);
+  font-size: var(--text-small);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.sync-preview-warn svg {
+  flex: none;
+}
+
+.sync-preview-warn span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sync-preview-warn b {
+  font-family: var(--font-numeric);
+  font-weight: 500;
+  white-space: pre;
+}
+
+.sync-policy-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 4px 6px 4px 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+
+.sync-policy-caption {
+  font-size: var(--text-body);
+  color: var(--text-secondary);
+}
+
+.sync-policy-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 340px;
+  max-width: 100%;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  white-space: nowrap;
+}
+
+.sync-policy-trigger:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.sync-policy-trigger:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.sync-preview-foot {
+  margin-right: auto;
+  min-width: 0;
+  font-size: var(--text-small);
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sync-preview-foot b {
+  font-family: var(--font-numeric);
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: pre;
+}
+
+.sync-preview-foot.is-warn {
+  color: var(--accent-orange);
+}
+
+.sync-policy-popover {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 90;
+  width: 340px;
+  max-width: calc(100vw - 16px);
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  border: var(--hairline) solid var(--border-strong);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-menu);
+  text-align: left;
+}
+
+.sync-policy-popover-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.sync-policy-popover-head span {
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sync-policy-popover-sub {
+  font-size: var(--text-small);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.sync-policy-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sync-policy-option {
+  border-radius: var(--radius-control);
+}
+
+.sync-policy-option.on {
+  background: var(--surface-raised);
+}
+
+.sync-policy-option-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sync-policy-option-main:hover {
+  background: var(--surface-hover);
+}
+
+.sync-policy-option-main b {
+  display: block;
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sync-policy-option-main em {
+  display: block;
+  font-style: normal;
+  font-size: var(--text-small);
+  line-height: 1.4;
+  color: var(--text-faint);
+}
+
+.sync-policy-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 3px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: var(--hairline) solid var(--border-strong);
+}
+
+.sync-policy-option.on .sync-policy-dot {
+  border-color: var(--accent-green);
+  background: var(--accent-green);
+  box-shadow: inset 0 0 0 2.5px var(--surface-card);
+}
+
+.sync-policy-cutoff {
+  display: block;
+  margin: 0 8px 8px 28px;
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  border: var(--hairline) solid var(--border-subtle);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-small);
 }
 
 .sync-preview-note {

@@ -585,16 +585,6 @@ body.is-row-dragging {
   color: var(--accent-orange);
 }
 
-/* 没样本时不占曲线的位置：留 56 就是在说「这里以后有图」，
-   七条共享刚启动时每一屏都是这块灰底，把事件列表挤到看不见。 */
-.spark-empty {
-  height: 32px;
-  display: grid;
-  place-items: center;
-  font-size: 12px;
-  color: var(--text-faint);
-}
-
 /* ── 滚动条：深色底上默认那条亮槽太抢眼 ───────────────────────── */
 
 .panel-body::-webkit-scrollbar,

@@ -164,3 +164,72 @@
 .k-intent .event-kind {
   color: var(--text-tertiary);
 }
+
+/* 概览详情头的事件日志入口：与最近事件那枚复制键同一档图标按钮，
+   靠右对齐，不抢标题的视线。 */
+.detail-log-entry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin: -3px 0 -3px auto;
+  background: none;
+  border: 0;
+  padding: 0;
+  border-radius: var(--radius-control);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: color var(--motion-fade) var(--ease), background var(--motion-fade) var(--ease);
+}
+
+.detail-log-entry:hover {
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  color: var(--text-primary);
+}
+
+/* 概览详情里的四步自检：与最近事件同一条分区线，接在动作按钮下方。
+   固定高度并禁用伸缩：诊断结果从待诊态切到四步态时，容量环与动作栏不跟着移动。 */
+.detail-diagnose {
+  height: 150px;
+  flex: 0 0 150px;
+  box-sizing: border-box;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: var(--hairline) solid var(--border-subtle);
+}
+
+.detail-diagnose .events-head .btn {
+  font-size: 12px;
+  padding: 3px 10px;
+}
+
+/* 完整日志视图：顶部返回条 + 吃掉剩余高度的日志，和概览共用 .events/.event-log。 */
+.detail-log-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.detail-log-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  margin: -3px 0 -3px auto;
+  background: none;
+  border: 0;
+  padding: 0;
+  border-radius: var(--radius-control);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: color var(--motion-fade) var(--ease), background var(--motion-fade) var(--ease);
+}
+
+.detail-log-back:hover {
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  color: var(--text-primary);
+}

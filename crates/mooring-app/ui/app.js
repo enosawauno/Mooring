@@ -8,6 +8,10 @@ const state = {
   model: null,
   /* 详情页的逐行日志按共享缓存；切换选中或刚做过动作时重取。 */
   shareLog: null,
+  /* 详情卡切到完整事件日志的挂载 id；null 表示概览态。 */
+  detailLogId: null,
+  /* 刚切进同步页的那一轮：详情要从顶部显示，别把上次停在日志深处的滚动位置带回来。 */
+  freshSyncView: false,
   /* 指针正停在哪一枚动作按钮上（键是 act:id）。展开态由这里记着，
      不只靠 :hover —— 内容区每次重建都会换掉按钮节点，只靠 :hover 的话，
      新节点会先按收起画出来、再展开一次，看上去就是闪一下。 */
@@ -17,11 +21,8 @@ const state = {
   conflictLoading: null,
   /* 诊断结果按共享缓存：轮询每秒整体换一次模型，不留一份在这里就等于没做。 */
   doctors: {},
-  /* 时间线同一口径；加载中记一份 id，避免轮询在同一秒里重复发请求。 */
-  timeline: null,
-  timelineLoading: null,
-  /* 读失败只提示一次：状态一变就会重读，连着弹会盖住真正要看的东西。 */
-  timelineErrorId: null,
+  /* 诊断预取在途的挂载 id，避免每秒 pull 重复发请求。 */
+  doctorLoading: null,
   live: bridge.live,
   /* 与后端同一个默认：首次启动就把登录自启打开，界面在这里先按"开"画，
      真实的 plist 状态由启动时的 login_state 校正。 */
@@ -117,8 +118,8 @@ const WINDOW_STAGE =
 function stageFromHash() {
   const parts = location.hash.replace("#", "").split("/");
   const view = parts[1] || "shares";
-  // 时间线已经并进诊断页：老书签与托盘菜单里的 hash 落到诊断，不留一个空页。
-  return { stage: WINDOW_STAGE, view: view === "timeline" ? "doctor" : view };
+  // 老书签与托盘菜单里的 #/timeline 曾指向已删的诊断页，落到共享页才有高亮和诊断预取。
+  return { stage: WINDOW_STAGE, view: view === "timeline" ? "shares" : view };
 }
 
 function focusKey() {
@@ -163,6 +164,7 @@ function patchSideNav(win, model) {
   const addLabel = state.view === "sync" ? "添加同步" : "添加挂载";
   const pill = win.querySelector(".add-pill");
   if (pill) {
+    pill.hidden = state.view !== "shares" && state.view !== "sync";
     pill.setAttribute("aria-label", addLabel);
     const text = pill.querySelector(".add-pill-text");
     if (text && text.textContent !== addLabel) text.textContent = addLabel;
@@ -209,7 +211,12 @@ function patchContent(el) {
     })
     .filter(Boolean);
   section.innerHTML = viewHTML(state.view, state.model);
+  /* 刚切进同步页时跳过详情滚动恢复：上次停在历史记录深处的位置不能带进新视图。
+     其余轮照旧保留，免得每秒轮询把正在读的旧记录弹回顶部。 */
+  const freshSync = state.freshSyncView;
+  state.freshSyncView = false;
   for (const keep of keeps) {
+    if (freshSync && keep.sel === ".detail") continue;
     const node = section.querySelector(keep.sel);
     if (!node) continue;
     node.scrollTop = keep.atBottom ? node.scrollHeight : keep.top;
@@ -312,17 +319,9 @@ function signatureOf(model) {
     // sub 与 meter 不进签名：它们跟着「离下次探测还有几秒」每秒都变，
     // 放进来就等于每秒整块重建一次内容区——悬停中的按钮被换掉、动画从头再来，
     // 看上去就是一直在抖。这两个字段由 patchLive 就地改写。
-    // 延迟与探测序列只在诊断页画成读数和曲线；共享页不拿它们触发重建，
-    // 行里的延迟文字由 patchLive 就地改写。
-    rows: model.targets.map((t) =>
-      state.view === "doctor" ? [t.id, t.state, t.latency, t.series.length] : [t.id, t.state]
-    ),
+    // 行里的延迟文字由 patchLive 就地改写，不拿它触发重建。
+    rows: model.targets.map((t) => [t.id, t.state]),
     doctor: model.doctor ? model.doctor.steps.map((s) => s.result).join("") : "",
-    // 旧演示数据把时间线塞成数组；这里只认带 rows 的新形状，别让预览因为形状不对就抛错。
-    timeline:
-      model.timeline && model.timeline.rows
-        ? `${model.timeline.dropouts}/${model.timeline.recoveries}/${model.timeline.rows.length}`
-        : "",
     login: model.login,
     notify: model.notify
   });
@@ -373,16 +372,10 @@ async function pull() {
   // 否则页面上会留着一份和当前事实对不上的结论。
   const cached = state.doctors[state.selected];
   state.model.doctor = cached && cached.state === stateOf(state.selected) ? cached.view : null;
+  // 初始选中的共享由 model 直接带出、没走 selectTarget，概览四步自检会停在「正在诊断…」；
+  // 这里补一次预取，命中缓存时 ensureDoctor 自己会跳过。
+  if (state.view === "shares" && state.selected) ensureDoctor(state.selected);
 
-  // 时间线与诊断同一口径：换了共享或状态变了才重读，否则沿用上一份。
-  const timeline = state.timeline;
-  state.model.timeline =
-    timeline && timeline.id === state.selected && timeline.state === stateOf(state.selected)
-      ? timeline.view
-      : null;
-  if (state.view === "doctor" && state.selected && !state.model.timeline) {
-    loadTimeline(state.selected);
-  }
   state.model.login = state.login;
   if (!state.live) {
     state.model.notify = state.notify;
@@ -1147,9 +1140,6 @@ function demoAct(action, id) {
       });
       toast("已全部排入探测");
       break;
-    case "diagnose":
-      toast("演示模式：诊断固定在这四条");
-      break;
     case "config":
       toast("演示模式：看设置页里的路径");
       break;
@@ -1497,6 +1487,16 @@ async function dispatch(action, id) {
     await handleSyncAction(action, id);
     return;
   }
+  if (action === "detail-log") {
+    state.detailLogId = id || state.selected;
+    render();
+    return;
+  }
+  if (action === "detail-back") {
+    state.detailLogId = null;
+    render();
+    return;
+  }
   if (action === "lock-edit") {
     state.lock.editing = true;
     state.lock.error = "";
@@ -1673,14 +1673,6 @@ async function dispatch(action, id) {
         for (const target of state.model.targets) await bridge.act(target.id, "retry");
         toast("已全部排入探测");
         break;
-      case "diagnose": {
-        const forId = id || state.selected;
-        const view = await bridge.diagnose(forId);
-        state.doctors[forId] = { view, state: stateOf(forId) };
-        state.model.doctor = view;
-        render();
-        return;
-      }
       case "copy-share-log": {
         const rows = (state.shareLog && state.shareLog.id === state.selected && state.shareLog.rows) || [];
         if (!rows.length) {
@@ -2060,10 +2052,8 @@ document.addEventListener("click", (event) => {
     /* 上一个视图的详情可能停在日志深处，滚动位置不能带进新视图。 */
     const oldDetail = document.querySelector(".detail");
     if (oldDetail) oldDetail.scrollTop = 0;
-    if (state.view === "doctor" && state.live && !state.doctors[state.selected]) {
-      dispatch("diagnose", state.selected);
-    }
-    if (state.view === "doctor" && state.live) loadTimeline(state.selected);
+    /* 切进同步页时打标记：这一轮 patchContent 跳过详情滚动恢复，从顶部显示。 */
+    state.freshSyncView = state.view === "sync";
     if (state.view === "feedback" && !state.feedback.loaded) {
       loadFeedback();
       return;
@@ -2338,30 +2328,6 @@ async function loadShareLog(id) {
   }
 }
 
-/* 诊断页下半段：全机汇总加这一条共享的掉线记录。整份 jsonl 要解析一遍，
-   所以只在进页面、换共享或状态变化时读一次，不跟每秒轮询走。 */
-async function loadTimeline(id) {
-  if (!state.live || !id || state.timelineLoading === id) return;
-  state.timelineLoading = id;
-  try {
-    const view = await bridge.timeline(id, 50);
-    state.timeline = { id, view, state: stateOf(id) };
-    state.timelineErrorId = null;
-    if (state.selected === id) {
-      if (state.model) state.model.timeline = view;
-      render();
-    }
-  } catch (err) {
-    state.timeline = { id, view: null, state: stateOf(id) };
-    if (state.timelineErrorId !== id) {
-      state.timelineErrorId = id;
-      toast(String(err));
-    }
-  } finally {
-    if (state.timelineLoading === id) state.timelineLoading = null;
-  }
-}
-
 /* 1219 时读一下这台服务器现有的连接，把冲突身份显示出来。 */
 async function loadConflict(id) {
   if (!state.live || !id || state.conflictLoading === id) return;
@@ -2396,7 +2362,10 @@ function selectTarget(id) {
   if (state.stage === "panel") return;
   state.selected = id;
   state.shareLog = null;
+  state.detailLogId = null;
   loadShareLog(id);
+  // 共享页概览要画四步自检：切过来就预取，命中缓存则直接画。
+  if (state.view === "shares") ensureDoctor(id);
   if (state.model) {
     state.model.selected = id;
     const cached = state.doctors[id];
@@ -2410,6 +2379,24 @@ function stateOf(id) {
   const targets = (state.model && state.model.targets) || [];
   const hit = targets.find((x) => x.id === id);
   return hit ? hit.state : "";
+}
+
+/* 概览态的四步自检要有数据：命中「同一共享、同一状态」缓存就跳过，否则取回写缓存。
+   带 loading 标记，避免每秒 pull 在同一秒里重复发请求。 */
+async function ensureDoctor(id) {
+  if (!state.live || !id || state.doctorLoading === id) return;
+  const cached = state.doctors[id];
+  if (cached && cached.state === stateOf(id)) return;
+  state.doctorLoading = id;
+  try {
+    const view = await bridge.diagnose(id);
+    state.doctors[id] = { view, state: stateOf(id) };
+    render();
+  } catch (err) {
+    // 诊断读失败不弹提示：轮询会在状态变化时重试，连着弹会盖住真正要看的东西。
+  } finally {
+    if (state.doctorLoading === id) state.doctorLoading = null;
+  }
 }
 
 /* 面板让主窗口跳到某一页时改的是 hash，这里跟上。 */

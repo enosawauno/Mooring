@@ -1,650 +1,703 @@
 use std::path::Path;
 
 #[test]
-fn sync_detail_events_do_not_shrink_into_each_other() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/sync.css");
-    let css = std::fs::read_to_string(&path).expect("应当读到 sync.css");
-    let block = css
-        .split(".sync-detail .events")
-        .nth(1)
-        .expect("应当有同步详情事件区的覆盖规则")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
-    assert!(
-        block.contains("flex: 0 0 auto"),
-        "同步详情的多个事件块不能按剩余空间收缩，否则内容会互相压住"
-    );
-}
-
-#[test]
-fn sync_detail_has_no_certificate_or_fingerprint_buttons() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/sync-ui.js");
-    let js = std::fs::read_to_string(&path).expect("应当读到 sync-ui.js");
-    let actions = js
-        .split("detail-actions sync-actions")
-        .nth(1)
-        .expect("应当有详情页动作条")
-        .split("</div>")
-        .next()
-        .expect("动作条应当完整");
-    assert!(
-        !actions.contains("data-act=\"sync-webdav-cert\""),
-        "证书确认在向导保存预览与运行时自动弹框处理，详情页不该常驻该按钮"
-    );
-    assert!(
-        !actions.contains("data-act=\"sync-scan-keys\""),
-        "主机指纹在运行时自动弹框处理，详情页不该常驻该按钮"
-    );
-    assert!(
-        js.contains("if (task.backend === \"sftp\" && !task.host_keys_ready)"),
-        "SFTP 指纹仍应在运行时自动弹出确认"
-    );
-    assert!(
-        js.contains("syncOpenWebdavCert"),
-        "WebDAV 证书仍应在预览/运行时自动弹出确认"
-    );
-}
-
-#[test]
-fn webdav_cert_confirm_is_not_blocked_by_a_missing_san() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/sync-ui.js");
-    let js = std::fs::read_to_string(&path).expect("应当读到 sync-ui.js");
-    let overlay = js
-        .split("function syncWebdavCertOverlayHTML()")
-        .nth(1)
-        .expect("应当有证书确认弹窗")
-        .split("function syncOverlayHTML()")
-        .next()
-        .expect("弹窗函数应当完整");
-    assert!(
-        !overlay.contains("cert.host_covered === false"),
-        "无 SAN 证书照样按指纹信任，不能再因 SAN 不匹配禁用确认"
-    );
-    let confirm = overlay
-        .lines()
-        .find(|line| line.contains("sync-webdavcert-confirm"))
-        .expect("应当有确认按钮");
-    assert!(
-        !confirm.contains("uncovered"),
-        "确认按钮不应被 uncovered 禁用：{confirm}"
-    );
-}
-
-#[test]
-fn sync_form_suggests_saved_hosts_and_autofills_last_successful_port() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let bridge = std::fs::read_to_string(root.join("ui/bridge.js")).expect("应当读到 bridge.js");
-    let css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
-    assert!(bridge.contains("sync_form_history"), "前端必须能读后端表单历史");
-    assert!(js.contains("bridge.syncFormHistory()"), "打开表单时要拉取历史输入");
-    assert!(
-        js.contains("history.last_success_ports") && js.contains("portInput.value = sync.form.values.port"),
-        "选协议后要按该协议上次成功端口自动填写端口"
-    );
-    assert!(
-        js.contains("function syncSuggestItems") && js.contains("data-sync-suggest"),
-        "主机与端口输入要弹出历史建议下拉"
-    );
-    assert!(css.contains(".sync-suggest-menu"), "建议下拉要有对应样式");
-}
-
-#[test]
-fn sync_preview_shows_rule_excluded_count_and_centers_stats() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
-    assert!(
-        js.contains("按规则排除") && js.contains("preview.excluded") && js.contains("syncPreviewExcluded"),
-        "预览要显示按规则排除的文件数，且排除数必须独立异步统计，不能卡住预览结果返回"
-    );
-    let stats = css
-        .split(".sync-preview-stats > div")
-        .nth(1)
-        .expect("应当有统计卡片样式")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
-    assert!(stats.contains("align-items: center") && stats.contains("text-align: center"), "标题与数字在框内水平居中");
-    assert!(css.contains("grid-template-columns: repeat(4, 1fr)"), "四个统计卡片等宽一行");
-}
-
-#[test]
-fn rule_textareas_write_into_the_same_keys_the_draft_serializes() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    assert!(
-        js.contains("data-sync-field=\"excludeText\"") && js.contains("data-sync-field=\"includeText\""),
-        "排除/包含 textarea 的字段键必须与 draftFromSyncForm 读取的 excludeText/includeText 一致，否则输入被静默丢弃"
-    );
-    assert!(
-        !js.contains("data-sync-field=\"exclude\"") && !js.contains("data-sync-field=\"include\""),
-        "旧键名会让规则只写进 values.exclude 而保存为空白"
-    );
-}
-
-#[test]
-fn confirming_a_preview_closes_the_dialog_before_the_long_running_sync_returns() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
+fn share_empty_state_has_no_icon_and_short_text() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/views.js");
+    let js = std::fs::read_to_string(&path).expect("应当读到 views.js");
     let block = js
-        .split("if (action === \"sync-preview-confirm\")")
+        .split("function emptyBlock(model) {")
         .nth(1)
-        .expect("应当有预览确认动作")
-        .split("if (action === \"sync-confirm\")")
+        .expect("应当有共享挂载空状态")
+        .split("function panelHTML(model)")
         .next()
-        .expect("动作块应当完整");
-    let close_at = block
-        .find("sync.preview = null")
-        .expect("确认后必须关闭预览弹窗");
-    let await_at = block
-        .find("await bridge.syncConfirm")
-        .expect("应当调用 syncConfirm");
+        .expect("空状态函数应当完整");
     assert!(
-        close_at < await_at,
-        "syncConfirm 直到整轮同步结束才返回；必须先关预览弹窗再等它，否则任务已在跑、弹窗还停在旧预览"
+        !block.contains("empty-mark"),
+        "共享挂载空状态不画图标，和同步任务空状态一致：{block}"
+    );
+    assert!(
+        !block.contains("默认每 60 秒探测一次"),
+        "共享挂载空状态不再铺陈探测间隔与重连机制，说明精简为一句话：{block}"
+    );
+    assert!(
+        js.split("function emptyBlock(model) {")
+            .nth(1)
+            .expect("应当有共享挂载空状态")
+            .split("function panelHTML(model)")
+            .next()
+            .expect("空状态函数应当完整")
+            .contains("data-act=\"add-shared\""),
+        "「添加共享」按钮保留"
+    );
+    assert!(
+        !js.contains("<div class=\"empty-mark\">${ICONS.doctor}</div>"),
+        "诊断页空状态图标也删掉，与共享挂载空状态统一"
     );
 }
 
 #[test]
-fn sync_preview_loading_uses_the_qv_sensor_start_ring() {
+fn every_tab_has_a_page_head_with_a_punctuation_free_subtitle() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
-    let ring = js
-        .split("function syncPreviewRingHTML()")
-        .nth(1)
-        .expect("应当有预览环标记")
-        .split("function syncPreviewSuccessHTML()")
-        .next()
-        .expect("环标记函数应当完整");
-    for class in ["add-ring-halo", "add-ring-track", "add-ring-spin", "add-ring-arc"] {
-        assert!(ring.contains(class), "预览要复用 QV 传感器启动的环：缺 {class}");
+    let views = std::fs::read_to_string(root.join("ui/views.js")).unwrap();
+    let sync = std::fs::read_to_string(root.join("ui/sync-ui.js")).unwrap();
+    let css = std::fs::read_to_string(root.join("ui/window.css")).unwrap();
+
+    let subtitle = |h1: &str, src: &str| -> String {
+        let after = src
+            .split(&format!("<h1>{h1}</h1>"))
+            .nth(1)
+            .unwrap_or_else(|| panic!("缺少 {h1} 的标题"));
+        let inner = after.split("<p>").nth(1).expect("标题后应有副标题");
+        inner.split("</p>").next().expect("副标题应当闭合").to_string()
+    };
+
+    for (h1, expected, src) in [
+        ("共享挂载", "管理 SMB 共享的连接", views.as_str()),
+        ("同步", "本地目录与远端存储之间同步文件", sync.as_str()),
+        ("设置", "调整启动、安全与窗口偏好", views.as_str()),
+        ("关于", "版本、文件位置与许可", views.as_str()),
+    ] {
+        let actual = subtitle(h1, src);
+        assert_eq!(actual, expected, "{h1} 副标题不符");
+        assert!(
+            !actual.ends_with(['。', '.', '！', '，']),
+            "{h1} 副标题句末不要标点：{actual}"
+        );
     }
-    assert!(
-        ring.contains("cx=\"54\" cy=\"54\" r=\"37\""),
-        "环尺寸须与 QV 一致：108 视口、r=37、描边 6"
-    );
-    let overlay = js
-        .split("function syncPreviewOverlayHTML()")
-        .nth(1)
-        .expect("应当有预览弹窗渲染函数")
-        .split("function syncHostKeyOverlayHTML()")
-        .next()
-        .expect("预览渲染函数应当完整");
-    let body = overlay
-        .split("const body = error")
-        .nth(1)
-        .expect("应当有预览正文")
-        .split("sync-preview-head")
-        .next()
-        .expect("正文模板应当完整");
-    let stage_at = body.find("spinning ? ring : success").expect("环/对勾要在正文上方");
-    let stats_at = body.find("${cards}").expect("统计卡片在下");
-    assert!(stage_at < stats_at, "旋转动画在上、数据卡片在下");
-    assert!(css.contains(".sync-preview-stage .add-ring"), "预览弹窗要把环放回正常流居中");
-    assert!(js.contains("function syncPatchPreviewLive"), "预览运行中要就地刷新下方数字，避免动画重起");
-    let app = std::fs::read_to_string(root.join("ui/app.js")).expect("应当读到 app.js");
-    assert!(app.contains("syncPatchPreviewLive()"), "每秒轮询要给预览数字补实时刷新");
-    let head = overlay.split("add-head").nth(1).expect("应当有标题区");
-    assert!(head.contains("sync-preview-sub"), "精简后的说明放主标题下方当副标题");
-    assert!(!overlay.contains("以下为预览结果"), "顶部不要保留啰嗦说明段落");
-}
 
-#[test]
-fn closing_the_preview_releases_the_task_auto_trigger_hold() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let bridge = std::fs::read_to_string(root.join("ui/bridge.js")).expect("应当读到 bridge.js");
-    assert!(bridge.contains("sync_preview_dismiss"), "前端要能通知后端解除预览挂起");
-    assert!(bridge.contains("sync_preview_excluded"), "排除数要独立请求后端");
-    let cancel = js
-        .split("if (action === \"sync-preview-cancel\")")
+    let shares = views
+        .split("function sharesView(model) {")
         .nth(1)
-        .expect("应当有预览取消动作")
-        .split("if (action === \"sync-preview-confirm\")")
+        .expect("应当有共享挂载视图")
+        .split("/* 四步自检流程带")
         .next()
-        .expect("动作块应当完整");
-    assert!(cancel.contains("bridge.syncPreviewDismiss"), "关闭或暂不执行预览必须解除自动触发挂起");
-    let escape = js
-        .split("if (sync.preview) {")
-        .nth(1)
-        .expect("Esc 应当能关预览")
-        .split("if (sync.hostKey)")
-        .next()
-        .expect("Esc 分支应当完整");
-    assert!(escape.contains("syncPreviewDismiss"), "Esc 关预览也要解除挂起");
-}
-
-#[test]
-fn sync_preview_stats_roll_up_from_zero_and_the_ring_stops_when_done() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
-    assert!(js.contains("function syncPreviewResetAnim"), "每次预览要从零重播");
-    assert!(js.contains("requestAnimationFrame(syncPreviewAnimStep)"), "数据要逐帧滚动增长");
-    assert!(
-        js.contains("if (previewOnly) {") && js.contains("syncPreviewResetAnim(taskId)"),
-        "重新预览要先弹出加载态并从零开始，不能等结果出来才显示静态数字"
+        .expect("共享挂载视图应当完整");
+    assert_eq!(
+        shares.matches("page-head").count(),
+        2,
+        "共享挂载空状态与有数据状态都要有页头"
     );
-    let loading_block = js
-        .split("if (previewOnly) {")
+    let sync_view = sync
+        .split("function syncView(model) {")
         .nth(1)
-        .expect("应当有预览加载态入口")
-        .split("sync.busy = true;")
+        .expect("应当有同步视图")
+        .split("function syncTreeKey")
         .next()
-        .expect("预览加载分支应当完整");
-    assert!(loading_block.contains("loading: true"), "重新预览开始时弹窗为加载态");
-    let success = js
-        .split("function syncPreviewSuccessHTML()")
-        .nth(1)
-        .expect("预览成功要有 QV 成功标记")
-        .split("</div>`")
-        .next()
-        .expect("成功标记应当完整");
-    assert!(
-        success.contains("viewBox=\"0 0 52 52\"")
-            && success.contains("M 14 27 L 22 35 L 38 18")
-            && success.contains("r=\"26\""),
-        "成功态必须与 QV SuccessMark 同形：52 绿盘、对勾路径 M 14 27 L 22 35 L 38 18"
-    );
-    assert!(js.contains("spinning ? ring : success"), "数据还在滚动时保持旋转环，滚完才换成功对勾");
-    assert!(
-        js.contains("stage.outerHTML = syncPreviewSuccessHTML()"),
-        "切对勾只就地换图标，不能整窗 render 造成闪动"
+        .expect("同步视图应当完整");
+    assert_eq!(
+        sync_view.matches("page-head").count(),
+        2,
+        "同步空状态与有数据状态都要有页头"
     );
     assert!(
-        js.contains("function syncPreviewPad") && js.contains("\"\\u2007\""),
-        "数值要按等宽 figure space 补位，滚动时宽度不能变"
-    );
-    let b_rule = css
-        .split(".sync-preview-stats b")
-        .nth(1)
-        .expect("应当有统计数值样式")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
-    assert!(
-        b_rule.contains("tabular-nums") && b_rule.contains("white-space: pre"),
-        "数值要用等宽数字并保留补位空格，防止横向抖动"
+        !views.contains("异常状态排查") && !views.contains("连不上时先分清停在哪一步"),
+        "诊断页删除后副标题不应残留"
     );
     assert!(
-        js.contains("const allSettled = !preview.loading && !!preview.report && excludedReady && !moving")
-            && js.contains("preview.settled = true"),
-        "对勾必须等预览结束、排除数落定且数字停止增长后才出现"
+        !views.contains("开机自启与启动密码"),
+        "设置副标题不再按平台分两句"
     );
-    let tick = css
-        .split(".sync-preview-tick-line")
-        .nth(1)
-        .expect("应当有对勾线条样式")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
     assert!(
-        tick.contains("stroke-width: 4.2") && tick.contains("stroke-linecap: round"),
-        "对勾线宽 4.2、圆头圆角，与 QV 一致"
+        css.contains("grid-template-rows: auto minmax(0, 1fr)")
+            && css.contains(".page.split > .page-head")
+            && css.contains("grid-column: 1 / -1"),
+        "分栏页页头要跨两列占第一行，不能挤掉列表与详情两列"
     );
 }
 
 #[test]
-fn sync_preview_stage_keeps_fixed_height_when_switching_icon() {
+fn share_empty_state_has_no_config_button() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
-    let stage = css
-        .split(".sync-preview-stage {")
+    let js = std::fs::read_to_string(root.join("ui/views.js")).unwrap();
+    let block = js
+        .split("function emptyBlock(model) {")
         .nth(1)
-        .expect("应当有预览图标舞台样式")
-        .split('}')
+        .expect("应当有共享挂载空状态")
+        .split("function panelHTML(model)")
         .next()
-        .expect("规则应当完整");
+        .expect("空状态函数应当完整");
     assert!(
-        stage.contains("height: 108px") && stage.contains("box-sizing: border-box") && !stage.contains("min-height"),
-        "环与成功对勾切换时舞台高度必须固定，否则下方统计卡片会被顶起跳动：{stage}"
+        !block.contains("data-act=\"config\""),
+        "空状态只留「添加共享」，不引导用户手改配置目录：{block}"
+    );
+    assert!(
+        block.contains("data-act=\"add-shared\""),
+        "「添加共享」按钮保留"
+    );
+    assert!(
+        js.contains("data-act=\"config\""),
+        "设置页/关于页的「打开目录」入口不受影响"
     );
 }
 
 #[test]
-fn preview_success_mark_matches_the_ring_size_and_halo_fades_inside_its_box() {
+fn titlebar_add_button_only_on_shares_and_sync_tabs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let sync_css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
-    let ui_css = std::fs::read_to_string(root.join("ui/ui.css")).expect("应当读到 ui.css");
-    let tick = sync_css
-        .split(".sync-preview-tick {")
+    let views = std::fs::read_to_string(root.join("ui/views.js")).unwrap();
+    let app = std::fs::read_to_string(root.join("ui/app.js")).unwrap();
+
+    let header = views
+        .split("const addLabel = current === \"sync\"")
         .nth(1)
-        .expect("应当有成功标记尺寸规则")
-        .split('}')
+        .expect("标题栏应有添加按钮标签逻辑")
+        .split("</header>")
         .next()
-        .expect("规则应当完整");
+        .expect("标题栏模板应当完整");
     assert!(
-        tick.contains("width: 80px") && tick.contains("height: 80px"),
-        "成功对勾圆盘必须与旋转环外径一致（r=37、描边 6 → 80px）：{tick}"
-    );
-    let halo = ui_css
-        .split(".add-ring-halo {")
-        .nth(1)
-        .expect("应当有光晕规则")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
-    assert!(
-        halo.contains("circle closest-side"),
-        "光晕渐变半径须为 closest-side，否则 96px 盒子边缘仍有透明度、被圆角裁出硬边"
+        header.contains("current === \"shares\" || current === \"sync\"") && header.contains("addHidden"),
+        "添加按钮在诊断/设置/关于带 hidden，切 tab 时由 patchSideNav 就地切换：{header}"
     );
     assert!(
-        !halo.contains("transparent 100%"),
-        "终点须用同色相 0% 混合，避免向 transparent 黑插值产生灰边"
+        app.contains("pill.hidden = state.view !== \"shares\" && state.view !== \"sync\""),
+        "切 tab 时按视图就地显示或隐藏按钮，切到诊断/设置/关于就藏起来"
+    );
+    let css = std::fs::read_to_string(root.join("ui/window.css")).unwrap();
+    assert!(
+        css.contains(".add-pill[hidden]") && css.contains("display: none"),
+        "hidden 属性要压过 .add-pill 的 inline-flex，否则按钮藏不掉"
+    );
+    assert!(
+        app.contains("state.view === \"sync\""),
+        "同步 tab 下按钮走新建同步任务，不再打开添加共享"
     );
 }
 
 #[test]
-fn ring_rotation_runs_on_a_composited_box_not_the_inner_group() {
+fn doctor_tab_is_gone_but_shared_detail_steps_remain() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let views = std::fs::read_to_string(root.join("ui/views.js")).expect("应当读到 views.js");
-    let css = std::fs::read_to_string(root.join("ui/ui.css")).expect("应当读到 ui.css");
+    let views = std::fs::read_to_string(root.join("ui/views.js")).unwrap();
+    let app = std::fs::read_to_string(root.join("ui/app.js")).unwrap();
+    let bridge = std::fs::read_to_string(root.join("ui/bridge.js")).unwrap();
+
+    // 侧栏没有「连接诊断」入口，路由表也不再指向独立诊断页。
+    let nav = views
+        .split("const nav = [")
+        .nth(1)
+        .expect("应有侧栏导航")
+        .split("];")
+        .next()
+        .expect("导航数组应当完整");
     assert!(
-        js.contains("<div class=\"add-ring-spin\">") && views.contains("<div class=\"add-ring-spin\">"),
-        "旋转必须放在包住 svg 的普通 HTML 盒子上，由合成层做变换；转在 svg 内部的 g 上每帧重画矢量，看着会抖"
+        !nav.contains("\"doctor\"") && !nav.contains("连接诊断"),
+        "侧栏须删掉连接诊断 tab：{nav}"
+    );
+    assert_eq!(
+        nav.matches("[\"").count(),
+        4,
+        "侧栏只留共享挂载、同步任务、设置、关于四项：{nav}"
+    );
+    let routes = views
+        .split("const render = {")
+        .nth(1)
+        .expect("应有内容区路由表")
+        .split("}[view]")
+        .next()
+        .expect("路由表应当完整");
+    assert!(
+        !routes.contains("doctor: doctorView"),
+        "内容区路由须删掉诊断页：{routes}"
     );
     assert!(
-        !js.contains("<g class=\"add-ring-spin\">") && !views.contains("<g class=\"add-ring-spin\">"),
-        "不能把动画放回 svg 内部的 g"
+        !views.contains("function doctorView(model)"),
+        "独立诊断页视图须整段删除"
     );
+    assert!(
+        !app.contains("state.view === \"doctor\""),
+        "交互层不再有诊断页分支"
+    );
+    assert!(
+        !app.contains("doctorTargetPopover") && !app.contains("doctor-target-pick"),
+        "诊断页的挂载切换浮层须一并删除"
+    );
+
+    // 共享详情里的四步自检仍靠这条链路，不能跟着 tab 一起删。
+    assert!(views.contains("function stepsHTML(d)"), "四步自检共用函数须保留");
+    assert!(app.contains("ensureDoctor(id)"), "共享详情的诊断预取须保留");
+    assert!(bridge.contains("async diagnose(id)"), "诊断桥接须保留");
+}
+
+#[test]
+fn shared_steps_band_keeps_its_compact_style() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let views = std::fs::read_to_string(root.join("ui/views.js")).unwrap();
+    let css = std::fs::read_to_string(root.join("ui/window.css")).unwrap();
+
+    // 四步流程抽成共用函数，供共享详情概览复用。
+    let steps_fn = views
+        .split("function stepsHTML(d) {")
+        .nth(1)
+        .expect("应有共用的四步流程函数")
+        .split("\n}")
+        .next()
+        .expect("四步函数应当完整");
+    assert!(
+        steps_fn.contains("step-s") && steps_fn.contains("stepState"),
+        "四步节点用 result 映射状态词，抽成共用函数：{steps_fn}"
+    );
+
+    let step_i = css
+        .split(".step-i {")
+        .nth(1)
+        .expect("应有步骤图标样式")
+        .split("}")
+        .next()
+        .expect("步骤图标样式应当完整");
+    assert!(
+        step_i.contains("width: 44px") && step_i.contains("font-size: 18px"),
+        "步骤图标保持 44px / 18px：{step_i}"
+    );
+    assert!(
+        !step_i.contains("box-shadow"),
+        "步骤图标不加圆环描边：{step_i}"
+    );
+    assert!(
+        !css.contains(".step-i,\n"),
+        "档位段不得把步骤图标字号覆盖回 12px：{css}"
+    );
+
+    let steps_band = css
+        .split(".steps {")
+        .nth(1)
+        .expect("应有流程带样式")
+        .split("}")
+        .next()
+        .expect("流程带样式应当完整");
+    assert!(
+        !steps_band.contains("background")
+            && !steps_band.contains("border-radius"),
+        "四步流程带不加深色底色，不拆成四个卡片：{steps_band}"
+    );
+    let step_node = css
+        .split(".step {")
+        .nth(1)
+        .expect("应有步骤节点样式")
+        .split("}")
+        .next()
+        .expect("步骤节点样式应当完整");
+    assert!(
+        !step_node.contains("background")
+            && !step_node.contains("padding"),
+        "单个步骤节点不自带背景或内边距：{step_node}"
+    );
+
+    let step_t = css
+        .split(".step-t {")
+        .nth(1)
+        .expect("应有步骤名样式")
+        .split("}")
+        .next()
+        .expect("步骤名样式应当完整");
+    assert!(
+        step_t.contains("font-size: 13px") && step_t.contains("font-weight: 600"),
+        "步骤名 13px / 600：{step_t}"
+    );
+
+    let step_s = css
+        .split(".step-s {")
+        .nth(1)
+        .expect("应有状态词样式")
+        .split("}")
+        .next()
+        .expect("状态词样式应当完整");
+    assert!(
+        step_s.contains("border-radius: 999px")
+            && step_s.contains("padding: 3px 10px")
+            && step_s.contains("font-size: 11px"),
+        "状态词做浅底胶囊 11px：{step_s}"
+    );
+
+    let connector = css
+        .split(".step:not(:last-child)::after {")
+        .nth(1)
+        .expect("应有流程连线样式")
+        .split("}")
+        .next()
+        .expect("流程连线样式应当完整");
+    assert!(
+        connector.contains("height: 2px") && connector.contains("accent-green-edge"),
+        "流程连线 2px 且用强调色：{connector}"
+    );
+}
+
+#[test]
+fn share_detail_has_diagnosis_and_log_icon_that_switches_to_full_log() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let views = std::fs::read_to_string(root.join("ui/views.js")).unwrap();
+    let app = std::fs::read_to_string(root.join("ui/app.js")).unwrap();
+
+    // 四步自检抽成共用函数，诊断页与详情页画同一套流程带。
+    assert!(
+        views.contains("function stepsHTML(d)"),
+        "四步自检须抽成共用函数供详情页复用：{views}"
+    );
+
+    // 概览态详情：删掉最近事件区块，加日志入口 icon 与四步自检。
+    let detail = views
+        .split("function detailHTML(t, model) {")
+        .nth(1)
+        .expect("应有详情视图")
+        .split("/* 点详情头的日志 icon")
+        .next()
+        .expect("详情视图应当完整");
+    assert!(
+        detail.contains("data-act=\"detail-log\"") && detail.contains("stepsHTML(model.doctor)"),
+        "概览详情须有日志入口 icon 与四步自检：{detail}"
+    );
+    assert!(
+        !detail.contains("class=\"events\"") && !detail.contains("copy-share-log"),
+        "概览详情须删掉最近事件区块：{detail}"
+    );
+
+    // 点 icon 后整卡切换为完整事件日志视图，带返回按钮。
+    assert!(
+        views.contains("function detailLogHTML(t, model)")
+            && views.contains("data-act=\"detail-back\""),
+        "须有完整日志视图与返回按钮：{views}"
+    );
+    let shares = views
+        .split("function sharesView(model) {")
+        .nth(1)
+        .expect("应有共享视图")
+        .split("/* 时间线只存")
+        .next()
+        .expect("共享视图应当完整");
+    assert!(
+        shares.contains("state.detailLogId === t.id"),
+        "详情区按日志态切换视图：{shares}"
+    );
+
+    // 交互层：日志态标记、两个动作、切挂载时复位。
+    assert!(
+        app.contains("detailLogId: null"),
+        "须有日志态标记：{app}"
+    );
+    assert!(
+        app.contains("action === \"detail-log\"") && app.contains("action === \"detail-back\""),
+        "须有进入/退出日志视图两个动作：{app}"
+    );
+    let select_fn = app
+        .split("function selectTarget(id) {")
+        .nth(1)
+        .expect("应有 selectTarget")
+        .split("\n}")
+        .next()
+        .expect("selectTarget 应当完整");
+    assert!(
+        select_fn.contains("state.detailLogId = null"),
+        "切换挂载须复位日志态：{select_fn}"
+    );
+
+    // 概览态四步自检要有数据：选中挂载时预取诊断。
+    assert!(
+        app.contains("function ensureDoctor") && select_fn.contains("ensureDoctor(id)"),
+        "选中挂载须预取诊断，否则概览四步自检是空壳：{app}"
+    );
+}
+
+#[test]
+fn detail_log_back_uses_a_back_arrow_icon() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let views = std::fs::read_to_string(root.join("ui/views.js")).unwrap();
+
+    let log_view = views
+        .split("function detailLogHTML(t, model) {")
+        .nth(1)
+        .expect("应有完整日志视图")
+        .split("\n}")
+        .next()
+        .expect("日志视图应当完整");
+
+    // 返回按钮用明确的返回箭头图标（位置由另一条测试锁住）。
+    let back_btn = log_view
+        .split("<button class=\"detail-log-back\"")
+        .nth(1)
+        .expect("应有返回按钮")
+        .split("</button>")
+        .next()
+        .expect("返回按钮应当完整");
+    assert!(
+        back_btn.contains("ICONS.back"),
+        "返回按钮须用返回箭头图标：{back_btn}"
+    );
+    assert!(
+        !back_btn.contains("ICONS.log"),
+        "返回按钮不再复用列表图标：{back_btn}"
+    );
+
+    // ICONS.back 是左向箭头，不是列表：含横线与左折角。
+    let back_icon = views
+        .split("  back: '")
+        .nth(1)
+        .expect("应有 back 图标")
+        .split("',")
+        .next()
+        .expect("back 图标应当完整");
+    assert!(
+        back_icon.contains("stroke-linecap=\"round\"") && back_icon.contains("stroke-linejoin=\"round\""),
+        "返回箭头须是描边圆角箭头：{back_icon}"
+    );
+}
+
+#[test]
+fn detail_diagnose_comes_before_capacity_and_actions() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let views = std::fs::read_to_string(root.join("ui/views.js")).unwrap();
+
+    let detail = views
+        .split("function detailHTML(t, model) {")
+        .nth(1)
+        .expect("应有详情视图")
+        .split("/* 点详情头的日志 icon")
+        .next()
+        .expect("详情视图应当完整");
+
+    let diagnose = detail.find("class=\"detail-diagnose\"").expect("应有四步自检区");
+    let ring = detail.find("${ringHTML(t)}").expect("应有容量环");
+    let actions = detail.find("class=\"detail-actions\"").expect("应有动作栏");
+    assert!(
+        diagnose < ring && diagnose < actions,
+        "四步自检须排在容量环与动作栏之上：{detail}"
+    );
+}
+
+#[test]
+fn detail_capacity_block_sits_lower() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let css = std::fs::read_to_string(root.join("ui/window.css")).unwrap();
+
+    let ring = css
+        .split(".ring-block {")
+        .nth(1)
+        .expect("应有容量环样式")
+        .split("}")
+        .next()
+        .expect("容量环样式应当完整");
+    assert!(
+        ring.contains("margin-top: 24px"),
+        "容量环整块（含图例与下方动作栏）须比原来下移 10px：{ring}"
+    );
+}
+
+#[test]
+fn detail_log_back_sits_at_the_log_entry_place_on_the_right() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let views = std::fs::read_to_string(root.join("ui/views.js")).unwrap();
+    let css = std::fs::read_to_string(root.join("ui/events.css")).unwrap();
+
+    let log_view = views
+        .split("function detailLogHTML(t, model) {")
+        .nth(1)
+        .expect("应有完整日志视图")
+        .split("\n}")
+        .next()
+        .expect("日志视图应当完整");
+
+    // 返回按钮排在标题块之后，和概览态日志入口同一位置（标题右侧）。
+    let title_end = log_view.find("<div class=\"detail-title\">").expect("应有标题");
+    let back_btn = log_view.find("<button class=\"detail-log-back\"").expect("应有返回按钮");
+    assert!(
+        title_end < back_btn,
+        "返回按钮须排在标题之后（右侧），不再在标题左侧：{log_view}"
+    );
+
+    let back_css = css
+        .split(".detail-log-back {")
+        .nth(1)
+        .expect("应有返回按钮样式")
+        .split("}")
+        .next()
+        .expect("返回按钮样式应当完整");
+    assert!(
+        back_css.contains("margin: -3px 0 -3px auto"),
+        "返回按钮须用 auto 右边距贴到标题右侧，和日志入口同一位置：{back_css}"
+    );
+}
+
+#[test]
+fn pull_prefetches_doctor_for_the_initially_selected_share() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let app = std::fs::read_to_string(root.join("ui/app.js")).unwrap();
+
+    let pull = app
+        .split("async function pull() {")
+        .nth(1)
+        .expect("应有 pull")
+        .split("\n}")
+        .next()
+        .expect("pull 应当完整");
+
+    // 首次进共享页时 selected 由 model 直接赋值，绕过 selectTarget；
+    // pull 必须补一次预取，否则概览四步自检永远停在「正在诊断…」。
+    assert!(
+        pull.contains("state.view === \"shares\"") && pull.contains("ensureDoctor(state.selected)"),
+        "pull 须为初始选中的共享预取诊断：{pull}"
+    );
+}
+
+#[test]
+fn skipped_step_name_uses_the_same_text_color_as_other_steps() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let css = std::fs::read_to_string(root.join("ui/window.css")).unwrap();
+
+    let step_t = css
+        .split(".step-t {")
+        .nth(1)
+        .expect("应有步骤名样式")
+        .split("}")
+        .next()
+        .expect("步骤名样式应当完整");
+    assert!(
+        step_t.contains("color: var(--text-primary)"),
+        "所有步骤名统一用主文字色：{step_t}"
+    );
+
+    // 未检步骤不再把名字淡化：skip 规则只管状态词胶囊，不管步骤名。
+    assert!(
+        !css.contains(".step.skip .step-t"),
+        "未检步骤名不得淡于其他步骤，须删掉 skip 对 .step-t 的淡化：{css}"
+    );
+    assert!(
+        css.contains(".step.skip .step-s"),
+        "状态词胶囊的未检淡化须保留：{css}"
+    );
+}
+
+#[test]
+fn detail_overview_diagnose_section_has_no_rediagnose_button() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let views = std::fs::read_to_string(root.join("ui/views.js")).unwrap();
+
+    let detail = views
+        .split("function detailHTML(t, model) {")
+        .nth(1)
+        .expect("应有详情视图")
+        .split("/* 点详情头的日志 icon")
+        .next()
+        .expect("详情视图应当完整");
+    assert!(
+        !detail.contains("重新诊断") && !detail.contains("data-act=\"diagnose\""),
+        "概览详情的四步自检区须删掉重新诊断按钮：{detail}"
+    );
+}
+
+#[test]
+fn detail_overview_section_title_is_connection_status() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let views = std::fs::read_to_string(root.join("ui/views.js")).unwrap();
+
+    let detail = views
+        .split("function detailHTML(t, model) {")
+        .nth(1)
+        .expect("应有详情视图")
+        .split("/* 点详情头的日志 icon")
+        .next()
+        .expect("详情视图应当完整");
+    assert!(
+        detail.contains(">连接状态<") && !detail.contains(">四步自检<"),
+        "详情概览分区标题须为「连接状态」：{detail}"
+    );
+}
+
+#[test]
+fn diagnostic_step_labels_and_probe_spinner_use_the_sync_preview_motion() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let views = std::fs::read_to_string(root.join("ui/views.js")).unwrap();
+    let css = std::fs::read_to_string(root.join("ui/window.css")).unwrap();
+
+    let steps = views
+        .split("function stepsHTML(d) {")
+        .nth(1)
+        .expect("应有四步流程函数")
+        .split("\n}")
+        .next()
+        .expect("函数应当完整");
+    assert!(
+        steps.contains("probing: \"探测中\"") && steps.contains("step-spin"),
+        "探测进程须显示蓝色探测中并画旋转图标：{steps}"
+    );
+
+    let probing = css
+        .split(".step.probing .step-s {")
+        .nth(1)
+        .expect("应有探测中状态样式")
+        .split("}")
+        .next()
+        .expect("样式应当完整");
+    assert!(
+        probing.contains("var(--accent-blue)"),
+        "探测中状态词须用蓝色：{probing}"
+    );
+
     let spin = css
-        .split(".add-ring-spin {")
+        .split(".step-spin {")
         .nth(1)
-        .expect("应当有旋转规则")
-        .split('}')
+        .expect("应有探测旋转样式")
+        .split("}")
         .next()
-        .expect("规则应当完整");
+        .expect("样式应当完整");
     assert!(
-        spin.contains("will-change: transform")
-            && spin.contains("transform-origin: 50% 50%")
-            && spin.contains("width: 108px")
-            && spin.contains("height: 108px"),
-        "旋转层要固定 108 尺寸、提升为合成层并绕自身中心旋转：{spin}"
-    );
-    assert!(!spin.contains("transform-box"), "HTML 旋转层不需要 view-box 参照");
-}
-
-#[test]
-fn step_one_next_button_checks_connectivity_before_advancing() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let bridge = std::fs::read_to_string(root.join("ui/bridge.js")).expect("应当读到 bridge.js");
-    let main = std::fs::read_to_string(root.join("src/main.rs")).expect("应当读到 main.rs");
-    let commands = std::fs::read_to_string(root.join("src/commands.rs")).expect("应当读到 commands.rs");
-    assert!(js.contains("检测连通性并继续"), "第一步按钮文案要改为「检测连通性并继续」");
-    assert!(js.contains("正在检测…"), "检测期间按钮要显示进行中");
-    assert!(bridge.contains("sync_check_connection") && bridge.contains("syncCheckConnection"), "前端要能调用连通性检测命令");
-    assert!(commands.contains("sync_check_connection") && main.contains("commands::sync_check_connection"), "后端要注册连通性检测命令");
-    let next = js
-        .split("if (action === \"sync-form-next\")")
-        .nth(1)
-        .expect("应当有下一步动作")
-        .split("if (action === \"sync-form-prev\")")
-        .next()
-        .expect("动作块应当完整");
-    assert!(next.contains("if (step === 1)") && next.contains("syncCheckConnectionStep()"), "第一步点下一步必须先走连通性检测");
-    let helper = js
-        .split("async function syncCheckConnectionStep(allowCertPrompt)")
-        .nth(1)
-        .expect("应当有连通性检测流程")
-        .split("async function syncFinishWebdavCertRetry")
-        .next()
-        .expect("检测流程函数应当完整");
-    assert!(helper.contains("bridge.syncCheckConnection(draft)"), "检测要调用后端");
-    assert!(helper.contains("current.step = 2"), "检测通过才进入下一步");
-    assert!(helper.contains("current.error = message"), "检测失败要停在第一步显示原因");
-    let failed_branch = helper
-        .split("} catch (checkErr)")
-        .nth(1)
-        .expect("应当有失败分支")
-        .split("current.error = message")
-        .next()
-        .expect("失败分支应当完整");
-    assert!(!failed_branch.contains("step = 2"), "检测失败绝不能进入下一步");
-    assert!(js.contains("retry.type === \"check\""), "WebDAV 证书确认后要重跑连通性检测");
-}
-
-#[test]
-fn sync_form_body_reserves_the_scrollbar_so_textarea_resize_does_not_shift_layout() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
-    let body = css
-        .split(".sync-form-body {")
-        .nth(1)
-        .expect("应当有表单内容区样式")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
-    assert!(
-        body.contains("overflow-y: scroll") && body.contains("overflow-x: hidden"),
-        "表单内容区必须常驻滚动槽，拖高文本框出现滚动条时不能挤窄内容：{body}"
-    );
-    assert!(
-        body.contains("padding: 0 15px 14px 24px"),
-        "右侧内边距要扣掉 9px 滚动条宽度，保持内容左右对称：{body}"
+        spin.contains("animation: add-spin 2100ms linear infinite")
+            && spin.contains("will-change: transform"),
+        "探测图标须复用预览的合成层旋转动画，周期翻倍到 2100ms（速度减半）：{spin}"
     );
 }
 
 #[test]
-fn interval_field_is_only_shown_when_trigger_is_interval() {
+fn old_timeline_hash_lands_on_shares() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
-    let step = js
-        .split("const stepThree =")
+    let app = std::fs::read_to_string(root.join("ui/app.js")).unwrap();
+    let stage = app
+        .split("function stageFromHash() {")
         .nth(1)
-        .expect("应当有第三步表单")
-        .split("const stepFour =")
+        .expect("应有 hash 路由函数")
+        .split("\n}")
         .next()
-        .expect("第三步表单应当完整");
-    let row = step
-        .split("<div class=\"sync-field\" data-sync-field-row=\"interval\"")
-        .nth(1)
-        .expect("定时间隔字段要带可切换显示的行标记")
-        .split("</div>")
-        .next()
-        .expect("字段行应当完整");
+        .expect("函数应当完整");
     assert!(
-        row.contains("${v.trigger === \"interval\" ? \"\" : \"hidden\"}"),
-        "定时间隔字段只在触发方式为定时时渲染，手动与实时下整行隐藏：{row}"
-    );
-    let option = js
-        .split("if (field === \"trigger\")")
-        .nth(1)
-        .expect("触发方式切换要处理联动")
-        .split("if (field === \"backend\")")
-        .next()
-        .expect("联动分支应当完整");
-    assert!(
-        option.contains("[data-sync-field-row='interval']")
-            && option.contains("hidden = sync.form.values.trigger !== \"interval\""),
-        "切换触发方式时要就地切换定时间隔字段行的 hidden：{option}"
-    );
-    assert!(
-        css.contains(".sync-field[hidden]"),
-        ".sync-field 声明了 display:flex，必须显式让 hidden 生效，否则隐藏不了"
+        stage.contains("view === \"timeline\" ? \"shares\" : view"),
+        "老书签 #/timeline 须落到共享页，否则侧栏不高亮且诊断不预取：{stage}"
     );
 }
 
 #[test]
-fn sync_form_has_no_max_parallel_tasks_field() {
+fn orphan_diagnose_actions_timeline_bridge_and_stale_css_are_gone() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let step = js
-        .split("const stepThree =")
-        .nth(1)
-        .expect("应当有第三步表单")
-        .split("const stepFour =")
-        .next()
-        .expect("第三步表单应当完整");
+    let app = std::fs::read_to_string(root.join("ui/app.js")).unwrap();
+    let bridge = std::fs::read_to_string(root.join("ui/bridge.js")).unwrap();
+    let css = std::fs::read_to_string(root.join("ui/ui.css")).unwrap();
+
     assert!(
-        !step.contains("max_parallel_tasks") && !step.contains("同时任务数"),
-        "策略与调度里不再渲染「同时任务数」字段：{step}"
+        !app.contains("case \"diagnose\""),
+        "诊断 tab 已删，派发里的 diagnose 分支是孤儿，须清掉"
     );
     assert!(
-        js.contains("max_parallel_tasks: num(v.max_parallel_tasks)"),
-        "删除字段后保存草稿仍要沿用默认并发数，不能让保存链路失效"
+        !bridge.contains("async timeline("),
+        "时间线页已删，桥接层的 timeline 方法无调用者，须清掉"
+    );
+    assert!(
+        !css.contains(".spark-empty"),
+        "诊断页折线已删，spark-empty 样式无引用，须清掉"
+    );
+
+    let state = app
+        .split("const state = {")
+        .nth(1)
+        .expect("应有 state 定义")
+        .split("\n};")
+        .next()
+        .expect("state 应当完整");
+    assert!(
+        state.contains("doctorLoading: null"),
+        "doctorLoading 须在 state 里显式声明，不能靠运行时动态挂属性：{state}"
     );
 }
 
 #[test]
-fn sync_task_cards_have_no_bottom_meter_line() {
+fn switching_into_sync_tab_shows_detail_from_the_top() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let views = std::fs::read_to_string(root.join("ui/views.js")).expect("应当读到 views.js");
-    let sync = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let row = views
-        .split("function rowHTML(t, card = false, grip = false)")
-        .nth(1)
-        .expect("应当有卡片行渲染函数")
-        .split("function meterSegments")
-        .next()
-        .expect("卡片行渲染函数应当完整");
-    let meter_line = row
-        .lines()
-        .find(|line| line.contains("class=\"meter\""))
-        .expect("挂载卡片仍要保留底部容量/计时条");
-    assert!(
-        meter_line.contains("t.sync") && meter_line.contains("\"\""),
-        "同步任务卡片不渲染底部横线（那是挂载探测的计时器）：{meter_line}"
-    );
-    let sync_row = sync
-        .split("function syncRowHTML(task, card)")
-        .nth(1)
-        .expect("应当有同步任务卡片渲染函数")
-        .split("\nfunction ")
-        .next()
-        .expect("同步任务卡片渲染函数应当完整");
-    assert!(
-        !sync_row.contains("meter"),
-        "同步任务卡片不应再传进度条数据：{sync_row}"
-    );
-}
+    let app = std::fs::read_to_string(root.join("ui/app.js")).unwrap();
 
-#[test]
-fn switching_to_sync_waits_for_the_first_snapshot_before_rendering() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let app = std::fs::read_to_string(root.join("ui/app.js")).expect("应当读到 app.js");
-    let nav = app
-        .split("const nav = event.target.closest(\"[data-view]\")")
-        .nth(1)
-        .expect("应当有侧栏导航点击处理")
-        .split("const kindBtn")
-        .next()
-        .expect("导航点击处理应当完整");
-    let branch = nav
-        .split("if (state.view === \"sync\" && state.live)")
-        .nth(1)
-        .expect("应当有切到同步页的分支")
-        .split("return;")
-        .next()
-        .expect("分支应当完整");
-    let first_render = branch.find("render()").expect("分支内应当有渲染");
-    let waiting = branch.find("if (state.model.sync) render();");
-    assert!(
-        waiting.map(|at| at <= first_render).unwrap_or(false),
-        "首次进入同步页时快照还没到，不能先渲染空态再被任务列表顶掉；只有 model.sync 已就位才先渲染：{branch}"
-    );
-    assert!(
-        !branch[..branch.find("refreshSyncSnapshot").unwrap_or(branch.len())].contains("\n      render();"),
-        "快照请求之前不能无条件渲染：{branch}"
-    );
-}
-
-#[test]
-fn sync_detail_shows_history_without_the_sync_log_block() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
-    let detail = js
-        .split("function syncDetailHTML(task, detail)")
-        .nth(1)
-        .expect("应当有同步详情渲染函数")
-        .split("\nfunction ")
-        .next()
-        .expect("同步详情渲染函数应当完整");
-    assert!(
-        !detail.contains("同步日志") && !detail.contains("logs.slice"),
-        "同步详情不再渲染「同步日志」块：{detail}"
-    );
-    assert!(
-        detail.contains("sync-history-block"),
-        "历史记录块要带占满剩余空间的标记"
-    );
-    let rule = css
-        .split(".sync-detail .events.sync-history-block {")
-        .nth(1)
-        .expect("历史记录块要有占满剩余高度的样式")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
-    assert!(
-        rule.contains("flex: 1 0 auto"),
-        "同步日志移除后，历史记录吃掉剩余高度且内容多时不被压缩：{rule}"
-    );
-}
-
-#[test]
-fn sidebar_sync_entry_is_named_sync_tasks() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let views = std::fs::read_to_string(root.join("ui/views.js")).expect("应当读到 views.js");
-    assert!(
-        views.contains("[\"sync\", \"同步任务\", \"\"]"),
-        "侧栏的同步入口文案要改成「同步任务」"
-    );
-    assert!(
-        !views.contains("[\"sync\", \"同步\", \"\"]"),
-        "旧的侧栏文案「同步」不应保留"
-    );
-}
-
-#[test]
-fn sync_detail_drops_the_trigger_meta_row() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let meta = js
-        .split("class=\"detail-meta\"")
-        .nth(1)
-        .expect("同步详情应有基本信息区")
-        .split("</div>\\n\\n")
-        .next()
-        .expect("基本信息区应当完整");
-    assert!(
-        !meta.contains("<span>触发</span>"),
-        "同步详情基本信息里不再显示「触发」行：{meta}"
-    );
-    for keep in ["<span>状态</span>", "<span>原路径</span>", "<span>目标路径</span>"] {
-        assert!(meta.contains(keep), "其余基本信息行应保留 {keep}：{meta}");
-    }
-}
-
-#[test]
-fn clicking_a_sync_card_renders_once_and_returns_to_the_top() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let sync = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let app = std::fs::read_to_string(root.join("ui/app.js")).expect("应当读到 app.js");
-    let select = sync
-        .split("function syncSelectOnClick(target) {")
-        .nth(1)
-        .expect("应当有同步卡片点击处理")
-        .split("\nfunction ")
-        .next()
-        .expect("点击处理应当完整");
-    assert!(
-        select.contains("detail.scrollTop = 0"),
-        "点击卡片要把详情滚回顶部，不能沿用上一个任务留在失败日志处的滚动位置：{select}"
-    );
-    assert!(
-        !select.contains("\n  render();\n"),
-        "点击卡片只应在详情取回后渲染一次，先渲染再加载会造成闪烁抖动：{select}"
-    );
-    assert!(
-        select.contains("loadSyncDetail(id).then(() => render())"),
-        "等详情取回再渲染：{select}"
-    );
+    // 切进 sync 时打一个一次性标记，区别于「sync 内部每秒轮询」的普通 render。
     let nav = app
         .split("const nav = event.target.closest(\"[data-view]\")")
         .nth(1)
@@ -653,319 +706,59 @@ fn clicking_a_sync_card_renders_once_and_returns_to_the_top() {
         .next()
         .expect("导航点击处理应当完整");
     assert!(
-        nav.contains(".detail") && nav.contains("scrollTop = 0"),
-        "切换主视图时旧详情的滚动位置不能带进新视图：{nav}"
+        nav.contains(r#"state.freshSyncView = state.view === "sync""#),
+        "切进同步页要打顶部重置标记，不能沿用上次停在日志深处的滚动位置：{nav}"
+    );
+
+    // patchContent 恢复滚动前认这个标记：命中就跳过 .detail 的恢复并清标记。
+    let patch = app
+        .split("function patchContent(el) {")
+        .nth(1)
+        .expect("应当有内容区局部重绘")
+        .split("\nfunction render()")
+        .next()
+        .expect("重绘函数应当完整");
+    assert!(
+        patch.contains("freshSyncView")
+            && patch.contains("freshSync && keep.sel === \".detail\""),
+        "切进同步页那一轮要跳过详情滚动恢复，其余轮照旧：{patch}"
     );
 }
 
 #[test]
-fn sync_task_card_is_as_tall_as_a_share_card_without_the_meter() {
+fn readme_matches_the_four_tab_interface() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let cards = std::fs::read_to_string(root.join("ui/cards.css")).expect("应当读到 cards.css");
-    let ui = std::fs::read_to_string(root.join("ui/ui.css")).expect("应当读到 ui.css");
-    let share = cards
-        .split(".list .row {")
-        .nth(1)
-        .expect("应当有共享卡片基础样式")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
+    let readme = std::fs::read_to_string(root.join("../../README.md")).unwrap();
     assert!(
-        share.contains("padding: 10px 12px 9px 26px"),
-        "共享卡片基线内边距是 10/9：{share}"
+        !readme.contains("连接诊断") && !readme.contains("五个页签"),
+        "README 不应再描述已删的诊断 tab 与五个页签"
     );
-    let meter_margin = cards
-        .split(".list .row .meter {")
-        .nth(1)
-        .expect("共享卡片的容量条有单独间距")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
-    assert!(meter_margin.contains("margin-top: 5px"), "容量条间距按 5px 计：{meter_margin}");
-    let meter_height = ui
-        .split("\n.meter {")
-        .nth(1)
-        .expect("应当有容量条高度定义")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
-    assert!(meter_height.contains("height: 2px"), "容量条高度按 2px 计：{meter_height}");
-    let sync = cards
-        .split(".list .row.sync-row {")
-        .nth(1)
-        .expect("同步任务卡片要有补齐高度的规则")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
     assert!(
-        sync.contains("padding-bottom: 16px"),
-        "同步卡片去掉了容量条，底边内边距要由 9 加到 16，才能和共享卡片同高：{sync}"
+        !readme.contains("名字解析") && !readme.contains("端口 445"),
+        "README 不应保留四步自检的旧文案"
+    );
+    assert!(
+        readme.contains("四个页签"),
+        "README 应写明当前是四个页签"
     );
 }
 
 #[test]
-fn sync_progress_card_puts_the_speed_curve_above_the_progress_bar() {
+fn detail_overview_diagnose_section_has_fixed_height() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
-    let card = js
-        .split("class=\"sync-progress-card\"")
-        .nth(1)
-        .expect("应当有同步进度卡")
-        .split("<div class=\"sync-stats\"")
-        .next()
-        .expect("进度卡应当完整");
-    let curve_at = card.find("${syncSpeedBlockHTML(p)}").expect("进度卡里要有速度曲线块");
-    let bar_at = card.find("class=\"sync-bar\"").expect("进度条仍在");
-    assert!(curve_at < bar_at, "速度曲线放在进度条上方，进度条沉底：{card}");
-    for helper in [
-        "function syncSpeedCurveModel(",
-        "function syncSmoothSeries(",
-        "function syncMonotoneTangents(",
-        "function syncSpeedHover(",
-    ] {
-        assert!(js.contains(helper), "缺速度曲线实现 {helper}");
-    }
-    let head = card
-        .split("class=\"sync-progress-head\"")
-        .nth(1)
-        .expect("进度卡要有标题行")
-        .split("</div>")
-        .next()
-        .expect("标题行应当完整");
-    assert!(
-        head.contains("${syncSpeedReadoutHTML(p)}") && head.contains("sync-progress-count"),
-        "读数搬到标题行左侧、计数百分比靠右，都不再压进曲线区：{head}"
-    );
-    assert!(
-        head.find("${syncSpeedReadoutHTML(p)}") < head.find("sync-progress-count"),
-        "读数在左、计数百分比在右：{head}"
-    );
-    assert!(
-        !card.contains("fmtSyncAt(p.at_ms)"),
-        "进度卡右上角的日期已删除：{card}"
-    );
-    let readout = js
-        .split("function syncSpeedReadoutHTML(p)")
-        .nth(1)
-        .expect("应当有速度读数渲染函数")
-        .split("\nfunction ")
-        .next()
-        .expect("读数函数应当完整");
-    assert!(
-        readout.contains("p.elapsed_ms > 0") && readout.contains("p.bytes"),
-        "完成态读数用平均速度（bytes / elapsed_ms）：{readout}"
-    );
-    assert!(
-        !js.contains("sync-speed-peak") && !css.contains("sync-speed-peak"),
-        "曲线上不画峰值黑点"
-    );
-    let block = js
-        .split("function syncSpeedBlockHTML(p)")
-        .nth(1)
-        .expect("应当有速度曲线块渲染函数")
-        .split("\nfunction ")
-        .next()
-        .expect("速度曲线块函数应当完整");
-    assert!(
-        block.contains("p.state === \"dry_run\"") && block.contains("return \"\""),
-        "预演不记也不画速度曲线：{block}"
-    );
-    assert!(
-        js.contains("const SYNC_SPEED_PLOT_WIDTH = 100;"),
-        "曲线铺满内容宽，右端与右对齐文字同一条竖线"
-    );
-    assert!(
-        block.contains("mask=\"url(#syncSpeedMask)\"")
-            && block.contains("offset=\"12%\"")
-            && block.contains("offset=\"88%\""),
-        "曲线与色块左右两端都按数据范围羽化，不留硬切边：{block}"
-    );
-    assert!(
-        js.contains("const bottom = 56;"),
-        "曲线基线抬到 56，色块底部 6px 留给进度条盖住"
-    );
-    let model = js
-        .split("function syncSpeedCurveModel(samples)")
-        .nth(1)
-        .expect("应当有曲线取点函数")
-        .split("\nfunction ")
-        .next()
-        .expect("取点函数应当完整");
-    assert!(
-        model.contains("x: index * stepX") && !model.contains("SYNC_SPEED_SLOTS - count"),
-        "曲线第 1 点贴左缘、新点向右长，和进度条同方向往前跑：{model}"
-    );
-    assert!(
-        !js.contains("SYNC_SPEED_SLOTS - raw.length"),
-        "悬停取点也要按左起坐标，不能还按靠右对齐算"
-    );
-    let chart = css
-        .split(".sync-speed-chart {")
-        .nth(1)
-        .expect("应当有速度曲线容器样式")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
-    assert!(chart.contains("height: 64px"), "曲线区高度 64px：{chart}");
-    assert!(
-        chart.contains("margin: 0 0 -6px"),
-        "曲线区底边让出 6px 给进度条压住色块：{chart}"
-    );
-    let bar = css
-        .split(".sync-bar {")
-        .nth(1)
-        .expect("应当有进度条样式")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
-    assert!(
-        bar.contains("z-index: 1"),
-        "进度条要压在曲线色块底部之上：{bar}"
-    );
-    let readout_css = css
-        .split(".sync-speed-readout {")
-        .nth(1)
-        .expect("应当有读数样式")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
-    assert!(
-        !readout_css.contains("position: absolute") && !readout_css.contains("linear-gradient"),
-        "读数不再叠在曲线上，也不需要同底色渐隐垫底：{readout_css}"
-    );
-    assert!(
-        css.contains(".sync-speed-value") && css.contains("font-size: 22px"),
-        "速度读数用 22px 数值档：只有曲线配一个数字"
-    );
-    assert!(
-        css.contains("vector-effect: non-scaling-stroke"),
-        "曲线描边不随横向拉伸变形"
-    );
-}
+    let css = std::fs::read_to_string(root.join("ui/events.css")).unwrap();
 
-#[test]
-fn sync_raw_failure_text_is_not_repeated_in_detail_note_or_progress_head() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let text = js
-        .split("function syncProgressText(task)")
+    let diagnose = css
+        .split(".detail-diagnose {")
         .nth(1)
-        .expect("应当有进度文案函数")
-        .split("\nfunction ")
+        .expect("应有详情四步自检区样式")
+        .split("}")
         .next()
-        .expect("进度文案函数应当完整");
+        .expect("样式应当完整");
     assert!(
-        !text.contains("p.message") && text.contains("SYNC_STATE_TEXT[p.state]?.[0]"),
-        "失败时标题行只显示短状态（失败/已完成等），不能把原始报错塞进去：{text}"
-    );
-    assert!(
-        !js.contains("${p && p.message ? `<div class=\"detail-note\">"),
-        "卡上方的提示条不再无条件渲染整段 rclone 原始报错"
-    );
-    assert!(
-        js.contains("p && p.state === \"skipped\" && p.message"),
-        "只有跳过原因这类短中文提示保留在提示条，原始失败信息留在失败列表"
-    );
-}
-
-#[test]
-fn sync_detail_actions_have_no_recheck_conflicts_button() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let actions = js
-        .split("class=\"detail-actions sync-actions\"")
-        .nth(1)
-        .expect("应当有同步详情操作栏")
-        .split("</div>")
-        .next()
-        .expect("操作栏应当完整");
-    assert!(
-        !actions.contains("重新检测冲突") && !actions.contains("data-act=\"sync-recheck\""),
-        "同步详情操作栏不再显示「重新检测冲突」按钮：{actions}"
-    );
-    for keep in ["立即同步", "重新预览", "编辑任务", "删除任务"] {
-        assert!(actions.contains(keep), "其余操作按钮应保留 {keep}：{actions}");
-    }
-}
-
-#[test]
-fn sync_scope_tree_is_a_collapsed_floating_layer_with_tri_state_folders() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
-    let css = std::fs::read_to_string(root.join("ui/sync.css")).expect("应当读到 sync.css");
-    let step_two = js
-        .split("const stepTwo = `")
-        .nth(1)
-        .expect("应当有第二步模板")
-        .split("const stepThree = `")
-        .next()
-        .expect("第二步模板应当完整");
-    assert!(
-        step_two.contains("data-act=\"sync-tree-open\"") && step_two.contains("data-sync-tree-summary"),
-        "同步范围默认只显示一个收起的选择条，点击才展开目录树：{step_two}"
-    );
-    assert!(
-        step_two.contains("勾选的文件夹会同步，未勾选的不会同步"),
-        "第二步用一句人话说明勾选与排除的关系：{step_two}"
-    );
-    for gone in ["源目录勾选树", "加载源目录", "sync-tree-cols", "sync-tree-load", "sync-browse-enter"] {
-        assert!(!js.contains(gone), "旧的两栏勾选树界面与文案应全部移除：{gone}");
-    }
-    for helper in [
-        "function syncTreeState(",
-        "function syncTreeBlocked(",
-        "function syncTreeToggle(",
-        "function syncTreeSummary(",
-        "function syncTreeOpenPopover(",
-        "function syncTreePositionPopover(",
-    ] {
-        assert!(js.contains(helper), "缺目录树实现 {helper}");
-    }
-    assert!(
-        js.contains("document.body.appendChild(syncTreePopover)"),
-        "目录树浮层挂在 body 下，不参与弹窗布局，展开不会挤压或抖动窗口"
-    );
-    assert!(
-        js.contains("if (syncTreePopover) {") && js.contains("syncTreeClosePopover();"),
-        "再次点击选择条可收起浮层，默认收起"
-    );
-    let pop = css
-        .split(".sync-tree-popover {")
-        .nth(1)
-        .expect("应当有目录树浮层样式")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
-    assert!(
-        pop.contains("position: fixed") && pop.contains("z-index:"),
-        "目录树浮层固定定位且盖在弹窗之上，可超出弹窗范围：{pop}"
-    );
-    let trigger = css
-        .split(".sync-scope-trigger {")
-        .nth(1)
-        .expect("应当有选择条样式")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
-    assert!(
-        trigger.contains("height: 32px"),
-        "收起时选择条与其它输入框同宽同高：{trigger}"
-    );
-    let check = css
-        .split(".sync-tree-check {")
-        .nth(1)
-        .expect("应当有树勾选框样式")
-        .split('}')
-        .next()
-        .expect("规则应当完整");
-    assert!(check.contains("width: 16px") && check.contains("height: 16px"), "勾选框尺寸：{check}");
-    assert!(
-        css.contains(".sync-tree-check[data-state=\"mixed\"]"),
-        "半选（横杠）状态与全选同样有明确样式"
-    );
-    assert!(
-        css.contains(".sync-form-panel {") && css.contains("height: min(470px"),
-        "弹窗尺寸保持不变，展开浮层不改变窗口高度"
+        diagnose.contains("height: 150px")
+            && diagnose.contains("flex: 0 0 150px")
+            && diagnose.contains("box-sizing: border-box"),
+        "详情四步自检区须固定高度并禁用伸缩，切换状态时下方容量环不动：{diagnose}"
     );
 }

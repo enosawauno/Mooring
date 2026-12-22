@@ -199,8 +199,9 @@ function syncMonotoneTangents(points) {
   return tangents;
 }
 
-/* 固定 60 槽从左往右长，和进度条同方向往前跑；线性刻度、0 贴底；顶按稳健峰值，尖峰裁顶不压扁其余起伏。 */
-function syncSpeedCurveModel(samples) {
+/* 曲线横向铺在当前完成比例上，右端与进度条填充终点对齐；没拿到总量时退回 60 槽固定刻度。
+   线性刻度、0 贴底；顶按稳健峰值，尖峰裁顶不压扁其余起伏。 */
+function syncSpeedCurveModel(samples, progress) {
   const raw = (samples || []).map((value) => Math.max(0, Number(value) || 0));
   const count = raw.length;
   if (!count) return null;
@@ -215,17 +216,21 @@ function syncSpeedCurveModel(samples) {
   max *= 1.1;
   const minScale = 8 * 1024;
   if (max < minScale) max = minScale;
-  /* 第 1 点贴左缘、新点向右长，和上方进度条同一方向；满 60 点后铺满内容宽，
-     右端与右对齐文字同一条竖线。基线抬到 56，底部 6px 让进度条压住色块。 */
+  /* 水平轴与进度条共用完成比例：已完成时右端贴右缘，进行中与进度条填充同步推进。
+     基线抬到 56，底部 6px 让进度条压住色块。 */
   const plotWidth = SYNC_SPEED_PLOT_WIDTH;
   const top = 6;
   const bottom = 56;
-  const stepX = plotWidth / (SYNC_SPEED_SLOTS - 1);
+  const ratio = progress == null || !Number.isFinite(progress) ? null : Math.min(1, Math.max(0, progress));
+  const endX = ratio == null
+    ? Math.min(plotWidth, (count - 1) * plotWidth / (SYNC_SPEED_SLOTS - 1))
+    : ratio * plotWidth;
+  const stepX = count > 1 ? endX / (count - 1) : 0;
   const points = values.map((value, index) => {
     let normalized = value / max;
     if (normalized < 0) normalized = 0;
     if (normalized > 1) normalized = 1;
-    return { x: index * stepX, y: bottom - normalized * (bottom - top) };
+    return { x: count > 1 ? index * stepX : endX, y: bottom - normalized * (bottom - top) };
   });
   return { raw, points, max };
 }
@@ -265,11 +270,17 @@ function syncSpeedReadoutHTML(p) {
   return `<div class="sync-speed-readout" aria-label="${active ? "实时速度" : "平均速度"} ${esc(value)} ${esc(unit)}"><b class="sync-speed-value">${esc(value)}</b><span class="sync-speed-unit">${esc(unit)}</span></div>`;
 }
 
+function syncSpeedProgress(p) {
+  if (!p || !(Number(p.total_bytes) > 0)) return null;
+  return Math.min(1, Math.max(0, (Number(p.bytes) || 0) / Number(p.total_bytes)));
+}
+
 function syncSpeedBlockHTML(p) {
   if (!p || p.state === "dry_run") return "";
   const samples = Array.isArray(p.speed_samples) ? p.speed_samples : [];
   if (!samples.length) return "";
-  const model = syncSpeedCurveModel(samples);
+  const progress = syncSpeedProgress(p);
+  const model = syncSpeedCurveModel(samples, progress);
   if (!model) return "";
   const paths = model.points.length >= 2 ? syncCurvePaths(model.points) : null;
   const first = model.points[0];
@@ -277,7 +288,7 @@ function syncSpeedBlockHTML(p) {
   const lastLeft = last.x.toFixed(2);
   const lastTop = ((last.y / 64) * 100).toFixed(2);
   const data = model.raw.map((v) => Math.round(v)).join(",");
-  return `<div class="sync-speed-chart" data-sync-speed-chart data-samples="${data}" data-max="${model.max}">
+  return `<div class="sync-speed-chart" data-sync-speed-chart data-samples="${data}" data-max="${model.max}" data-progress="${progress == null ? "" : progress.toFixed(6)}">
       <svg class="sync-speed-svg" viewBox="0 0 100 64" preserveAspectRatio="none" aria-hidden="true">
         <defs>
           <linearGradient id="syncSpeedFill" x1="0" y1="1" x2="0" y2="0">
@@ -350,6 +361,7 @@ function syncDetailHTML(task, detail) {
   const failures = (p && p.failures) || [];
   const history = (detail && detail.history) || [];
   const groups = (detail && detail.conflict_groups) || [];
+  const renames = (detail && detail.conflict_renames) || [];
   const skipped = (detail && detail.skipped_dirs) || [];
   const stateText = SYNC_STATE_TEXT[p && p.state] ? SYNC_STATE_TEXT[p.state][0] : "未运行";
   const canConfirm = p && p.state === "dry_run";
@@ -388,21 +400,25 @@ function syncDetailHTML(task, detail) {
       <div class="detail-actions sync-actions">
         <button class="btn primary" data-act="sync-run" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>立即同步</button>
         ${canConfirm ? `<button class="btn primary" data-act="sync-confirm" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>确认并同步</button>` : ""}
-        <button class="btn" data-act="sync-preview" data-id="${esc(task.id)}" ${state.sync.busy ? "disabled" : ""}>重新预览</button>
         <button class="btn" data-act="sync-edit" data-id="${esc(task.id)}">编辑任务</button>
         <button class="btn" data-act="sync-delete" data-id="${esc(task.id)}">${state.sync.pendingDelete === task.id ? "确认删除" : "删除任务"}</button>
       </div>
 
       ${failures.length ? `<div class="events sync-block"><div class="events-head"><span>同步失败文件（${failures.length}）</span></div><div class="event-log">${failures.slice(0, 100).map((f) => `<div class="event-line k-warn"><span class="event-at">${esc(fmtSyncAt(f.at_ms))}</span><span class="event-kind">同步失败</span><span class="event-text">${esc(f.path)} · ${esc(f.reason)}</span></div>`).join("")}</div></div>` : ""}
 
-      ${groups.length || skipped.length ? `<div class="events sync-block"><div class="events-head"><span>大小写冲突排除（${groups.length} 组）</span></div>
-        ${groups.map((group) => `<div class="sync-conflict"><b>${esc(group[0])}</b><span>整组跳过：${esc(group.join("、"))}</span></div>`).join("")}
+      ${groups.length || skipped.length ? `<div class="events sync-block"><div class="events-head"><span>大小写冲突（${groups.length} 组）</span></div>
+        ${groups.map((group) => {
+          const hits = renames.filter((item) => group.indexOf(item.from) >= 0);
+          return hits.length
+            ? hits.map((item) => `<div class="sync-conflict"><b>${esc(item.from)}</b><span>新文件改名为：${esc(item.to)}</span></div>`).join("")
+            : `<div class="sync-conflict"><b>${esc(group[0])}</b><span>同名文件夹整组跳过：${esc(group.join("、"))}</span></div>`;
+        }).join("")}
         ${skipped.length ? `<div class="detail-note">以下目录条目超过上限，已跳过检测：${esc(skipped.join("、"))}</div>` : ""}
       </div>` : ""}
 
       <div class="events sync-block sync-history-block">
         <div class="events-head"><span>历史记录（${history.length}）</span></div>
-        ${history.length ? `<table class="tl sync-table"><thead><tr><th>时刻</th><th>结果</th><th class="right">传输</th><th class="right">文件</th><th class="right">失败</th></tr></thead><tbody>
+        ${history.length ? `<table class="tl sync-table"><colgroup><col><col><col><col><col></colgroup><thead><tr><th>时刻</th><th>结果</th><th class="right">传输</th><th class="right">文件</th><th class="right">失败</th></tr></thead><tbody>
           ${history.slice(0, 50).map((row) => `<tr><td class="mono">${esc(fmtSyncAt(row.at_ms))}</td><td>${esc(row.result)}</td><td class="right mono">${esc(fmtSyncBytes(row.bytes))}</td><td class="right mono">${row.files}</td><td class="right mono">${row.failures}</td></tr>`).join("")}
         </tbody></table>` : '<div class="event empty-row">还没有同步历史</div>'}
       </div>
@@ -416,7 +432,7 @@ function syncView(model) {
   const selected = syncSelectedTask();
   if (!selected) {
     return `<div class="page">
-      <div class="page-head"><h1>同步</h1><p>在本地目录与远端存储之间同步文件，执行前可预览确认。</p></div>
+      <div class="page-head"><h1>同步</h1><p>本地目录与远端存储之间同步文件</p></div>
       <div class="empty">
         <div class="empty-title">还没有同步任务</div>
         <p class="empty-text">创建同步任务，配置连接、路径与触发方式。首次执行前需预览确认。</p>
@@ -425,6 +441,7 @@ function syncView(model) {
     </div>`;
   }
   return `<div class="page split">
+    <div class="page-head"><h1>同步</h1><p>本地目录与远端存储之间同步文件</p></div>
     <div class="list-col">
       <div class="list">
         ${tasks.map((task) => `<div class="row-wrap ${selected && task.id === selected.id ? "on" : ""}">${syncRowHTML(task, true)}</div>`).join("")}
@@ -795,25 +812,116 @@ function syncFormOverlayHTML() {
 
 const syncPreviewAnim = {
   taskId: null,
-  current: { files: 0, bytes: 0, excluded: 0, failures: 0 },
+  current: {
+    files: 0, bytes: 0, excluded: 0, failures: 0,
+    newFiles: 0, over: 0, same: 0, only: 0, transferBytes: 0
+  },
   raf: 0,
   last: 0
 };
 
+const SYNC_POLICY_LABELS = {
+  compare: "比较后覆盖",
+  ignore: "不覆盖同名文件",
+  cutoff: "截止时间前视为相同",
+  pause: "暂不执行"
+};
+
+function syncCutoffText(date) {
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function syncCutoffDefault() {
+  return syncCutoffText(new Date());
+}
+
+function syncCutoffFromMs(ms) {
+  const date = new Date(Number(ms));
+  return Number.isFinite(date.getTime()) ? syncCutoffText(date) : syncCutoffDefault();
+}
+
+function syncCutoffValid(text) {
+  const ms = Date.parse(text || "");
+  return Number.isFinite(ms) && ms > 0;
+}
+
+function syncPreviewPolicyFields(report) {
+  const stored = report && report.conflict_policy;
+  const saved = Boolean(stored && SYNC_POLICY_LABELS[stored]);
+  return {
+    diff: (report && report.preview_diff) || null,
+    diffError: (report && report.preview_diff_error) || "",
+    choiceRequired: Boolean(report && report.conflict_choice_required),
+    policySaved: saved,
+    policy: saved ? stored : "compare",
+    cutoff: report && report.conflict_cutoff_ms ? syncCutoffFromMs(report.conflict_cutoff_ms) : syncCutoffDefault(),
+    policyOpen: false
+  };
+}
+
 function syncPreviewResetAnim(taskId) {
   syncPreviewAnim.taskId = taskId;
-  syncPreviewAnim.current = { files: 0, bytes: 0, excluded: 0, failures: 0 };
+  syncPreviewAnim.current = {
+    files: 0, bytes: 0, excluded: 0, failures: 0,
+    newFiles: 0, over: 0, same: 0, only: 0, transferBytes: 0
+  };
   syncPreviewAnim.last = 0;
 }
 
-/* 数字目标值：运行中读实时进度，完成后读最终报告与异步排除数。 */
+/* 按当前选中的同名文件策略，从两侧对比结果推出四张卡与将传输字节。 */
+function syncDiffPolicyStats(preview) {
+  const diff = preview.diff;
+  const list = diff.overwrite || [];
+  const newFiles = Number(diff.new_files) || 0;
+  const targetOnly = Number(diff.target_only) || 0;
+  const baseSame = Number(diff.same_files) || 0;
+  const newBytes = Number(diff.new_bytes) || 0;
+  if (preview.policy === "ignore") {
+    return { newFiles, over: 0, same: baseSame + list.length, only: targetOnly, transferBytes: newBytes };
+  }
+  if (preview.policy === "cutoff") {
+    const cut = Date.parse(preview.cutoff || "");
+    if (Number.isFinite(cut) && cut > 0) {
+      let over = 0;
+      let skipped = 0;
+      let bytes = newBytes;
+      for (const item of list) {
+        if (Number(item.modified_ms) >= cut) {
+          over += 1;
+          bytes += Number(item.size) || 0;
+        } else {
+          skipped += 1;
+        }
+      }
+      return { newFiles, over, same: baseSame + skipped, only: targetOnly, transferBytes: bytes };
+    }
+  }
+  const totalOverBytes = list.reduce((sum, item) => sum + (Number(item.size) || 0), 0);
+  return { newFiles, over: list.length, same: baseSame, only: targetOnly, transferBytes: newBytes + totalOverBytes };
+}
+
+/* 数字目标值：运行中读实时进度，完成后读最终报告、两侧对比与异步排除数。 */
 function syncPreviewTarget(preview) {
+  const diff = preview.diff;
   if (!preview.loading && preview.report) {
     const r = preview.report;
+    const excluded = preview.excluded == null ? null : Number(preview.excluded) || 0;
+    if (diff && Number(diff.target_files) > 0) {
+      return { ...syncDiffPolicyStats(preview), excluded };
+    }
+    if (diff) {
+      return {
+        newFiles: Number(diff.new_files) || 0,
+        files: Number(r.files) || 0,
+        bytes: Number(r.bytes) || 0,
+        excluded
+      };
+    }
     return {
       files: Number(r.files) || 0,
       bytes: Number(r.bytes) || 0,
-      excluded: preview.excluded == null ? null : Number(preview.excluded) || 0,
+      excluded,
       failures: (r.failures && r.failures.length) || 0
     };
   }
@@ -837,19 +945,32 @@ function syncPreviewPad(text, width) {
   return "\u2007".repeat(left) + s + "\u2007".repeat(gap - left);
 }
 
+/* 句子里的数字不需要补位，补位字符会把标签两侧撑出大段空白。 */
+function syncPreviewTrim(text) {
+  return String(text).replace(/^[\u2007 ]+|[\u2007 ]+$/g, "");
+}
+
 function syncPreviewShown(preview) {
-  const cur = syncPreviewAnim.taskId === preview.taskId
-    ? syncPreviewAnim.current
-    : { files: 0, bytes: 0, excluded: 0, failures: 0 };
+  const zero = {
+    files: 0, bytes: 0, excluded: 0, failures: 0,
+    newFiles: 0, over: 0, same: 0, only: 0, transferBytes: 0
+  };
+  const cur = syncPreviewAnim.taskId === preview.taskId ? syncPreviewAnim.current : zero;
+  const excludedText = preview.excludedFailed
+    ? "—"
+    : preview.excluded == null
+      ? "…"
+      : Math.round(cur.excluded);
   return {
     files: syncPreviewPad(Math.round(cur.files), 8),
     bytes: syncPreviewPad(fmtSyncBytes(Math.round(cur.bytes)), 11),
-    excluded: preview.excludedFailed
-      ? syncPreviewPad("—", 8)
-      : preview.excluded == null
-        ? syncPreviewPad("…", 8)
-        : syncPreviewPad(Math.round(cur.excluded), 8),
-    failures: syncPreviewPad(Math.round(cur.failures), 8)
+    excluded: syncPreviewPad(excludedText, 8),
+    failures: syncPreviewPad(Math.round(cur.failures), 8),
+    newFiles: syncPreviewPad(Math.round(cur.newFiles), 8),
+    over: syncPreviewPad(Math.round(cur.over), 8),
+    same: syncPreviewPad(Math.round(cur.same), 8),
+    only: syncPreviewPad(Math.round(cur.only), 8),
+    transferBytes: fmtSyncBytes(Math.round(cur.transferBytes))
   };
 }
 
@@ -857,7 +978,9 @@ function syncPreviewWriteDom(preview) {
   const shown = syncPreviewShown(preview);
   document.querySelectorAll("[data-sync-preview-stat]").forEach((node) => {
     const key = node.dataset.syncPreviewStat;
-    if (key in shown && node.textContent !== shown[key]) node.textContent = shown[key];
+    if (!(key in shown)) return;
+    const value = node.closest(".sync-preview-warn") ? syncPreviewTrim(shown[key]) : shown[key];
+    if (node.textContent !== value) node.textContent = value;
   });
 }
 
@@ -877,9 +1000,10 @@ function syncPreviewAnimStep(now) {
   anim.last = now;
   const k = 1 - Math.exp(-dt / 180);
   let moving = false;
-  for (const key of ["files", "bytes", "failures", "excluded"]) {
+  for (const key of Object.keys(target)) {
     const to = target[key];
     if (to == null) continue;
+    if (!(key in anim.current)) anim.current[key] = 0;
     const diff = to - anim.current[key];
     const snap = Math.max(0.5, Math.abs(to) * 0.0001);
     if (Math.abs(diff) < snap) {
@@ -948,6 +1072,59 @@ function syncPreviewSuccessHTML() {
       </div>`;
 }
 
+function syncPreviewPolicyOption(preview, value, title, desc) {
+  const active = preview.policy === value;
+  return `<div class="sync-policy-option${active ? " on" : ""}">
+      <button class="sync-policy-option-main" data-act="sync-policy-pick" data-id="${value}" role="radio" aria-checked="${active ? "true" : "false"}">
+        <i class="sync-policy-dot"></i>
+        <span><b>${title}</b><em>${desc}</em></span>
+      </button>
+      ${value === "cutoff" && active ? `<input class="sync-policy-cutoff" type="datetime-local" data-sync-policy-cutoff value="${esc(preview.cutoff)}" aria-label="截止时间">` : ""}
+    </div>`;
+}
+
+function syncPreviewPolicyPopoverHTML(preview) {
+  return `<div class="sync-policy-popover" role="dialog" aria-label="冲突文件处理方式">
+      <div class="sync-policy-popover-head">
+        <span>冲突文件处理方式</span>
+        <small class="sync-policy-popover-sub">仅首次执行前询问，选定后按此方式同步，不再重复询问</small>
+      </div>
+      <div class="sync-policy-options" role="radiogroup" aria-label="冲突文件处理方式">
+        ${syncPreviewPolicyOption(preview, "compare", "比较后覆盖", "按大小和修改时间比较，不同就覆盖，一致跳过")}
+        ${syncPreviewPolicyOption(preview, "ignore", "不覆盖同名文件", "目标已有的同名文件一律不动，只传新增")}
+        ${syncPreviewPolicyOption(preview, "cutoff", "截止时间前视为相同", "两边都有的同名文件，源端早于该时间的跳过覆盖")}
+        ${syncPreviewPolicyOption(preview, "pause", "暂不执行，等人工处理", "关闭后任务保持挂起，下次执行仍会询问")}
+      </div>
+    </div>`;
+}
+
+/* 浮层贴「同名文件处理」的当前值展开：正文区滚走或面板变窄时不跟触发器分离，也不被滚动区裁剪。 */
+function syncPositionPolicyPopover() {
+  const trigger = document.querySelector("[data-act='sync-policy-toggle']");
+  const popover = document.querySelector(".sync-policy-popover");
+  if (!trigger || !popover) return;
+  const rect = trigger.getBoundingClientRect();
+  const gap = 6;
+  const margin = 8;
+  const width = Math.min(rect.width, window.innerWidth - margin * 2);
+  popover.style.width = `${Math.round(width)}px`;
+  popover.style.maxHeight = "";
+  const height = popover.offsetHeight;
+  const spaceBelow = window.innerHeight - rect.bottom - gap - margin;
+  const spaceAbove = rect.top - gap - margin;
+  let top = rect.bottom + gap;
+  if (height > spaceBelow && spaceAbove > spaceBelow) {
+    top = Math.max(margin, rect.top - gap - height);
+  } else if (height > spaceBelow) {
+    popover.style.maxHeight = `${Math.max(120, spaceBelow)}px`;
+  }
+  let left = rect.left;
+  if (left + width > window.innerWidth - margin) left = window.innerWidth - margin - width;
+  if (left < margin) left = margin;
+  popover.style.top = `${Math.round(top)}px`;
+  popover.style.left = `${Math.round(left)}px`;
+}
+
 function syncPreviewOverlayHTML() {
   const sync = syncState();
   const preview = sync.preview;
@@ -956,24 +1133,75 @@ function syncPreviewOverlayHTML() {
   const error = preview.error || "";
   const conflicts = preview.conflicts || [];
   const skipped = preview.skippedDirs || [];
-  const canRun = !loading && !error;
+  const diff = preview.diff || null;
+  const diffError = preview.diffError || "";
+  const targetNonEmpty = !loading && !error && !diffError && !!diff && Number(diff.target_files) > 0;
+  const targetEmpty = !loading && !error && !diffError && !!diff && Number(diff.target_files) === 0;
+  const choiceVisible = targetNonEmpty && !!preview.choiceRequired;
+  const policyVisible = targetNonEmpty && (choiceVisible || !!preview.policySaved);
+  const cutoffBad = choiceVisible && preview.policy === "cutoff" && !syncCutoffValid(preview.cutoff);
+  const paused = choiceVisible && preview.policy === "pause";
+  const canRun = !loading && !error && !paused && !cutoffBad;
   // 对勾只在预览结束且下方数字滚完（含异步排除数落定）后出现；滚动期间环继续转。
   const spinning = loading || !preview.settled;
   const stats = syncPreviewShown(preview);
   const title = preview.taskName || preview.taskId || "";
   const ring = syncPreviewRingHTML();
   const success = syncPreviewSuccessHTML();
-  const cards = `<div class="sync-preview-stats">
+  let cards;
+  if (targetNonEmpty) {
+    cards = `<div class="sync-preview-stats">
+          <div><span>新增</span><b data-sync-preview-stat="newFiles">${esc(stats.newFiles)}</b></div>
+          <div class="is-warn"><span>覆盖</span><b data-sync-preview-stat="over">${esc(stats.over)}</b></div>
+          <div><span>相同跳过</span><b data-sync-preview-stat="same">${esc(stats.same)}</b></div>
+          <div class="is-muted"><span>目标独有</span><b data-sync-preview-stat="only">${esc(stats.only)}</b></div>
+        </div>`;
+  } else if (targetEmpty) {
+    cards = `<div class="sync-preview-stats">
+          <div><span>新增</span><b data-sync-preview-stat="newFiles">${esc(stats.newFiles)}</b></div>
+          <div><span>将传输文件</span><b data-sync-preview-stat="files">${esc(stats.files)}</b></div>
+          <div><span>将传输字节</span><b data-sync-preview-stat="bytes">${esc(stats.bytes)}</b></div>
+          <div><span>按规则排除</span><b data-sync-preview-stat="excluded">${esc(stats.excluded)}</b></div>
+        </div>`;
+  } else {
+    cards = `<div class="sync-preview-stats">
           <div><span>将传输文件</span><b data-sync-preview-stat="files">${esc(stats.files)}</b></div>
           <div><span>将传输字节</span><b data-sync-preview-stat="bytes">${esc(stats.bytes)}</b></div>
           <div><span>按规则排除</span><b data-sync-preview-stat="excluded">${esc(stats.excluded)}</b></div>
           <div><span>失败/跳过</span><b data-sync-preview-stat="failures">${esc(stats.failures)}</b></div>
         </div>`;
+  }
+  const targetNote = targetNonEmpty
+    ? `<div class="sync-preview-warn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3L2 20h20L12 3z"/><path d="M12 10v4"/><path d="M12 17h.01"/></svg><span>目标目录已有 ${Number(diff.target_files) || 0} 个文件，其中 ${Number(diff.same_name) || 0} 个与源同名 · 按规则排除 <b data-sync-preview-stat="excluded">${esc(syncPreviewTrim(stats.excluded))}</b> 个 · 将传输 <b data-sync-preview-stat="transferBytes">${esc(syncPreviewTrim(stats.transferBytes))}</b></span></div>`
+    : "";
+  const diffNote = !loading && !error && diffError
+    ? `<div class="sync-preview-warn" title="${esc(diffError)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3L2 20h20L12 3z"/><path d="M12 10v4"/><path d="M12 17h.01"/></svg><span>目标目录对比未完成：${esc(diffError)}；将按默认比较方式同步</span></div>`
+    : "";
+  const policyRow = policyVisible
+    ? `<div class="sync-policy-row">
+          <span class="sync-policy-caption">同名文件处理</span>
+          <button class="btn sync-policy-trigger"${choiceVisible ? ` data-act="sync-policy-toggle" aria-expanded="${preview.policyOpen ? "true" : "false"}"` : ` disabled aria-disabled="true" title="已保存的处理方式"`}>
+            <span>${esc(SYNC_POLICY_LABELS[preview.policy] || SYNC_POLICY_LABELS.compare)}</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+        </div>`
+    : "";
+  const footNote = targetNonEmpty
+    ? (paused
+      ? `<div class="sync-preview-foot is-warn">已选暂不执行：关闭后任务保持挂起，不会写入任何文件</div>`
+      : cutoffBad
+        ? `<div class="sync-preview-foot is-warn">请填写有效的截止时间</div>`
+        : "")
+    : "";
+  const popover = choiceVisible && preview.policyOpen ? syncPreviewPolicyPopoverHTML(preview) : "";
   const body = error
-    ? `<p class="sync-preview-lead">预览未完成：${esc(error)}</p><div class="detail-note">任务已保存，可稍后在详情里重新预览。</div>`
+    ? `<p class="sync-preview-lead">预览未完成：${esc(error)}</p>`
     : `${spinning ? ring : success}
         ${cards}
-        ${!loading && conflicts.length ? `<div class="sync-preview-note"><b>发现 ${conflicts.length} 组大小写冲突，已加入排除</b>${conflicts.slice(0, 6).map((group) => `<span>${esc(group.join(" / "))}</span>`).join("")}</div>` : ""}
+        ${targetNote}
+        ${diffNote}
+        ${policyRow}
+        ${!loading && conflicts.length ? `<div class="sync-preview-note"><b>发现 ${conflicts.length} 组大小写冲突，新增文件将加 _conflict 后缀后同步</b>${conflicts.slice(0, 6).map((group) => `<span>${esc(group.join(" / "))}</span>`).join("")}</div>` : ""}
         ${!loading && skipped.length ? `<div class="detail-note">以下目录条目超过上限，已跳过冲突检测：${esc(skipped.join("、"))}</div>` : ""}
         ${!loading && preview.warning ? `<div class="detail-note">${esc(preview.warning)}</div>` : ""}
         ${!loading && preview.report && preview.report.message ? `<div class="detail-note">${esc(preview.report.message)}</div>` : ""}`;
@@ -989,9 +1217,11 @@ function syncPreviewOverlayHTML() {
       <div class="sync-preview-body">
         ${body}
       </div>
+      ${popover}
       <div class="add-foot">
-        <button class="btn" data-act="sync-preview-cancel">${canRun ? "暂不执行" : "关闭"}</button>
-        ${canRun ? `<button class="btn primary" data-act="sync-preview-confirm" data-id="${esc(preview.taskId)}" ${sync.busy ? "disabled" : ""}>执行同步</button>` : ""}
+        ${footNote}
+        <button class="btn" data-act="sync-preview-cancel">${canRun || paused || cutoffBad ? "暂不执行" : loading || error ? "关闭" : "暂不执行"}</button>
+        ${!loading && !error ? `<button class="btn primary" data-act="sync-preview-confirm" data-id="${esc(preview.taskId)}" ${sync.busy || !canRun ? "disabled" : ""}>执行同步</button>` : ""}
       </div>
     </div>
   </div>`;
@@ -1402,7 +1632,8 @@ async function syncTriggerTask(taskId, previewOnly, allowCertPrompt) {
       error: "",
       excluded: null,
       excludedFailed: false,
-      settled: false
+      settled: false,
+      ...syncPreviewPolicyFields(null)
     };
   }
   sync.busy = true;
@@ -1441,7 +1672,8 @@ async function syncTriggerTask(taskId, previewOnly, allowCertPrompt) {
         error: "",
         excluded: null,
         excludedFailed: false,
-        settled: false
+        settled: false,
+        ...syncPreviewPolicyFields(report)
       };
       syncFetchPreviewExcluded(taskId);
     } else {
@@ -1496,7 +1728,8 @@ async function syncRetryPreview(taskId, allowCertPrompt) {
     error: "",
     excluded: null,
     excludedFailed: false,
-    settled: false
+    settled: false,
+    ...syncPreviewPolicyFields(null)
   };
   render();
   try {
@@ -1517,7 +1750,7 @@ async function syncRetryPreview(taskId, allowCertPrompt) {
       return;
     }
     if (sync.preview && sync.preview.taskId === taskId) {
-      sync.preview = { ...sync.preview, loading: false, report, excluded: null, excludedFailed: false, settled: false };
+      sync.preview = { ...sync.preview, loading: false, report, excluded: null, excludedFailed: false, settled: false, ...syncPreviewPolicyFields(report) };
       syncFetchPreviewExcluded(taskId);
     }
     await refreshSyncSnapshot();
@@ -1832,7 +2065,8 @@ async function handleSyncAction(action, id) {
       error: "",
       excluded: null,
       excludedFailed: false,
-      settled: false
+      settled: false,
+      ...syncPreviewPolicyFields(null)
     };
     render();
     const submitTask = syncTaskOf(taskId);
@@ -1843,7 +2077,7 @@ async function handleSyncAction(action, id) {
         return true;
       }
       if (sync.preview && sync.preview.taskId === taskId) {
-        sync.preview = { ...sync.preview, loading: false, report, excluded: null, excludedFailed: false, settled: false };
+        sync.preview = { ...sync.preview, loading: false, report, excluded: null, excludedFailed: false, settled: false, ...syncPreviewPolicyFields(report) };
         syncFetchPreviewExcluded(taskId);
       }
       await refreshSyncSnapshot();
@@ -1883,6 +2117,24 @@ async function handleSyncAction(action, id) {
     await syncTriggerTask(id || sync.selected, action === "sync-preview");
     return true;
   }
+  if (action === "sync-policy-toggle") {
+    const preview = sync.preview;
+    if (!preview || !preview.choiceRequired) return true;
+    preview.policyOpen = !preview.policyOpen;
+    render();
+    syncPositionPolicyPopover();
+    return true;
+  }
+  if (action === "sync-policy-pick") {
+    const preview = sync.preview;
+    if (!preview || !preview.choiceRequired) return true;
+    if (!id || !(id in SYNC_POLICY_LABELS)) return true;
+    preview.policy = id;
+    preview.policyOpen = true;
+    render();
+    syncPositionPolicyPopover();
+    return true;
+  }
   if (action === "sync-preview-cancel") {
     const taskId = sync.preview && sync.preview.taskId;
     sync.preview = null;
@@ -1899,12 +2151,23 @@ async function handleSyncAction(action, id) {
   if (action === "sync-preview-confirm") {
     const taskId = id || (sync.preview && sync.preview.taskId);
     if (!taskId) return true;
+    const preview = sync.preview;
+    const chosen = preview && preview.choiceRequired ? preview.policy : null;
+    if (chosen === "pause") return true;
+    let cutoffMs = null;
+    if (chosen === "cutoff") {
+      cutoffMs = Date.parse(preview.cutoff || "");
+      if (!syncCutoffValid(preview.cutoff)) {
+        toast("请填写有效的截止时间");
+        return true;
+      }
+    }
     // syncConfirm 要等整轮同步跑完才返回；先关预览弹窗，让详情页按轮询显示同步进度。
     sync.preview = null;
     sync.busy = true;
     render();
     try {
-      const report = await bridge.syncConfirm(taskId);
+      const report = await bridge.syncConfirm(taskId, chosen, cutoffMs);
       sync.busy = false;
       toast(report.status === "success" ? "同步完成" : report.message || `同步结束：${report.status}`);
       await refreshSyncSnapshot();
@@ -1920,19 +2183,8 @@ async function handleSyncAction(action, id) {
   }
   if (action === "sync-confirm") {
     const taskId = id || sync.selected;
-    sync.busy = true;
-    render();
-    try {
-      const report = await bridge.syncConfirm(taskId);
-      sync.busy = false;
-      toast(report.status === "success" ? "同步完成" : report.message || `同步结束：${report.status}`);
-      await refreshSyncSnapshot();
-      await loadSyncDetail(taskId);
-    } catch (err) {
-      sync.busy = false;
-      toast(String(err));
-    }
-    render();
+    // 走触发入口：首次执行会回到预览弹窗，在那里选同名文件处理方式；已有历史时直接开跑。
+    await syncTriggerTask(taskId, false);
     return true;
   }
   if (action === "sync-recheck") {
@@ -1942,7 +2194,7 @@ async function handleSyncAction(action, id) {
     try {
       const result = await bridge.syncRecheck(taskId);
       sync.busy = false;
-      toast((result.conflict_groups || []).length ? `检测完成：${result.conflict_groups.length} 组大小写冲突已排除` : "检测完成：没有大小写冲突");
+      toast((result.conflict_groups || []).length ? `检测完成：${result.conflict_groups.length} 组大小写冲突已处理` : "检测完成：没有大小写冲突");
       await refreshSyncSnapshot();
       await loadSyncDetail(taskId);
     } catch (err) {
@@ -2296,6 +2548,48 @@ document.addEventListener("change", (event) => {
   }
 });
 
+document.addEventListener("change", (event) => {
+  const input = event.target.closest && event.target.closest("[data-sync-policy-cutoff]");
+  const sync = state.sync;
+  const preview = sync && sync.preview;
+  if (!input || !preview || !preview.choiceRequired) return;
+  preview.cutoff = input.value;
+  render();
+  syncPositionPolicyPopover();
+});
+
+/* 冲突策略浮层：点浮层与触发按钮之外收起，不拦其它按钮的点击。 */
+document.addEventListener(
+  "pointerdown",
+  (event) => {
+    const sync = state.sync;
+    const preview = sync && sync.preview;
+    if (!preview || !preview.policyOpen) return;
+    const target = event.target;
+    if (!target || !target.closest) return;
+    if (target.closest(".sync-policy-popover, [data-act='sync-policy-toggle']")) return;
+    preview.policyOpen = false;
+    if (!target.closest("[data-act]")) render();
+  },
+  true
+);
+
+window.addEventListener("resize", () => {
+  if (state.sync && state.sync.preview && state.sync.preview.policyOpen) syncPositionPolicyPopover();
+});
+
+document.addEventListener(
+  "scroll",
+  (event) => {
+    const preview = state.sync && state.sync.preview;
+    if (!preview || !preview.policyOpen) return;
+    const target = event.target;
+    if (target && target.closest && target.closest(".sync-policy-popover")) return;
+    syncPositionPolicyPopover();
+  },
+  true
+);
+
 /* 同步范围浮层：点外面或滚动窗体时收起/跟随，浮层自身滚动不受影响。 */
 document.addEventListener(
   "pointerdown",
@@ -2340,14 +2634,21 @@ function syncSpeedHover(event) {
     .map(Number)
     .filter((value) => Number.isFinite(value));
   if (raw.length < 2) return;
-  const model = syncSpeedCurveModel(raw);
+  const progressRaw = chart.dataset.progress;
+  const progress = progressRaw == null || progressRaw === "" ? null : Number(progressRaw);
+  const model = syncSpeedCurveModel(raw, progress);
   const rect = chart.getBoundingClientRect();
   if (!model || !rect.width) return;
   const xView = ((event.clientX - rect.left) / rect.width) * 100;
-  const stepX = SYNC_SPEED_PLOT_WIDTH / (SYNC_SPEED_SLOTS - 1);
-  let index = Math.round(xView / stepX);
-  if (index < 0) index = 0;
-  if (index >= raw.length) index = raw.length - 1;
+  let index = 0;
+  let nearest = Infinity;
+  model.points.forEach((item, i) => {
+    const dist = Math.abs(item.x - xView);
+    if (dist < nearest) {
+      nearest = dist;
+      index = i;
+    }
+  });
   const point = model.points[index];
   const guide = chart.querySelector(".sync-speed-guide");
   const hit = chart.querySelector(".sync-speed-hit");
@@ -2411,6 +2712,12 @@ document.addEventListener("keydown", (event) => {
   if (sync.remoteBrowse) {
     event.preventDefault();
     sync.remoteBrowse = null;
+    render();
+    return;
+  }
+  if (sync.preview && sync.preview.policyOpen) {
+    event.preventDefault();
+    sync.preview.policyOpen = false;
     render();
     return;
   }

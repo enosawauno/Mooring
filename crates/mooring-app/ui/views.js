@@ -23,7 +23,6 @@ const ICONS = {
   /* 打开主界面：一扇带标题栏的窗。原来这枚是「圆 + 八道光芒」，读起来像设置或亮度，
      点下去却是开窗口——图标和动作对不上。描边 1.3 与旁边的重试图标同一档。 */
   window: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="2" stroke="currentColor" stroke-width="1.3"/><path d="M2.2 6.2h11.6" stroke="currentColor" stroke-width="1.3"/></svg>',
-  doctor: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.4 8h2.2l1.3-3 2.2 6 1.4-3h4.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   /* 标题栏气泡：viewBox 收到图形自身的包围盒（128,128–938.67,866.22），墨水宽 15。
      按 1024 的整幅缩放会再小一圈，和旁边两枚图标不在同一条视觉带上。 */
   feedback: '<svg width="15" height="13.6567" viewBox="128 128 810.667 738.219" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M401.493333 725.333333H213.333333a85.333333 85.333333 0 0 1-85.333333-85.333333V213.333333a85.333333 85.333333 0 0 1 85.333333-85.333333h640a85.333333 85.333333 0 0 1 85.333334 85.333333v426.666667a85.333333 85.333333 0 0 1-85.333334 85.333333h-187.818666l-96.853334 140.885334a42.666667 42.666667 0 0 1-70.314666 0L401.493333 725.333333zM320 490.581333a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333zm213.333333 0a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333zm213.333334 0a42.666667 42.666667 0 1 0 0-85.333333 42.666667 42.666667 0 0 0 0 85.333333z"/></svg>',
@@ -32,6 +31,10 @@ const ICONS = {
   "tb-plus": '<svg width="16" height="16" viewBox="0 0 17 17" aria-hidden="true"><path fill="currentColor" d="M7.1 2.5h2.8v4.6h4.6v2.8h-4.6v4.6H7.1v-4.6H2.5V7.1h4.6z"/></svg>',
   /* 复制：两张错位叠放的圆角纸，前一张留白边，重叠处才分得开。 */
   copy: '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><rect x="5.4" y="5.4" width="8.2" height="8.2" rx="1.6"/><path d="M10.6 5.4V3.9c0-.8-.6-1.4-1.4-1.4H3.9c-.8 0-1.4.6-1.4 1.4v5.3c0 .8.6 1.4 1.4 1.4h1.5"/></g></svg>',
+  /* 事件日志入口：三行列表配一枚圆点，读起来像「记录」，与复制的两张纸区分开。 */
+  log: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="3.2" cy="4" r="1" fill="currentColor"/><circle cx="3.2" cy="8" r="1" fill="currentColor"/><circle cx="3.2" cy="12" r="1" fill="currentColor"/><path d="M6.2 4h7M6.2 8h7M6.2 12h7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+  /* 返回：左向箭头，和日志列表图标区分开，一眼看出是退回概览而不是展开记录。 */
+  back: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M12.5 8H3.5M7.5 4 3.5 8l4 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   anchor: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="5" r="2" stroke="currentColor" stroke-width="1.5"/><path d="M12 7v11M6.5 14.5c0 3 2.5 4.5 5.5 4.5s5.5-1.5 5.5-4.5M8.6 10.4 12 12.6l3.4-2.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 };
 
@@ -266,15 +269,13 @@ function lockHTML(lock) {
 function emptyBlock(model) {
   return `
     <div class="empty">
-      <div class="empty-mark">${ICONS.anchor}</div>
       <div class="empty-title">还没有共享</div>
       <p class="empty-text">${
         model.degraded
-          ? "先建一份配置，保存后立刻开始探测。配置文件里不含密码，密码存在本机的加密文件里。"
-          : "加一个 SMB 共享，默认每 60 秒探测一次。断开后自动重连；需要处理时会说明原因。"
+          ? "先建一份配置，密码只存在本机，不会写进配置文件。"
+          : "添加一个 SMB 共享，连接后自动探测。"
       }</p>
       <button class="btn primary wide" data-act="add-shared">添加共享</button>
-      <button class="btn wide" data-act="config">打开配置目录</button>
     </div>`;
 }
 
@@ -316,21 +317,6 @@ function panelHTML(model) {
       </footer>
       <div class="panel-foot-note">${model.uptime === null ? "演示数据" : `进程已运行 ${model.uptime} 秒 · 每 ${model.interval || 60} 秒探测`}</div>
     </div>`;
-}
-
-function sparkPath(series) {
-  const w = 320;
-  const h = 56;
-  const pad = 4;
-  const max = Math.max(10, ...series);
-  const step = series.length > 1 ? (w - pad * 2) / (series.length - 1) : 0;
-  return series
-    .map((v, i) => {
-      const x = pad + i * step;
-      const y = h - pad - (v / max) * (h - pad * 2);
-      return `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`;
-    })
-    .join(" ");
 }
 
 /* 容量按十进制换算：盘上标的是 16TB，指的就是 16×10¹² 字节，跟系统里显示的对照得上。
@@ -416,53 +402,6 @@ function ringHTML(t) {
       </div>`;
 }
 
-/* 三列读数：延迟、连续失败、探测次数。
-   原来长在共享页的详情面板里，诊断页也要看这三个数——详情面板只留容量与动作，
-   读数跟着「为什么连不上」这个问题走到诊断页。 */
-function metricsHTML(t) {
-  return `
-    <div class="metrics">
-      <div class="metric">
-        <div class="metric-k">延迟</div>
-        <div class="metric-v">${t.latencyText}<span>${t.latencyUnit}</span></div>
-      </div>
-      <div class="metric">
-        <div class="metric-k">连续失败</div>
-        <div class="metric-v">${t.fails}<span>次</span></div>
-      </div>
-      <div class="metric">
-        <div class="metric-k">探测次数</div>
-        <div class="metric-v">${t.probes}<span>次</span></div>
-      </div>
-    </div>`;
-}
-
-function sparkHTML(t) {
-  const m = stateMeta(t);
-  const filled = t.series.filter((v) => v > 0);
-  const mean = filled.length ? filled.reduce((a, b) => a + b, 0) / filled.length : null;
-  const meanText = mean === null ? "平均 —" : `平均 ${mean >= 1000 ? (mean / 1000).toFixed(1) + " s" : Math.round(mean) + " ms"}`;
-  /* 少于两个点画不出折线，所以标题不能报次数：只有一次样本时说「最近 1 次探测耗时」，
-     下面却写「还没攒够样本」，同一块里自相矛盾。没有轴就没有「最早的 / 最近一次」。 */
-  const empty = t.series.length < 2;
-  return `
-    <div class="spark-card">
-      <div class="spark-head">
-        <span>${empty ? "探测耗时" : `最近 ${t.series.length} 次探测耗时`}</span>
-        <span class="spark-avg">${meanText}</span>
-      </div>
-      ${
-        empty
-          ? '<div class="spark-empty">还没攒够样本</div>'
-          : `<svg class="spark ${m.cls}" viewBox="0 0 320 56" preserveAspectRatio="none" aria-hidden="true">
-              <path class="spark-line" d="${sparkPath(t.series)}" />
-              <path class="spark-area" d="${sparkPath(t.series)} L316 56 L4 56 Z" />
-            </svg>
-            <div class="spark-axis"><span>最早的</span><span>最近一次</span></div>`
-      }
-    </div>`;
-}
-
 const LOG_KIND = {
   dropout: "断开",
   recovered: "恢复",
@@ -543,7 +482,6 @@ function disabledDetailHTML(d) {
 
 function detailHTML(t, model) {
   const m = stateMeta(t);
-  const events = model.shareLog || [];
   const conflict = t.state === "snagged" && t.lastMount === "credential-conflict";
   return `
     <div class="detail">
@@ -552,6 +490,7 @@ function detailHTML(t, model) {
           <div class="detail-title">${esc(t.label)}</div>
           <div class="detail-sub">${esc(t.mount)}</div>
         </div>
+        <button class="detail-log-entry" data-act="detail-log" data-id="${esc(t.id)}" title="查看事件日志" aria-label="查看事件日志">${ICONS.log}</button>
       </div>
 
       <div class="detail-meta">
@@ -562,6 +501,13 @@ function detailHTML(t, model) {
       </div>
 
       ${conflict ? conflictHTML(t, model) : t.note ? `<div class="detail-note ${m.cls}">${esc(t.note)}</div>` : ""}
+
+      <div class="detail-diagnose">
+        <div class="events-head">
+          <span>连接状态</span>
+        </div>
+        ${model.doctor ? stepsHTML(model.doctor) : '<div class="event empty-row">正在诊断…</div>'}
+      </div>
 
       ${ringHTML(t)}
 
@@ -577,12 +523,22 @@ function detailHTML(t, model) {
         ${actBtn("disable-target", ACT_ICONS.pause, "暂停巡检", t.id)}
         ${deleteBtn(t, state.pendingDelete === t.id ? "确认删除" : "删除挂载")}
       </div>
+    </div>`;
+}
 
-      <div class="events">
-        <div class="events-head">
-          <span>最近事件</span>
-          <button class="event-copy" data-act="copy-share-log" title="复制最近事件" aria-label="复制最近事件" ${events.length ? "" : "disabled"}>${ICONS.copy}</button>
+/* 点详情头的日志 icon 后，整张详情卡切换为完整事件日志；顶部带返回概览。 */
+function detailLogHTML(t, model) {
+  const events = model.shareLog || [];
+  return `
+    <div class="detail detail-log">
+      <div class="detail-log-head">
+        <div>
+          <div class="detail-title">${esc(t.label)} · 事件日志</div>
+          <div class="detail-sub">${esc(t.mount)}</div>
         </div>
+        <button class="detail-log-back" data-act="detail-back" title="返回概览" aria-label="返回概览">${ICONS.back}</button>
+      </div>
+      <div class="events">
         ${
           events.length
             ? `<div class="event-log" role="log">
@@ -606,13 +562,17 @@ function detailHTML(t, model) {
 function sharesView(model) {
   // 只剩停用项时也必须画出列表：否则全部停用后这一页会变成"空态"，再也点不到它们。
   if (!model.targets.length && !(model.disabled || []).length) {
-    return `<div class="page">${emptyBlock(model)}</div>`;
+    return `<div class="page">
+      <div class="page-head"><h1>共享挂载</h1><p>管理 SMB 共享的连接</p></div>
+      ${emptyBlock(model)}
+    </div>`;
   }
   const disabled = model.disabled || [];
   const pickedDisabled = disabled.find((x) => x.id === model.selected);
   const t = pickedDisabled || model.targets.find((x) => x.id === model.selected) || model.targets[0] || null;
   return `
     <div class="page split">
+      <div class="page-head"><h1>共享挂载</h1><p>管理 SMB 共享的连接</p></div>
       <div class="list-col">
         <div class="list">
           ${model.targets
@@ -644,127 +604,36 @@ function sharesView(model) {
         </div>
       </div>
       <div class="detail-wrap">
-        ${pickedDisabled ? disabledDetailHTML(pickedDisabled) : t ? detailHTML(t, model) : ""}
+        ${
+          pickedDisabled
+            ? disabledDetailHTML(pickedDisabled)
+            : t
+              ? state.detailLogId === t.id
+                ? detailLogHTML(t, model)
+                : detailHTML(t, model)
+              : ""
+        }
       </div>
     </div>`;
 }
 
-/* 时间线只存 Unix 毫秒；钟点与时长都在前端算，不落第二份格式。 */
-function fmtClock(at) {
-  const d = new Date(at);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
-function fmtDuration(ms) {
-  if (ms == null) return "—";
-  const secs = Math.round(ms / 1000);
-  if (secs < 60) return `${secs} 秒`;
-  const mins = Math.floor(secs / 60);
-  if (mins < 60) return secs % 60 ? `${mins} 分 ${secs % 60} 秒` : `${mins} 分钟`;
-  return `${Math.floor(mins / 60)} 小时 ${mins % 60} 分`;
-}
-
-/* 诊断页下半段：全机汇总加这一条共享的掉线与恢复。
-   汇总回答「这台机器断过几回」，列表回答「这一条最近怎么断的」——两种口径分开写清楚，
-   否则用户看到「全机 5 次」和列表里 1 条，会以为漏记。 */
-function timelineHTML(model) {
-  const t = model.timeline;
-  const rows = (t && t.rows) || [];
-  return `
-      <div class="doctor-bar">
-        <span class="doctor-target">掉线与恢复</span>
-        <span class="doctor-host">上面三个数是全机，列表只列这一条共享</span>
-      </div>
-      <div class="stat-row">
-        <div class="stat"><div class="stat-k">全机断开</div><div class="stat-v">${t ? t.dropouts : 0}<span>次</span></div></div>
-        <div class="stat"><div class="stat-k">全机恢复</div><div class="stat-v">${t ? t.recoveries : 0}<span>次</span></div></div>
-        <div class="stat"><div class="stat-k">平均恢复</div><div class="stat-v small">${t && t.recoveryAvgMs != null ? fmtDuration(t.recoveryAvgMs) : "—"}</div></div>
-      </div>
-      ${
-        rows.length
-          ? `<table class="tl">
-              <thead><tr><th>时刻</th><th>事项</th><th class="right">距上一条</th></tr></thead>
-              <tbody>${rows
-                .map((e, i) => {
-                  const prev = rows[i + 1];
-                  const gap = prev ? fmtDuration(Number(e.at) - Number(prev.at)) : "—";
-                  return `<tr>
-                    <td class="mono">${fmtClock(e.at)}</td>
-                    <td class="move">${e.what === "dropout" ? "断开" : "恢复"}</td>
-                    <td class="right mono">${gap}</td>
-                  </tr>`;
-                })
-                .join("")}</tbody>
-            </table>`
-          : '<div class="verdict">这一条共享还没有掉线记录。连续失败到第 3 次、或者从断开恢复过来时才会写第一条。</div>'
-      }`;
-}
-
-function doctorView(model) {
-  const d = model.doctor;
-  if (!d) {
-    // 空状态：说清这一步该做什么，并给一个能立刻走的按钮。
-    return `
-      <div class="page narrow">
-        <div class="page-head">
-          <h1>诊断</h1>
-          <p>连不上时先分清停在哪一步：名字、端口、共享名、凭据。</p>
-        </div>
-        <div class="empty">
-          <div class="empty-mark">${ICONS.doctor}</div>
-          <div class="empty-title">还没选中共享</div>
-          <p class="empty-text">在「共享」列表里点一条，回来这里就会按四步查一遍。</p>
-          <button class="btn primary" data-view="shares">去共享列表</button>
-        </div>
-      </div>`;
-  }
-  const mark = { ok: "✓", fail: "✗", skip: "—", hang: "!" };
-  /* 诊断页回答的是「这一条共享怎么了」，所以三列读数与耗时曲线跟过来：
-     它们在详情面板里时，用户要判断「是断了还是一直慢」得来回切页。 */
-  const t = (model.targets || []).find((x) => x.id === model.selected) || null;
-  return `
-    <div class="page">
-      <div class="page-head">
-        <h1>诊断</h1>
-        <p>连不上时先分清停在哪一步：名字、端口、共享名、凭据。</p>
-      </div>
-
-      <div class="doctor-bar">
-        <span class="doctor-target">目标 <b>${esc(d.target)}</b></span>
-        <span class="doctor-host">${esc(d.host)}</span>
-        <button class="btn" data-act="diagnose" data-id="${esc(model.selected)}">重新诊断</button>
-      </div>
-
-      <ol class="steps">
-        ${d.steps
-          .map(
-            (s) => `
-          <li class="step ${s.result}">
-            <span class="step-i">${mark[s.result] || "·"}</span>
-            <div class="step-body">
-              <div class="step-t">${esc(s.name)}</div>
-              <div class="step-d">${esc(s.detail)}</div>
-            </div>
-            <span class="step-r mono">${esc(s.cost)}</span>
-          </li>`
-          )
-          .join("")}
-      </ol>
-
-      <div class="verdict ${d.tone}">${esc(d.verdict)}</div>
-      ${
-        t
-          ? `<div class="doctor-bar">
-              <span class="doctor-target">探测</span>
-              <span class="doctor-host">延迟、连续失败与探测次数只在命中这一条时刷新</span>
-            </div>
-            ${metricsHTML(t)}
-            ${sparkHTML(t)}`
-          : ""
-      }
-      ${timelineHTML(model)}
-    </div>`;
+/* 四步自检流程带：共享详情概览画这一份，状态映射集中在这里。 */
+function stepsHTML(d) {
+  const probeSpin = `<span class="step-spin" aria-hidden="true"><svg viewBox="0 0 108 108"><circle class="add-ring-track" cx="54" cy="54" r="37"></circle><circle class="add-ring-arc" cx="54" cy="54" r="37"></circle></svg></span>`;
+  const mark = { ok: "✓", fail: "✗", skip: "—", hang: "!", probing: probeSpin };
+  const stepState = { ok: "通过", fail: "失败", skip: "未检", hang: "超时", probing: "探测中" };
+  return `<ol class="steps">
+    ${d.steps
+      .map(
+        (s) => `
+      <li class="step ${s.result}">
+        <span class="step-i">${mark[s.result] || "·"}</span>
+        <span class="step-t">${esc(s.name)}</span>
+        <span class="step-s">${stepState[s.result] || "·"}</span>
+      </li>`
+      )
+      .join("")}
+  </ol>`;
 }
 
 /* 胶囊开关：label.switch + 原生 checkbox，点/空格都由 change 事件统一派发。 */
@@ -860,15 +729,13 @@ function settingsGroupsHTML() {
     </section>`;
 }
 
-/* 设置是侧栏里的一页，不是浮层：卡片铺满内容区，右边缘与「关于」「诊断」对齐。
-   页头说明只列这一页真正有的东西，平台不同列表就不同。 */
+/* 设置是侧栏里的一页，不是浮层：卡片铺满内容区，右边缘与「关于」对齐。 */
 function settingsView() {
-  const win = state.model && state.model.platform === "windows";
   return `
     <div class="page">
       <div class="page-head">
         <h1>设置</h1>
-        <p>${win ? "开机自启、标题栏按钮与启动密码。" : "开机自启与启动密码。"}</p>
+        <p>调整启动、安全与窗口偏好</p>
       </div>
       <div class="set-cards">${settingsGroupsHTML()}</div>
     </div>`;
@@ -881,7 +748,7 @@ function aboutView(model) {
     <div class="page">
       <div class="page-head">
         <h1>关于</h1>
-        <p>版本、文件位置与许可。</p>
+        <p>版本、文件位置与许可</p>
       </div>
 
       <section class="about-card">
@@ -1173,7 +1040,6 @@ function viewHTML(view, model) {
   const render = {
     shares: sharesView,
     sync: syncView,
-    doctor: doctorView,
     settings: settingsView,
     about: aboutView
   }[view];
@@ -1188,7 +1054,6 @@ function windowHTML(model, view) {
   const nav = [
     ["shares", "共享挂载", needs || ""],
     ["sync", "同步任务", ""],
-    ["doctor", "连接诊断", ""],
     ["settings", "设置", ""],
     ["about", "关于", ""]
   ];
@@ -1228,6 +1093,8 @@ function windowHTML(model, view) {
     : "";
 
   const addLabel = current === "sync" ? "添加同步" : "添加挂载";
+  /* 设置/关于没有可添加的对象，按钮隐藏；标题栏不随 tab 重建，靠 patchSideNav 就地切换。 */
+  const addHidden = current === "shares" || current === "sync" ? "" : "hidden";
   return `
     <div class="win">
       ${resizeZones}
@@ -1235,7 +1102,7 @@ function windowHTML(model, view) {
       <header class="titlebar" data-tauri-drag-region="deep">
         <div class="tb-left">${lights}</div>
         <div class="tb-right">
-          <button class="add-pill ${state.add.open ? "on" : ""}" data-act="tb-add" aria-label="${addLabel}">
+          <button class="add-pill ${state.add.open ? "on" : ""}" data-act="tb-add" aria-label="${addLabel}" ${addHidden}>
             <span class="add-pill-fill" aria-hidden="true"></span>
             <span class="add-pill-icon">${ICONS["tb-plus"]}</span>
             <span class="add-pill-text">${addLabel}</span>

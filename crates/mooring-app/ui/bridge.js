@@ -15,11 +15,6 @@ const bridge = {
     return TAURI.core.invoke("act", { id, action });
   },
 
-  /* 时间线：全机汇总加选定共享的最近若干条。进诊断页时才读。 */
-  async timeline(id, limit) {
-    return TAURI.core.invoke("timeline", { id, limit });
-  },
-
   /* 单个共享的事件日志，给详情页的「最近事件」用。 */
   async shareLog(id, limit) {
     return TAURI.core.invoke("share_log", { id, limit });
@@ -243,8 +238,11 @@ const bridge = {
     return TAURI.core.invoke("sync_trigger", { id, previewOnly: Boolean(previewOnly) });
   },
 
-  async syncConfirm(id) {
-    return TAURI.core.invoke("sync_confirm", { id });
+  async syncConfirm(id, policy, cutoffMs) {
+    const args = { id };
+    if (policy) args.policy = policy;
+    if (cutoffMs != null) args.cutoffMs = cutoffMs;
+    return TAURI.core.invoke("sync_confirm", args);
   },
 
   async syncRecheck(id) {
@@ -454,7 +452,7 @@ function liveModel(snap, selected) {
         t.total_bytes === null || t.total_bytes === undefined || t.free_bytes === null || t.free_bytes === undefined
           ? null
           : { total: t.total_bytes, used: Math.max(0, t.total_bytes - t.free_bytes) },
-      // 延迟只保留这一个字段：副行、读数与诊断页都读它，别再另开一个同义键。
+      // 延迟只保留这一个字段：副行读它，别再另开一个同义键。
       latency: t.last_ms,
       latencyText: latency.text,
       latencyUnit: latency.unit,

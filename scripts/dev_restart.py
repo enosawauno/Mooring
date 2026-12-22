@@ -9,7 +9,8 @@
 启动之后等 dev 自己写下 target/tmp/dev-session.json——提交门禁只认这条记录，
 脚本自己写一份等于伪造证据。
 
-    python3 scripts/dev_restart.py            清场 + 起 dev + 等记录
+    python3 scripts/dev_restart.py            清场 + 起 dev（亮窗）+ 等记录
+    MOORING_DEV_SHOW= python3 scripts/dev_restart.py   清场 + 起 dev（不亮窗）
     python3 scripts/dev_restart.py --dry-run  只报会退出哪些进程
 """
 
@@ -198,8 +199,9 @@ def main(argv: list[str]) -> int:
     log_dir.mkdir(parents=True, exist_ok=True)
     log = log_dir / "dev.log"
     env = dict(os.environ)
-    # 空值 = 不亮窗：每次重编都弹一次窗口是 dev 的默认病。
-    env.setdefault("MOORING_DEV_SHOW", "")
+    # 默认亮窗：改完 UI 要能直接看到界面，不用再单独叫一次窗口。
+    # 想安静重编时，外面显式给 MOORING_DEV_SHOW= 空值覆盖。
+    env.setdefault("MOORING_DEV_SHOW", "main")
     with log.open("ab") as sink:
         sink.write(f"\n=== dev_restart {time.strftime('%Y-%m-%d %H:%M:%S')} ===\n".encode())
         sink.flush()
