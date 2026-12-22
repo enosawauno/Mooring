@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import package as pk  # noqa: E402
+import packaged_artifacts as pa  # noqa: E402
 
 
 class NamingTests(unittest.TestCase):
@@ -121,6 +122,59 @@ class WindowsInstallerPayloadTests(unittest.TestCase):
         self.assertIn("/resource:' + $licenseFile + ',rclone-LICENSE.txt", build)
         self.assertIn("scripts\\rclone.lock", build)
         self.assertIn("File.Copy(payloadRclone, targetRclone, true)", core)
+
+
+class PackagedArtifactsTests(unittest.TestCase):
+    def make_resources(self, tmp: Path, *, with_rclone=True, executable=True) -> Path:
+        resources = tmp / "Mooring.app" / "Contents" / "Resources"
+        resources.mkdir(parents=True)
+        if with_rclone:
+            rclone = resources / "rclone"
+            rclone.write_bytes(b"rclone-bytes")
+            if executable:
+                rclone.chmod(0o755)
+        (resources / "rclone-LICENSE.txt").write_text("MIT\n", encoding="utf-8")
+        return resources
+
+    def test_manifest_has_required_paths_for_both_platforms(self):
+        artifacts = pa.load_artifacts()
+        self.assertTrue(artifacts, "随包清单不能为空")
+        for entry in artifacts:
+            self.assertTrue(pa.is_required(entry, "darwin"), f"{entry.get('id')} 必须在 darwin 必需")
+            self.assertTrue(pa.is_required(entry, "win32"), f"{entry.get('id')} 必须在 win32 必需")
+            self.assertTrue(pa.resolve_path(entry, "darwin"))
+            self.assertTrue(pa.resolve_path(entry, "win32"))
+
+    def test_packaged_resources_pass_and_fail_on_missing_or_non_executable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            good = self.make_resources(root / "good")
+            expected = {"rclone": pa.sha256_of(good / "rclone")}
+            result = pa.verify_resources(good, "darwin", expected_hashes=expected)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["checked"], 2)
+
+            missing = self.make_resources(root / "missing", with_rclone=False)
+            result = pa.verify_resources(missing, "darwin", expected_hashes=expected)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["required"][0]["problem"], "missing")
+
+            plain = self.make_resources(root / "plain", executable=False)
+            result = pa.verify_resources(plain, "darwin", expected_hashes=expected)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["required"][0]["problem"], "not-executable")
+
+            tampered = self.make_resources(root / "tampered")
+            (tampered / "rclone").write_bytes(b"other")
+            result = pa.verify_resources(tampered, "darwin", expected_hashes=expected)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["required"][0]["problem"], "hash-mismatch")
+
+    def test_macos_packager_runs_post_bundle_verification_without_skip(self):
+        source = (Path(__file__).resolve().parent / "package.py").read_text(encoding="utf-8")
+        self.assertIn("verify_packaged_app(app, sha256_of(rclone_source))", source)
+        self.assertIn("bundle_rclone(app, rclone_source)", source)
+        self.assertNotIn("跳过打包产物校验", source)
 
 
 if __name__ == "__main__":

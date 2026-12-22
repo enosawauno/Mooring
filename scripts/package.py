@@ -30,6 +30,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import packaged_artifacts as packaged
+
 ROOT = Path(__file__).resolve().parent.parent
 APP_DIR = ROOT / "crates" / "mooring-app"
 CONFIG = APP_DIR / "tauri.conf.json"
@@ -189,6 +191,21 @@ def bundle_rclone(app: Path, binary: Path, license_source: Path | None = None) -
     return dest
 
 
+def verify_packaged_app(app: Path, expected_rclone: str) -> None:
+    """打包后验实物：Resources 里必需随包件必须齐全、可执行且哈希对得上。"""
+    resources = app / "Contents" / "Resources"
+    if not resources.is_dir():
+        raise PackageError(f"打包产物缺少资源目录：{resources}")
+    result = packaged.verify_resources(
+        resources, "darwin", expected_hashes={"rclone": expected_rclone}
+    )
+    if result["optional"]:
+        print(f"[package] 警告：随包清单有非必需项缺失 {len(result['optional'])} 项")
+    if not result["ok"]:
+        raise PackageError(packaged.format_problems(result, "darwin", str(resources)))
+    print(f"[package] 打包产物校验通过：darwin {result['checked']} 项（{resources}）")
+
+
 def discover_identity() -> str | None:
     """用钥匙串里那张可用的签名证书，不写死身份。
 
@@ -256,7 +273,9 @@ def main(argv: list[str] | None = None) -> int:
             raise PackageError(f"找不到 {app}，先跑一次不带 --skip-build 的")
 
         print("[package] 捆绑 rclone 侧车")
-        bundled = bundle_rclone(app, locate_cached_rclone())
+        rclone_source = locate_cached_rclone()
+        bundle_rclone(app, rclone_source)
+        verify_packaged_app(app, sha256_of(rclone_source))
 
         print(f"[package] 签名 app（{identity}）")
         ok, detail = sign_app(app, identity)

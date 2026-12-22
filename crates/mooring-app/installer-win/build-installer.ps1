@@ -171,6 +171,22 @@ $cscArgs = @(
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "csc failed ($LASTEXITCODE)" }
 
+Step 'verify packaged resources'
+$raw = [IO.File]::ReadAllBytes($out)
+$asm = [System.Reflection.Assembly]::Load($raw)
+$names = $asm.GetManifestResourceNames()
+foreach ($need in @('payload.Mooring.exe.gz', 'payload.rclone.exe.gz', 'rclone-LICENSE.txt')) {
+    if ($names -notcontains $need) { throw "packaged artifact missing: $need" }
+}
+$stream = $asm.GetManifestResourceStream('payload.rclone.exe.gz')
+$gzip = New-Object IO.Compression.GZipStream($stream, [IO.Compression.CompressionMode]::Decompress)
+$sha = [Security.Cryptography.SHA256]::Create()
+$embeddedHash = (($sha.ComputeHash($gzip) | ForEach-Object { $_.ToString('x2') }) -join '')
+$gzip.Dispose(); $stream.Dispose(); $sha.Dispose()
+$sourceHash = (Get-FileHash -LiteralPath $rcloneExe -Algorithm SHA256).Hash.ToLower()
+if ($embeddedHash -ne $sourceHash) { throw "embedded rclone hash mismatch: $embeddedHash != $sourceHash" }
+Write-Host '  packaged resources verified: payload.Mooring.exe.gz, payload.rclone.exe.gz, rclone-LICENSE.txt'
+
 Step 'done'
 $file = Get-Item -LiteralPath $out
 $hash = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLower()

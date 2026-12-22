@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "note": "随包文件声明——打包脚本与打包后校验按这里逐项核对，必需项缺失必须失败。路径相对平台资源根：darwin 为 .app/Contents/Resources，win32 为安装目录。",
+  "artifacts": [
+    {
+      "id": "rclone",
+      "kind": "file",
+      "paths": {
+        "darwin": "rclone",
+        "win32": "rclone.exe"
+      },
+      "required": true,
+      "executable": true,
+      "hash": true
+    },
+    {
+      "id": "rclone-license",
+      "kind": "file",
+      "paths": {
+        "darwin": "rclone-LICENSE.txt",
+        "win32": "rclone-LICENSE.txt"
+      },
+      "required": true,
+      "hash": false
+    }
+  ]
+}
