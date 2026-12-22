@@ -171,6 +171,19 @@ fn precheck_failures_are_summarized_without_raw_rclone_stderr() {
 }
 
 #[test]
+fn partial_lsf_permission_stderr_is_reduced_to_one_short_sentence() {
+    // M-0054 现场：整盘根目录下 .TemporaryItems / .Trashes 等系统目录无权限，
+    // rclone lsf 以 6 退出并把大段 NOTICE/ERROR 原文写进 stderr；弹窗只能显示一句人话。
+    let raw = "rclone lsf 退出码 6: 2026/12/21 00:15:34 NOTICE: Config file \"/Users/demo/.config/rclone/rclone.conf\" not found - using defaults 2026/12/21 00:15:34 ERROR : .TemporaryItems: failed to open directory \"TemporaryItems\": open /mnt/disk/TemporaryItems: permission denied 2026/12/21 00:15:34 ERROR : .Trashes: failed to open directory \"Trashes\": open /mnt/disk/Trashes: permission denied 2026/12/21 00:15:34 NOTICE: .fseventsd: Can't follow symlink without -L/--copy-links";
+    let warning = precheck_warning(raw);
+    assert_eq!(
+        warning, "大小写冲突检测未完成：源或目标里有文件夹无权限读取（不影响同步）",
+        "整段 rclone 原文只能总结成一句"
+    );
+    assert!(!warning.contains("退出码") && !warning.contains("/mnt/"));
+}
+
+#[test]
 fn exclusions_round_trip_and_flatten_to_paths() {
     let dir = scratch("persist");
     let plan = CasePlan {
