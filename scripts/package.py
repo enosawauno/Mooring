@@ -25,6 +25,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -34,6 +35,8 @@ APP_DIR = ROOT / "crates" / "mooring-app"
 CONFIG = APP_DIR / "tauri.conf.json"
 ENTITLEMENTS = APP_DIR / "entitlements.plist"
 BUNDLE = ROOT / "target" / "release" / "bundle" / "macos"
+RCLONE_LOCK = ROOT / "scripts" / "rclone.lock"
+RCLONE_LICENSE = ROOT / "scripts" / "rclone-LICENSE.txt"
 
 # ad-hoc 签名标识。没有开发者证书时用这个，不是"跳过签名"。
 ADHOC = "-"
@@ -150,6 +153,42 @@ def sign_dmg(dmg: Path, identity: str) -> tuple[bool, str]:
     return check.returncode == 0, (check.stderr or check.stdout).strip()
 
 
+def locate_cached_rclone(lock_path: Path = RCLONE_LOCK, root: Path = ROOT) -> Path:
+    """按 rclone.lock 找到本机解包好的 rclone 二进制（fetch_rclone.py 的解包位置）。"""
+    try:
+        lock = json.loads(Path(lock_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise PackageError(f"读不到 rclone.lock：{exc}")
+    version = str(lock.get("version") or "").strip()
+    key = "darwin-arm64" if arch_label() == "arm64" else "darwin-amd64"
+    target = (lock.get("targets") or {}).get(key) or {}
+    archive = str(target.get("archive") or "").strip()
+    if not version or not archive:
+        raise PackageError(f"rclone.lock 里缺少 {key} 的产物信息")
+    candidate = (
+        Path(root) / "target" / "rclone" / version / key / Path(archive).stem / "rclone"
+    )
+    if not candidate.is_file():
+        raise PackageError(
+            f"找不到 rclone 侧车：{candidate}（先跑 python3 scripts/fetch_rclone.py fetch）"
+        )
+    return candidate
+
+
+def bundle_rclone(app: Path, binary: Path, license_source: Path | None = None) -> Path:
+    """把 rclone 二进制与 MIT 许可文本放入 .app 的 Resources（resource_dir 查这里）。"""
+    resources = app / "Contents" / "Resources"
+    resources.mkdir(parents=True, exist_ok=True)
+    dest = resources / "rclone"
+    shutil.copy2(binary, dest)
+    dest.chmod(dest.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    source = license_source or RCLONE_LICENSE
+    if not source.is_file():
+        raise PackageError(f"找不到 rclone 许可文本：{source}")
+    shutil.copy2(source, resources / "rclone-LICENSE.txt")
+    return dest
+
+
 def discover_identity() -> str | None:
     """用钥匙串里那张可用的签名证书，不写死身份。
 
@@ -215,6 +254,9 @@ def main(argv: list[str] | None = None) -> int:
         app = BUNDLE / f"{name}.app"
         if not app.is_dir():
             raise PackageError(f"找不到 {app}，先跑一次不带 --skip-build 的")
+
+        print("[package] 捆绑 rclone 侧车")
+        bundled = bundle_rclone(app, locate_cached_rclone())
 
         print(f"[package] 签名 app（{identity}）")
         ok, detail = sign_app(app, identity)

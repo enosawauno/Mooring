@@ -62,6 +62,20 @@ if (-not $SkipBuild) {
 if (-not (Test-Path -LiteralPath $PayloadExe)) { throw "payload not found: $PayloadExe" }
 Write-Host ("  payload: {0} ({1:N0} KB)" -f $PayloadExe, ((Get-Item $PayloadExe).Length / 1KB))
 
+# ---------------------------------------------------------------- rclone ----
+Step 'locate rclone'
+$lockPath = Join-Path $root 'scripts\rclone.lock'
+$lockText = Get-Content -LiteralPath $lockPath -Raw -Encoding UTF8
+if ($lockText -notmatch '"version"\s*:\s*"([^"]+)"') { throw "cannot read rclone version from $lockPath" }
+$rcloneVersion = $Matches[1]
+$rcloneExe = Join-Path $root ("target\rclone\{0}\windows-amd64\rclone-v{0}-windows-amd64\rclone.exe" -f $rcloneVersion)
+if (-not (Test-Path -LiteralPath $rcloneExe)) {
+    throw "rclone.exe not found: $rcloneExe (run python scripts/fetch_rclone.py verify)"
+}
+$licenseFile = Join-Path $root 'scripts\rclone-LICENSE.txt'
+if (-not (Test-Path -LiteralPath $licenseFile)) { throw "rclone license missing: $licenseFile" }
+Write-Host ("  rclone: v{0} ({1:N0} KB)" -f $rcloneVersion, ((Get-Item -LiteralPath $rcloneExe).Length / 1KB))
+
 # Compress before embedding: the setup is downloaded, and a 9 MB exe inside an uncompressed
 # resource makes a 9 MB installer. GZip brings it back to what an NSIS build weighs.
 Step 'compress payload'
@@ -73,6 +87,13 @@ $gzip = New-Object IO.Compression.GZipStream($outStream, [IO.Compression.Compres
 $inStream.CopyTo($gzip)
 $gzip.Dispose(); $outStream.Dispose(); $inStream.Dispose()
 Write-Host ("  packed: {0:N0} KB" -f ((Get-Item $gzPayload).Length / 1KB))
+$gzRclone = Join-Path $work 'rclone.exe.gz'
+$inStream = [IO.File]::OpenRead($rcloneExe)
+$outStream = [IO.File]::Create($gzRclone)
+$gzip = New-Object IO.Compression.GZipStream($outStream, [IO.Compression.CompressionMode]::Compress, $true)
+$inStream.CopyTo($gzip)
+$gzip.Dispose(); $outStream.Dispose(); $inStream.Dispose()
+Write-Host ("  packed rclone: {0:N0} KB" -f ((Get-Item $gzRclone).Length / 1KB))
 
 # ---------------------------------------------------------------- compile ----
 Step 'locate csc'
@@ -135,6 +156,8 @@ $cscArgs = @(
     ('/win32icon:' + (Join-Path $crate 'icons\icon.ico')),
     ('/win32manifest:' + (Join-Path $src 'app.manifest')),
     ('/resource:' + $gzPayload + ',payload.Mooring.exe.gz'),
+    ('/resource:' + $gzRclone + ',payload.rclone.exe.gz'),
+    ('/resource:' + $licenseFile + ',rclone-LICENSE.txt'),
     ('/reference:' + (Join-Path $wpf 'PresentationFramework.dll')),
     ('/reference:' + (Join-Path $wpf 'PresentationCore.dll')),
     ('/reference:' + (Join-Path $wpf 'WindowsBase.dll')),

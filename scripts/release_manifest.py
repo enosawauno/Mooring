@@ -9,7 +9,9 @@
   python3 scripts/release_manifest.py --version 0.2.0 \
     --asset macos:arm64:release/Mooring-0.2.0-arm64.dmg \
     --asset windows:x64:release/Mooring-0.2.0-x64.exe \
-    --notes release/notes.txt --out release --sign-key ~/.mooring/release-key.pem
+    --rclone macos:arm64:target/rclone/1.76.1/darwin-arm64/rclone-v1.76.1-osx-arm64/rclone \
+    --rclone windows:x64:target/rclone/1.76.1/windows-amd64/rclone-v1.76.1-windows-amd64/rclone.exe \
+    --notes release/notes.txt --out release --sign-key ~/.mooring/runtime-manifest-signing-key.pem
 """
 
 from __future__ import annotations
@@ -107,6 +109,44 @@ def collect_assets(version: str, specs, allow_missing: bool) -> list:
     return assets
 
 
+DEFAULT_RCLONE_LOCK = Path(__file__).resolve().parent / "rclone.lock"
+
+
+def read_rclone_version(lock_path: Path | None = None) -> str:
+    """从单一来源 rclone.lock 读捆绑的 rclone 版本。"""
+    path = Path(lock_path) if lock_path is not None else DEFAULT_RCLONE_LOCK
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ManifestError(f"读不到 rclone.lock：{exc}")
+    version = str(data.get("version") or "").strip()
+    if not version:
+        raise ManifestError(f"rclone.lock 里没有 version：{path}")
+    return version
+
+
+def attach_rclone(assets: list, specs, version: str) -> None:
+    """把捆绑 rclone 的版本与二进制 sha256 挂到对应平台资产上。"""
+    by_key = {(asset["platform"], asset["arch"]): asset for asset in assets}
+    seen = set()
+    for spec in specs or []:
+        parts = spec.split(":", 2)
+        if len(parts) != 3:
+            raise ManifestError(f"--rclone 需要 platform:arch:路径，收到 {spec!r}")
+        platform, arch, raw_path = (part.strip().lower() for part in (parts[0], parts[1], parts[2]))
+        key = (platform, arch)
+        if key in seen:
+            raise ManifestError(f"{platform}/{arch} 的 rclone 出现了两次")
+        seen.add(key)
+        asset = by_key.get(key)
+        if asset is None:
+            raise ManifestError(f"rclone 对应的安装包资产不存在：{platform}/{arch}")
+        path = Path(raw_path).expanduser()
+        if not path.is_file() or path.stat().st_size <= 0:
+            raise ManifestError(f"rclone 二进制不存在或为空：{path}")
+        asset["rclone"] = {"version": version, "sha256": sha256_of(path)}
+
+
 def read_notes(note_args, notes_file: str | None) -> list:
     notes = [item.strip() for item in (note_args or []) if item and item.strip()]
     if notes_file:
@@ -185,6 +225,13 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(description="生成 latest.json 与 latest.json.sig")
     parser.add_argument("--version", required=True, help="版本号，如 0.2.0")
     parser.add_argument("--asset", action="append", default=[], help="platform:arch:路径，可重复")
+    parser.add_argument(
+        "--rclone",
+        action="append",
+        default=[],
+        help="platform:arch:rclone 二进制路径，可重复；记入对应资产的 rclone 版本与 sha256",
+    )
+    parser.add_argument("--rclone-lock", default=None, help="rclone.lock 路径，默认取 scripts/rclone.lock")
     parser.add_argument("--note", action="append", default=[], help="一条更新说明，可重复")
     parser.add_argument("--notes", help="更新说明文件，一行一条")
     parser.add_argument("--released-at", default=None, help="ISO 时间，默认取当前 UTC")
@@ -210,6 +257,11 @@ def main(argv=None) -> int:
     try:
         version = normalize_version(args.version)
         assets = collect_assets(version, args.asset, args.allow_missing_platforms)
+        if args.rclone:
+            rclone_version = read_rclone_version(
+                Path(args.rclone_lock).expanduser() if args.rclone_lock else None
+            )
+            attach_rclone(assets, args.rclone, rclone_version)
         notes = read_notes(args.note, args.notes)
         released_at = args.released_at or now_iso()
         manifest = build_manifest(version, released_at, notes, assets)

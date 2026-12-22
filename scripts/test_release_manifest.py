@@ -110,6 +110,50 @@ class CollectAssetTests(unittest.TestCase):
             rm.collect_assets("0.2.0", [f"macos:arm64:{dmg}"], allow_missing=False)
 
 
+class RcloneMetadataTests(unittest.TestCase):
+    def test_attaches_rclone_version_and_digest_to_matching_asset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dmg = root / "Mooring-0.2.0-arm64.dmg"
+            exe = root / "Mooring-0.2.0-x64.exe"
+            rclone = root / "rclone-mac"
+            dmg.write_bytes(b"mac")
+            exe.write_bytes(b"win")
+            rclone.write_bytes(b"rclone-bytes")
+            assets = rm.collect_assets(
+                "0.2.0", [f"macos:arm64:{dmg}", f"windows:x64:{exe}"], allow_missing=False
+            )
+            rm.attach_rclone(assets, [f"macos:arm64:{rclone}"], "1.76.1")
+            self.assertEqual(
+                assets[0]["rclone"], {"version": "1.76.1", "sha256": rm.sha256_of(rclone)}
+            )
+            self.assertNotIn("rclone", assets[1])
+
+    def test_rejects_rclone_without_matching_asset_or_duplicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dmg = root / "Mooring-0.2.0-arm64.dmg"
+            rclone = root / "rclone-mac"
+            dmg.write_bytes(b"mac")
+            rclone.write_bytes(b"rclone-bytes")
+            assets = rm.collect_assets("0.2.0", [f"macos:arm64:{dmg}"], allow_missing=True)
+            with self.assertRaises(rm.ManifestError):
+                rm.attach_rclone(assets, [f"windows:x64:{rclone}"], "1.76.1")
+            with self.assertRaises(rm.ManifestError):
+                rm.attach_rclone(
+                    assets, [f"macos:arm64:{rclone}", f"macos:arm64:{rclone}"], "1.76.1"
+                )
+
+    def test_reads_rclone_version_from_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = Path(tmp) / "rclone.lock"
+            lock.write_text('{"version": "1.76.1"}', encoding="utf-8")
+            self.assertEqual(rm.read_rclone_version(lock), "1.76.1")
+            lock.write_text("{}", encoding="utf-8")
+            with self.assertRaises(rm.ManifestError):
+                rm.read_rclone_version(lock)
+
+
 class NotesTests(unittest.TestCase):
     def test_reads_inline_notes(self):
         self.assertEqual(rm.read_notes(["修好重连", " "], None), ["修好重连"])

@@ -35,7 +35,11 @@ namespace Mooring.Setup
     internal sealed class InstallerCore
     {
         private const string PayloadResource = "payload.Mooring.exe.gz";
+        private const string RcloneResource = "payload.rclone.exe.gz";
+        private const string LicenseResource = "rclone-LICENSE.txt";
         private const string AppExeName = "Mooring.exe";
+        private const string RcloneExeName = "rclone.exe";
+        private const string LicenseName = "rclone-LICENSE.txt";
         private const string SetupExeName = "MooringSetup.exe";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Mooring";
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -156,7 +160,7 @@ namespace Mooring.Setup
             using (Stream stream = assembly.GetManifestResourceStream(PayloadResource))
             {
                 if (stream == null) throw new InvalidOperationException("安装包里没有找到 Mooring.exe");
-                // 载荷是 gzip 过的：内嵌不压缩会让 9 MB 的程序把安装包整体顶到 9 MB。
+                // 载荷是 gzip 过的：内嵌不压缩会让程序把安装包整体顶大。
                 using (System.IO.Compression.GZipStream gzip = new System.IO.Compression.GZipStream(
                            stream, System.IO.Compression.CompressionMode.Decompress))
                 using (FileStream file = File.Create(target))
@@ -165,7 +169,31 @@ namespace Mooring.Setup
                 }
             }
 
+            string rclone = Path.Combine(root, RcloneExeName);
+            using (Stream stream = assembly.GetManifestResourceStream(RcloneResource))
+            {
+                if (stream == null) throw new InvalidOperationException("安装包里没有找到 rclone.exe");
+                using (System.IO.Compression.GZipStream gzip = new System.IO.Compression.GZipStream(
+                           stream, System.IO.Compression.CompressionMode.Decompress))
+                using (FileStream file = File.Create(rclone))
+                {
+                    gzip.CopyTo(file);
+                }
+            }
+            string license = Path.Combine(root, LicenseName);
+            using (Stream stream = assembly.GetManifestResourceStream(LicenseResource))
+            {
+                if (stream != null)
+                {
+                    using (FileStream file = File.Create(license))
+                    {
+                        stream.CopyTo(file);
+                    }
+                }
+            }
+
             Note("  解开安装包：" + target + "（" + new FileInfo(target).Length / 1024 + " KB）");
+            Note("  解开引擎：" + rclone + "（" + new FileInfo(rclone).Length / 1024 + " KB）");
             return root;
         }
 
@@ -345,6 +373,16 @@ namespace Mooring.Setup
             string targetExe = Path.Combine(installDir, AppExeName);
             File.Copy(payloadExe, targetExe, true);
             Note("  " + AppExeName + "（" + new FileInfo(targetExe).Length / 1024 + " KB）");
+            string payloadRclone = Path.Combine(payloadRoot, RcloneExeName);
+            if (!File.Exists(payloadRclone)) return InstallResult.Failure("安装包里没有找到 rclone.exe", false);
+            string targetRclone = Path.Combine(installDir, RcloneExeName);
+            File.Copy(payloadRclone, targetRclone, true);
+            Note("  " + RcloneExeName + "（" + new FileInfo(targetRclone).Length / 1024 + " KB）");
+            string payloadLicense = Path.Combine(payloadRoot, LicenseName);
+            if (File.Exists(payloadLicense))
+            {
+                File.Copy(payloadLicense, Path.Combine(installDir, LicenseName), true);
+            }
 
             // 卸载入口就是安装包自己：装一份到安装目录，注册表指向它。
             string setupCopy = Path.Combine(installDir, SetupExeName);
