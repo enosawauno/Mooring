@@ -79,3 +79,41 @@ fn diagnosing_an_unknown_share_is_an_error_not_a_probe() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// 四步自检必须是一条链：前一步没通过，后面的步骤不能拿旧探测结果冒充「通过」或继续「探测中」。
+mod four_step_chain {
+    use mooring_core::ProbeOutcome;
+
+    use crate::diagnose::report;
+
+    #[test]
+    fn a_failed_port_does_not_leave_later_steps_passing_or_probing() {
+        // 127.0.0.2 在本机 loopback 上但 445 没有人监听：端口检测必失败。
+        let view = report("media", "127.0.0.2", Some(ProbeOutcome::Ok));
+        assert_eq!(view.steps[1].result, "fail");
+        assert_eq!(view.steps[2].result, "skip", "端口没通时不能把旧探测的「通过」挂出来");
+        assert_eq!(view.steps[3].result, "skip", "前一步失败后不能还显示探测中");
+        assert_eq!(view.tone, "warn");
+    }
+
+    #[test]
+    fn an_unresolvable_host_marks_every_later_step_as_not_checked() {
+        let view = report("media", "256.256.256.256", Some(ProbeOutcome::Ok));
+        assert_eq!(view.steps[0].result, "fail");
+        for step in &view.steps[1..] {
+            assert_eq!(step.result, "skip", "{} 应当是未检：{:?}", step.name, step.result);
+        }
+        assert_eq!(view.tone, "bad");
+    }
+
+    #[test]
+    fn a_failed_connection_check_does_not_show_probing_after_it() {
+        let view = report("media", "127.0.0.1", Some(ProbeOutcome::ShareMissing));
+        if view.steps[1].result == "ok" {
+            assert_eq!(view.steps[2].result, "fail");
+        } else {
+            assert_eq!(view.steps[2].result, "skip");
+        }
+        assert_eq!(view.steps[3].result, "skip");
+    }
+}

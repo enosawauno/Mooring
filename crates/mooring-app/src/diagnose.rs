@@ -41,7 +41,7 @@ pub fn report(share: &str, host: &str, last: Option<ProbeOutcome>) -> DoctorView
         },
     });
 
-    match &resolved {
+    let port_ok = match &resolved {
         Some(addrs) => {
             let (open, port_cost, why) = port_open(&addrs[0]);
             steps.push(Step {
@@ -50,50 +50,81 @@ pub fn report(share: &str, host: &str, last: Option<ProbeOutcome>) -> DoctorView
                 detail: why,
                 cost: port_cost,
             });
-        }
-        None => steps.push(Step {
-            name: "端口检测".into(),
-            result: "skip".into(),
-            detail: "名字没解析出来，端口不必试".into(),
-            cost: "—".into(),
-        }),
-    }
-
-    match last {
-        Some(outcome) => {
-            let (result, detail) = match outcome {
-                ProbeOutcome::Ok => ("ok", format!("共享 {share} 在列表里")),
-                ProbeOutcome::ShareMissing => ("fail", format!("服务器可达，列表里没有 {share}")),
-                ProbeOutcome::AuthRejected => ("fail", "服务器明确拒绝了认证".to_string()),
-                ProbeOutcome::HostDown => ("fail", "连接被拒".to_string()),
-                ProbeOutcome::Hung => ("hang", "3 秒没有返回".to_string()),
-            };
-            steps.push(Step {
-                name: "连接成功".into(),
-                result: result.into(),
-                detail,
-                cost: "上一次探测".into(),
-            });
-            steps.push(Step {
-                name: "探测进程".into(),
-                result: "probing".into(),
-                detail: "后台探测持续运行中".into(),
-                cost: "—".into(),
-            });
+            open
         }
         None => {
             steps.push(Step {
-                name: "连接成功".into(),
+                name: "端口检测".into(),
                 result: "skip".into(),
-                detail: "还没有探测结果".into(),
+                detail: "名字没解析出来，端口不必试".into(),
                 cost: "—".into(),
             });
-            steps.push(Step {
-                name: "探测进程".into(),
-                result: "probing".into(),
-                detail: "后台探测持续运行中".into(),
-                cost: "—".into(),
-            });
+            false
+        }
+    };
+
+    if resolved.is_none() || !port_ok {
+        // 四步是一条链：前一步没通过，后面的步骤不能拿旧结果冒充「通过」，
+        // 也不能继续显示「探测中」；否则一屏里同时出现失败和成功，天然自相矛盾。
+        let (conn_detail, probe_detail) = if resolved.is_none() {
+            ("地址没解析出来，这一步不做", "地址没解析出来，不再判定")
+        } else {
+            ("端口没通，这一步不做", "端口没通，不再判定")
+        };
+        steps.push(Step {
+            name: "连接成功".into(),
+            result: "skip".into(),
+            detail: conn_detail.into(),
+            cost: "—".into(),
+        });
+        steps.push(Step {
+            name: "探测进程".into(),
+            result: "skip".into(),
+            detail: probe_detail.into(),
+            cost: "—".into(),
+        });
+    } else {
+        match last {
+            Some(outcome) => {
+                let (result, detail) = match outcome {
+                    ProbeOutcome::Ok => ("ok", format!("共享 {share} 在列表里")),
+                    ProbeOutcome::ShareMissing => ("fail", format!("服务器可达，列表里没有 {share}")),
+                    ProbeOutcome::AuthRejected => ("fail", "服务器明确拒绝了认证".to_string()),
+                    ProbeOutcome::HostDown => ("fail", "连接被拒".to_string()),
+                    ProbeOutcome::Hung => ("hang", "3 秒没有返回".to_string()),
+                };
+                steps.push(Step {
+                    name: "连接成功".into(),
+                    result: result.into(),
+                    detail,
+                    cost: "上一次探测".into(),
+                });
+                let connected = result == "ok";
+                steps.push(Step {
+                    name: "探测进程".into(),
+                    result: if connected { "probing".into() } else { "skip".into() },
+                    detail: if connected {
+                        "后台探测持续运行中".into()
+                    } else {
+                        "连接没通过，不再判定".into()
+                    },
+                    cost: "—".into(),
+                });
+            }
+            None => {
+                steps.push(Step {
+                    name: "连接成功".into(),
+                    result: "skip".into(),
+                    detail: "还没有探测结果".into(),
+                    cost: "—".into(),
+                });
+                steps.push(Step {
+                    name: "探测进程".into(),
+                    result: "probing".into(),
+                    detail: "后台探测持续运行中".into(),
+                    cost: "—".into(),
+                });
+            }
         }
     }
 
