@@ -22,7 +22,7 @@ mod sessions;
 mod sync_bridge;
 
 use crate::secrets::Vault;
-use crate::dto::{target_view, SnapshotView, Step, TargetMeta, TimelineView};
+use crate::dto::{target_view, SnapshotView, Step, TargetMeta};
 use platform::platform_with;
 
 #[cfg(target_os = "macos")]
@@ -479,27 +479,6 @@ impl Host {
         Ok(())
     }
 
-    /// 时间线：只读已经落盘的那份。
-    ///
-    /// 核心只写不读（它拿不到「用户想按什么筛」），界面读一份倒序的最近若干行就够了。
-    pub fn timeline(&self, id: Option<&str>, limit: usize) -> TimelineView {
-        let target = id.and_then(|id| {
-            let live = lock(&self.live);
-            live.metas
-                .iter()
-                .chain(live.disabled.iter())
-                .find(|meta| meta.id == id)
-                .map(|meta| (meta.host.clone(), meta.share.clone()))
-        });
-
-        match target {
-            Some((host, share)) => {
-                crate::host_util::timeline_page(&self.state_dir, Some((&host, &share)), limit)
-            }
-            None => crate::host_util::timeline_page(&self.state_dir, None, limit),
-        }
-    }
-
     /// 用真实探测验一组还没写进配置的值：向导里的「测试连接」走这条。
     pub fn check(&self, host: &str, share: &str, username: &str) -> Vec<Step> {
         crate::diagnose::steps(host, share, username)
@@ -675,7 +654,6 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::host_util::parse_line;
     use mooring_core::{Entry, ProbeOutcome, State, TargetId};
 
     fn entry(state: State, last: Option<ProbeOutcome>, last_ms: Option<u64>) -> Entry {
@@ -788,15 +766,6 @@ mod tests {
         );
         assert_eq!(view.intent, "unmounted");
         assert_eq!(view.last, None);
-    }
-
-    #[test]
-    fn a_timeline_line_with_an_unknown_verb_is_dropped() {
-        assert!(parse_line(r#"{"at":1,"host":"h","share":"s","what":"mystery"}"#).is_none());
-        assert!(parse_line("not json").is_none());
-        let row = parse_line(r#"{"at":1,"host":"h","share":"s","what":"dropout"}"#).unwrap();
-        assert_eq!(row.what, "dropout");
-        assert_eq!(row.at, 1);
     }
 
     #[test]
@@ -917,7 +886,7 @@ mod tests {
         // 诊断走的是另一条路：现解析、现连端口，再叠上最近一次探测的结论。
         let doctor = host.diagnose("probe").expect("诊断应当给出结果");
         assert_eq!(doctor.steps.len(), 4);
-        assert_eq!(doctor.steps[0].name, "名字解析");
+        assert_eq!(doctor.steps[0].name, "地址解析");
         assert_eq!(doctor.steps[0].result, "ok", "字面地址应当解析得出来");
         assert_ne!(doctor.tone, "ok", "探不通就不该报通过");
     }

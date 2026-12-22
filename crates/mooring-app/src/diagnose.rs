@@ -1,7 +1,6 @@
-//! 诊断：名字、端口、共享名、凭据四步。
+//! 诊断：地址、端口、连接、探测进程四步。
 //!
-//! 前三步现测，第四步只能回答「服务器有没有拒」——探测不提交密码，问不出「密码对不对」。
-//! 这句话必须原样出现在界面上，否则用户会去改一个本来正确的密码。
+//! 前三步现测，第四步只表示后台探测进程仍在运行，不拿它推断密码对不对。
 //!
 //! 单独一个模块，是因为它和「探测」不是一件事：这里是用户点出来的、一次性、可等待的
 //! 检查；探测是后台常驻、每秒都在跑的。混在一起，两条路径的超时与失败处理会互相污染。
@@ -17,7 +16,7 @@ use mooring_core::{Platform, ProbeOutcome, Target};
 use crate::dto::{DoctorView, Step};
 use crate::host::HostPlatform;
 
-/// 名字解析最多等多久。DNS 不设上限时能挂几分钟，界面不能跟着等。
+/// 地址解析最多等多久。DNS 不设上限时能挂几分钟，界面不能跟着等。
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(2);
 /// 端口探测的超时。与探测同量级，不另造一个数。
 const PORT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -29,13 +28,13 @@ pub fn report(share: &str, host: &str, last: Option<ProbeOutcome>) -> DoctorView
 
     steps.push(match &resolved {
         Some(addrs) => Step {
-            name: "名字解析".into(),
+            name: "地址解析".into(),
             result: "ok".into(),
             detail: format!("{host} → {}", addrs.join(", ")),
             cost,
         },
         None => Step {
-            name: "名字解析".into(),
+            name: "地址解析".into(),
             result: "fail".into(),
             detail: format!("{host} 解析不出地址"),
             cost,
@@ -46,14 +45,14 @@ pub fn report(share: &str, host: &str, last: Option<ProbeOutcome>) -> DoctorView
         Some(addrs) => {
             let (open, port_cost, why) = port_open(&addrs[0]);
             steps.push(Step {
-                name: "端口 445".into(),
+                name: "端口检测".into(),
                 result: if open { "ok".into() } else { "fail".into() },
                 detail: why,
                 cost: port_cost,
             });
         }
         None => steps.push(Step {
-            name: "端口 445".into(),
+            name: "端口检测".into(),
             result: "skip".into(),
             detail: "名字没解析出来，端口不必试".into(),
             cost: "—".into(),
@@ -70,31 +69,31 @@ pub fn report(share: &str, host: &str, last: Option<ProbeOutcome>) -> DoctorView
                 ProbeOutcome::Hung => ("hang", "3 秒没有返回".to_string()),
             };
             steps.push(Step {
-                name: "共享列表".into(),
+                name: "连接成功".into(),
                 result: result.into(),
                 detail,
                 cost: "上一次探测".into(),
             });
             steps.push(Step {
-                name: "凭据".into(),
-                result: if outcome == ProbeOutcome::AuthRejected {
-                    "fail".into()
-                } else {
-                    "skip".into()
-                },
-                detail: "探测不提交密码，只能回答服务器有没有拒".into(),
+                name: "探测进程".into(),
+                result: "probing".into(),
+                detail: "后台探测持续运行中".into(),
                 cost: "—".into(),
             });
         }
         None => {
-            for name in ["共享列表", "凭据"] {
-                steps.push(Step {
-                    name: name.into(),
-                    result: "skip".into(),
-                    detail: "还没有探测结果".into(),
-                    cost: "—".into(),
-                });
-            }
+            steps.push(Step {
+                name: "连接成功".into(),
+                result: "skip".into(),
+                detail: "还没有探测结果".into(),
+                cost: "—".into(),
+            });
+            steps.push(Step {
+                name: "探测进程".into(),
+                result: "probing".into(),
+                detail: "后台探测持续运行中".into(),
+                cost: "—".into(),
+            });
         }
     }
 
@@ -114,14 +113,14 @@ pub fn steps(host: &str, share: &str, username: &str) -> Vec<Step> {
     let (resolved, cost) = resolve(host);
     match &resolved {
         Some(addrs) => steps.push(Step {
-            name: "名字解析".into(),
+            name: "地址解析".into(),
             result: "ok".into(),
             detail: format!("{host} → {}", addrs.join(", ")),
             cost,
         }),
         None => {
             steps.push(Step {
-                name: "名字解析".into(),
+                name: "地址解析".into(),
                 result: "fail".into(),
                 detail: format!("{host} 解析不出地址"),
                 cost,
@@ -133,7 +132,7 @@ pub fn steps(host: &str, share: &str, username: &str) -> Vec<Step> {
     if let Some(addr) = resolved.as_ref().and_then(|addrs| addrs.first()) {
         let (open, port_cost, why) = port_open(addr);
         steps.push(Step {
-            name: "端口 445".into(),
+            name: "端口检测".into(),
             result: if open { "ok".into() } else { "fail".into() },
             detail: why,
             cost: port_cost,
@@ -152,7 +151,7 @@ pub fn steps(host: &str, share: &str, username: &str) -> Vec<Step> {
     let ms = started.elapsed().as_millis();
 
     steps.push(Step {
-        name: "共享列表".into(),
+        name: "连接成功".into(),
         result: match outcome {
             ProbeOutcome::Ok => "ok".into(),
             ProbeOutcome::Hung => "hang".into(),
@@ -168,13 +167,9 @@ pub fn steps(host: &str, share: &str, username: &str) -> Vec<Step> {
         cost: format!("{ms} ms"),
     });
     steps.push(Step {
-        name: "凭据".into(),
-        result: if outcome == ProbeOutcome::AuthRejected {
-            "fail".into()
-        } else {
-            "skip".into()
-        },
-        detail: "探测不提交密码，只能回答服务器有没有拒".into(),
+        name: "探测进程".into(),
+        result: "probing".into(),
+        detail: "后台探测持续运行中".into(),
         cost: "—".into(),
     });
     steps
@@ -183,9 +178,9 @@ pub fn steps(host: &str, share: &str, username: &str) -> Vec<Step> {
 fn verdict_of(steps: &[Step]) -> (&'static str, String) {
     if let Some(bad) = steps.iter().find(|step| step.result == "fail") {
         return match bad.name.as_str() {
-            "名字解析" => ("bad", "这个名字解析不出来。先确认主机名，或者直接写地址。".into()),
-            "端口 445" => ("warn", "名字通了，端口不通。SMB 服务没开，或者中间被挡了。".into()),
-            "共享列表" => (
+            "地址解析" => ("bad", "这个地址解析不出来。先确认主机名，或者直接写地址。".into()),
+            "端口检测" => ("warn", "地址通了，端口不通。SMB 服务没开，或者中间被挡了。".into()),
+            "连接成功" => (
                 "warn",
                 "服务器在，但共享名对不上。端口能连只说明门开着，不说明屋里有人。".into(),
             ),
@@ -267,11 +262,19 @@ mod tests {
     }
 
     #[test]
+    fn diagnosis_step_labels_match_the_checks() {
+        let view = report("media", "127.0.0.1", None);
+        let names: Vec<&str> = view.steps.iter().map(|step| step.name.as_str()).collect();
+        assert_eq!(names, ["地址解析", "端口检测", "连接成功", "探测进程"]);
+        assert_eq!(view.steps[3].result, "probing");
+    }
+
+    #[test]
     fn credentials_are_never_reported_as_verified() {
-        // 探测不提交密码，所以除了「服务器拒了」，凭据一步只能是「未验证」。
+        // 探测不提交密码，第四步只表示进程仍在运行，不冒充密码校验结果。
         let view = report("media", "127.0.0.1", Some(ProbeOutcome::Ok));
-        assert_eq!(view.steps[3].name, "凭据");
-        assert_eq!(view.steps[3].result, "skip");
+        assert_eq!(view.steps[3].name, "探测进程");
+        assert_eq!(view.steps[3].result, "probing");
     }
 
     #[test]

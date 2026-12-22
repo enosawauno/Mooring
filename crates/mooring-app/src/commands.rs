@@ -11,7 +11,7 @@ use crate::dto::{
     DoctorView, FeedbackDraftInput, FeedbackLoaded, FeedbackOutcomeView, FeedbackPreviewView,
     HostSession, ShareLogRow, SnapshotView, Step, SyncCredentialHintView, SyncDetailView,
     SyncDirEntryView, SyncHostKeyView, SyncRunReportView, SyncSaveResult, SyncSnapshotView,
-    SyncTaskDraft, TimelineView,
+    SyncTaskDraft,
 };
 use crate::host::Host;
 use crate::lock::Session;
@@ -287,19 +287,6 @@ pub fn clear_host_sessions(
     id: String,
 ) -> Result<Vec<HostSession>, String> {
     host.clear_host_sessions(&id)
-}
-
-/// 读时间线要把整份文件解析一遍，和诊断同一种风险：同步命令会占住主线程。
-#[tauri::command]
-pub async fn timeline(
-    host: State<'_, Arc<Host>>,
-    id: Option<String>,
-    limit: Option<usize>,
-) -> Result<TimelineView, String> {
-    let host = host.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || host.timeline(id.as_deref(), limit.unwrap_or(50)))
-        .await
-        .map_err(|err| format!("时间线没能读出来：{err}"))
 }
 
 /// 诊断要等网络，不能放在主线程上跑：同步命令是在 IPC 回调里直接执行的，

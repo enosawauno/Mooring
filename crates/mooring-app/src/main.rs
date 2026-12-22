@@ -268,7 +268,6 @@ fn main() {
             commands::act,
             commands::remove_target,
             commands::recheck,
-            commands::timeline,
             commands::share_log,
             commands::host_sessions,
             commands::clear_host_sessions,
