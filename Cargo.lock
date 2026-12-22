@@ -2207,7 +2207,7 @@ dependencies = [
 
 [[package]]
 name = "mooring-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.2.17",
@@ -2226,7 +2226,7 @@ dependencies = [
 
 [[package]]
 name = "mooring-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mooring-core",
  "mooring-platform-mac",
@@ -2235,18 +2235,18 @@ dependencies = [
 
 [[package]]
 name = "mooring-core"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "mooring-platform-mac"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mooring-core",
 ]
 
 [[package]]
 name = "mooring-platform-win"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mooring-core",
 ]

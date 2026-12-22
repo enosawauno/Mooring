@@ -8,7 +8,7 @@
 const SNAPSHOT = {
   scannedAgo: 4,
   interval: 15,
-  version: "0.1.0",
+  version: "0.2.0",
   degraded: null,
 
   targets: [
