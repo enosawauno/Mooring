@@ -396,3 +396,129 @@ fn sync_preview_conflict_policy_uses_fixed_cards_and_floating_picker() {
         "警示条里的数字跟在句子里，不能沿用卡片的补位字符，否则标签两侧会撑出空白"
     );
 }
+
+#[test]
+fn sync_detail_has_a_log_entry_toggle_and_no_flat_transfer_list() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
+    let app = std::fs::read_to_string(root.join("ui/app.js")).expect("应当读到 app.js");
+    let css = std::fs::read_to_string(root.join("ui/events.css")).expect("应当读到 events.css");
+
+    let detail = js
+        .split("function syncDetailHTML")
+        .nth(1)
+        .expect("应当有同步详情视图")
+        .split("function syncView")
+        .next()
+        .expect("详情视图应当完整");
+    assert!(
+        detail.contains("data-act=\"sync-detail-log\""),
+        "同步详情标题栏右上角要有传输日志入口"
+    );
+    assert!(
+        !detail.contains("同步失败文件"),
+        "文件级失败明细不再平铺在详情页，改由传输日志统一展示"
+    );
+
+    assert!(
+        app.contains("action === \"sync-detail-log\"") && app.contains("action === \"sync-detail-back\""),
+        "点日志入口切换整卡、点返回回到概览"
+    );
+    let back = app
+        .split("action === \"sync-detail-back\"")
+        .nth(1)
+        .expect("应当有返回概览处理")
+        .split("if (action.startsWith")
+        .next()
+        .expect("返回处理应当完整");
+    assert!(
+        back.contains("state.freshSyncView = true"),
+        "从传输日志返回时跳过详情滚动恢复，不能把历史记录表直接滚到底：{back}"
+    );
+    let patch = app
+        .split("function patchContent(el) {")
+        .nth(1)
+        .expect("应当有内容区局部重绘")
+        .split("\nfunction render()")
+        .next()
+        .expect("重绘函数应当完整");
+    assert!(
+        patch.contains("node.scrollHeight > node.clientHeight + 2")
+            && patch.contains("canScroll && node.scrollTop")
+            && patch.contains("sel === \".event-log\" && !canScroll"),
+        "普通容器没撑出滚动条不算贴底；日志区未撑出时正停在最新处，撑满后要继续跟随到底"
+    );
+    let open = app
+        .split("action === \"sync-detail-log\"")
+        .nth(1)
+        .expect("应当有日志入口处理")
+        .split("action === \"sync-detail-back\"")
+        .next()
+        .expect("日志入口处理应当完整");
+    assert!(
+        open.contains("syncScrollLogToLatest") && app.contains("function syncScrollLogToLatest"),
+        "运行中点开传输日志要先落到最新一条，用户往上翻后不回拉：{open}"
+    );
+
+    assert!(
+        css.contains(".detail-log-entry {") && css.contains(".detail-log-back {"),
+        "复用共享详情那套日志入口与返回按钮的样式"
+    );
+}
+
+#[test]
+fn sync_detail_log_view_lists_success_and_failure_in_file_order() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let js = std::fs::read_to_string(root.join("ui/sync-ui.js")).expect("应当读到 sync-ui.js");
+
+    let view = js
+        .split("function syncDetailLogHTML")
+        .nth(1)
+        .expect("应当有同步传输日志视图")
+        .split("function syncView")
+        .next()
+        .expect("日志视图应当完整");
+    assert!(view.contains("detail-log"), "日志视图复用详情卡样式");
+    assert!(view.contains("data-act=\"sync-detail-back\""), "日志视图顶部要有返回按钮");
+    assert!(view.contains("logs"), "日志视图从 detail.logs 取文件级明细");
+    assert!(
+        view.contains("k-${esc(e.kind)}") && view.contains("event-line"),
+        "每行按 kind 着色，成功与失败同一套逐行样式"
+    );
+    assert!(
+        view.contains("e.path") && view.contains("e.reason"),
+        "每行显示文件路径与结果原文"
+    );
+    assert!(
+        view.contains("logClock(e.at_ms)"),
+        "时间戳复用时区与共享详情日志一致的时分秒格式"
+    );
+    assert!(
+        view.contains("log_total"),
+        "明细被截断时用总数说明只展示了最近多少条"
+    );
+
+    let sync_view = js
+        .split("function syncView")
+        .nth(1)
+        .expect("应当有同步页视图")
+        .split("function syncFormHTML")
+        .next()
+        .unwrap_or("");
+    assert!(
+        sync_view.contains("syncDetailLogHTML") && sync_view.contains("detailLogId"),
+        "点入口后整卡切换成日志视图，返回时回到概览"
+    );
+
+    let refresh = js
+        .split("async function refreshSyncSnapshot")
+        .nth(1)
+        .expect("应当有同步快照刷新")
+        .split("async function loadSyncDetail")
+        .next()
+        .expect("刷新函数应当完整");
+    assert!(
+        refresh.contains("state.detailLogId === sync.selected") && refresh.contains("await loadSyncDetail(sync.selected)"),
+        "传输日志打开时每次轮询都重读明细，运行中的新文件事件才会持续出现"
+    );
+}

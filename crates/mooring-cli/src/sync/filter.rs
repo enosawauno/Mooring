@@ -9,6 +9,9 @@ use crate::config::{SyncRules, SyncTask};
 pub const PRESET_EXCLUDES: &[&str] = &[
     ".DS_Store",
     "Thumbs.db",
+    // Windows 桌面/文件夹自带的系统文件与快捷方式：不需要进同步目标。
+    "desktop.ini",
+    "*.lnk",
     "node_modules",
     ".git",
     ".cache",

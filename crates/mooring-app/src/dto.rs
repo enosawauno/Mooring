@@ -401,6 +401,7 @@ pub struct SyncConflictRenameView {
 pub struct SyncDetailView {
     pub history: Vec<SyncHistoryRow>,
     pub logs: Vec<SyncLogRow>,
+    pub log_total: usize,
     pub conflict_groups: Vec<Vec<String>>,
     pub conflict_renames: Vec<SyncConflictRenameView>,
     pub skipped_dirs: Vec<String>,

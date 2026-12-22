@@ -45,6 +45,14 @@ function fmtSyncBytes(bytes) {
   return `${n} B`;
 }
 
+/* 传输日志里逐文件事件的短标签：与后端 kind 一一对应。 */
+const SYNC_LOG_KIND = {
+  copied: "复制",
+  deleted: "删除",
+  moved: "移动",
+  failure: "失败"
+};
+
 function fmtSyncAt(ms) {
   if (!ms) return "—";
   const d = new Date(ms);
@@ -358,7 +366,6 @@ function syncHostLabel(host) {
 
 function syncDetailHTML(task, detail) {
   const p = task.progress;
-  const failures = (p && p.failures) || [];
   const history = (detail && detail.history) || [];
   const groups = (detail && detail.conflict_groups) || [];
   const renames = (detail && detail.conflict_renames) || [];
@@ -372,6 +379,7 @@ function syncDetailHTML(task, detail) {
         <div>
           <div class="detail-title">${esc(task.name || task.id)}</div>
         </div>
+        <button class="detail-log-entry" data-act="sync-detail-log" data-id="${esc(task.id)}" title="查看传输日志" aria-label="查看传输日志">${ICONS.log}</button>
       </div>
 
       <div class="detail-meta">
@@ -404,8 +412,6 @@ function syncDetailHTML(task, detail) {
         <button class="btn" data-act="sync-delete" data-id="${esc(task.id)}">${state.sync.pendingDelete === task.id ? "确认删除" : "删除任务"}</button>
       </div>
 
-      ${failures.length ? `<div class="events sync-block"><div class="events-head"><span>同步失败文件（${failures.length}）</span></div><div class="event-log">${failures.slice(0, 100).map((f) => `<div class="event-line k-warn"><span class="event-at">${esc(fmtSyncAt(f.at_ms))}</span><span class="event-kind">同步失败</span><span class="event-text">${esc(f.path)} · ${esc(f.reason)}</span></div>`).join("")}</div></div>` : ""}
-
       ${groups.length || skipped.length ? `<div class="events sync-block"><div class="events-head"><span>大小写冲突（${groups.length} 组）</span></div>
         ${groups.map((group) => {
           const hits = renames.filter((item) => group.indexOf(item.from) >= 0);
@@ -421,6 +427,37 @@ function syncDetailHTML(task, detail) {
         ${history.length ? `<table class="tl sync-table"><colgroup><col><col><col><col><col></colgroup><thead><tr><th>时刻</th><th>结果</th><th class="right">传输</th><th class="right">文件</th><th class="right">失败</th></tr></thead><tbody>
           ${history.slice(0, 50).map((row) => `<tr><td class="mono">${esc(fmtSyncAt(row.at_ms))}</td><td>${esc(row.result)}</td><td class="right mono">${esc(fmtSyncBytes(row.bytes))}</td><td class="right mono">${row.files}</td><td class="right mono">${row.failures}</td></tr>`).join("")}
         </tbody></table>` : '<div class="event empty-row">还没有同步历史</div>'}
+      </div>
+    </div>`;
+}
+
+/* 点详情头的日志 icon 后，整张卡切换为传输日志：成功与失败的文件按发生顺序排，
+   复用共享详情的日志卡头部与返回按钮。 */
+function syncDetailLogHTML(task, detail) {
+  const logs = ((detail && detail.logs) || []).slice().reverse();
+  const total = detail && detail.log_total != null ? detail.log_total : logs.length;
+  return `
+    <div class="detail detail-log">
+      <div class="detail-log-head">
+        <div>
+          <div class="detail-title">${esc(task.name || task.id)} · 传输日志</div>
+          ${total > logs.length ? `<div class="detail-sub">最近 ${logs.length} 条 / 共 ${total} 条</div>` : ""}
+        </div>
+        <button class="detail-log-back" data-act="sync-detail-back" title="返回概览" aria-label="返回概览">${ICONS.back}</button>
+      </div>
+      <div class="events">
+        ${
+          logs.length
+            ? `<div class="event-log" role="log">
+                ${logs.map((e) => {
+                  const path = e.path || "";
+                  const reason = e.reason || "";
+                  const action = path && reason.startsWith(path + ": ") ? reason.slice(path.length + 2) : reason;
+                  return `<div class="event-line k-${esc(e.kind)}"><span class="event-at">${esc(logClock(e.at_ms))}</span><span class="event-kind">${esc(SYNC_LOG_KIND[e.kind] || "记录")}</span><span class="event-text">${esc(path)}${action ? ` · ${esc(action)}` : ""}</span></div>`;
+                }).join("")}
+              </div>`
+            : '<div class="event empty-row">这个任务还没有传输记录</div>'
+        }
       </div>
     </div>`;
 }
@@ -447,7 +484,7 @@ function syncView(model) {
         ${tasks.map((task) => `<div class="row-wrap ${selected && task.id === selected.id ? "on" : ""}">${syncRowHTML(task, true)}</div>`).join("")}
       </div>
     </div>
-    <div class="detail-wrap">${syncDetailHTML(selected, state.sync.detail)}</div>
+    <div class="detail-wrap">${state.detailLogId === selected.id ? syncDetailLogHTML(selected, state.sync.detail) : syncDetailHTML(selected, state.sync.detail)}</div>
   </div>`;
 }
 
@@ -1531,7 +1568,11 @@ async function refreshSyncSnapshot() {
     if (!sync.selected || !tasks.some((t) => t.id === sync.selected)) {
       sync.selected = tasks[0] ? tasks[0].id : null;
     }
-    if (sync.selected && (!sync.detailId || sync.detailId !== sync.selected)) {
+    if (
+      sync.selected &&
+      (!sync.detailId || sync.detailId !== sync.selected || state.detailLogId === sync.selected)
+    ) {
+      /* 打开传输日志时每次轮询都重读明细：任务运行期间新写入的文件事件要立刻出现。 */
       await loadSyncDetail(sync.selected);
     }
   } catch (err) {
@@ -2265,6 +2306,7 @@ function syncSelectOnClick(target) {
   sync.selected = id;
   sync.detail = null;
   sync.detailId = null;
+  state.detailLogId = null;
   /* 旧任务的滚动位置留在失败日志深处，换卡后不能带过去。 */
   const detail = document.querySelector(".detail");
   if (detail) detail.scrollTop = 0;

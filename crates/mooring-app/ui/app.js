@@ -206,7 +206,14 @@ function patchContent(el) {
     .map((sel) => {
       const node = section.querySelector(sel);
       if (!node) return null;
-      const atBottom = node.scrollTop + node.clientHeight >= node.scrollHeight - 2;
+      /* 内容没撑出滚动条时不能算「贴底」：否则切到内容更短的视图（如传输日志）
+         会被标成 atBottom，回到概览时反而把历史表直接滚到底。 */
+      const canScroll = node.scrollHeight > node.clientHeight + 2;
+      /* 日志是追加型尾部：还没撑出滚动条说明正停在最新处，之后新行把它撑满时
+         要继续跟随到底，而不是停在顶部。其余容器只有真的能滚时才谈贴底。 */
+      const followTail = sel === ".event-log" && !canScroll;
+      const atBottom =
+        followTail || (canScroll && node.scrollTop + node.clientHeight >= node.scrollHeight - 2);
       return { sel, top: node.scrollTop, atBottom };
     })
     .filter(Boolean);
@@ -311,7 +318,13 @@ function signatureOf(model) {
   return JSON.stringify({
     sync: syncSig,
     syncSelected: state.sync ? state.sync.selected : null,
-    syncDetail: state.sync && state.sync.detail ? [state.sync.detail.history.length, state.sync.detail.logs.length, state.sync.detail.conflict_groups.length] : null,
+    syncDetail: state.sync && state.sync.detail
+      ? [
+          state.sync.detail.history.length,
+          state.detailLogId ? state.sync.detail.log_total || state.sync.detail.logs.length : 0,
+          state.sync.detail.conflict_groups.length
+        ]
+      : null,
     degraded: model.degraded,
     view: state.view,
     stage: state.stage,
@@ -1478,7 +1491,34 @@ document.addEventListener("pointerdown", (event) => {
   lockFocus();
 });
 
+/* 运行中的任务打开传输日志时，先落到最新一条（文件顺序的末尾）；
+   用户随后往上翻看旧记录则保位置，不回拉。 */
+function syncScrollLogToLatest() {
+  const id = state.detailLogId;
+  const task = id && typeof syncTaskOf === "function" ? syncTaskOf(id) : null;
+  const progress = task && task.progress;
+  const live = progress && ["running", "dry_run", "retrying"].indexOf(progress.state) >= 0;
+  if (!live) return;
+  const detail = document.querySelector(".detail-log");
+  const log = detail && detail.querySelector(".event-log");
+  if (log) log.scrollTop = log.scrollHeight;
+  if (detail) detail.scrollTop = detail.scrollHeight;
+}
+
 async function dispatch(action, id) {
+  if (action === "sync-detail-log") {
+    state.detailLogId = id || (state.sync && state.sync.selected) || null;
+    render();
+    syncScrollLogToLatest();
+    return;
+  }
+  if (action === "sync-detail-back") {
+    state.detailLogId = null;
+    /* 传输日志滚过整张卡时，返回概览必须从顶部开始，不能把日志的滚动位置带过去。 */
+    state.freshSyncView = true;
+    render();
+    return;
+  }
   if (action.startsWith("sync-")) {
     if (!state.live) {
       toast("演示数据不支持同步操作");

@@ -11,8 +11,9 @@ use mooring_cli::{SyncBackend, SyncTask};
 use super::conflict::ConflictChoice;
 use super::launch::RemoteAuth;
 use super::persist::{
-    append_history, append_logs, append_timeline_event, failure_from_log_line, push_speed_sample,
-    set_progress, SyncFailure, SyncHistoryEntry, SyncLogEntry, SyncProgress,
+    append_history, append_logs_streaming, append_timeline_event, failure_from_log_line,
+    file_event_from_log_line, prune_task_logs, push_speed_sample, set_progress, SyncFailure,
+    SyncHistoryEntry, SyncLogEntry, SyncProgress,
 };
 use super::rc::{
     smb_budget_per_task, stats_group, CopyFileRequest, CopyRequest, JobStatus, RcClient,
@@ -175,37 +176,68 @@ impl LogTail {
     fn drain(
         &mut self,
         backend: SyncBackend,
+        state_dir: &Path,
         at_ms: u64,
+        task_id: &str,
+        run_id: u64,
         failures: &mut Vec<SyncFailure>,
-    ) -> bool {
+    ) -> Result<bool, String> {
         let Some(path) = self.path.clone() else {
-            return false;
+            return Ok(false);
         };
         let Ok(mut file) = File::open(&path) else {
-            return false;
+            return Ok(false);
         };
         let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
         if len < self.offset {
             self.offset = 0;
         }
         if file.seek(SeekFrom::Start(self.offset)).is_err() {
-            return false;
+            return Ok(false);
         }
         let mut text = String::new();
         if file.read_to_string(&mut text).is_err() {
-            return false;
+            return Ok(false);
         }
         let complete = text.rfind('\n').map(|index| index + 1).unwrap_or(0);
         self.offset += complete as u64;
         let mut auth = false;
+        let mut events: Vec<SyncLogEntry> = Vec::new();
         for line in text[..complete].lines() {
             match ingest_log_line(backend, line, at_ms) {
                 LogVerdict::AuthRejected => auth = true,
-                LogVerdict::Failure(failure) => failures.push(failure),
-                LogVerdict::Ignore => {}
+                LogVerdict::Failure(failure) => {
+                    // 失败与成功都进同一份逐文件日志，按读到的顺序排列。
+                    events.push(SyncLogEntry {
+                        task_id: task_id.to_string(),
+                        run_id,
+                        at_ms,
+                        kind: "failure".to_string(),
+                        path: Some(failure.path.clone()),
+                        reason: Some(failure.reason.clone()),
+                    });
+                    failures.push(failure);
+                }
+                LogVerdict::Ignore => {
+                    if let Some(event) = file_event_from_log_line(line, at_ms) {
+                        events.push(SyncLogEntry {
+                            task_id: task_id.to_string(),
+                            run_id,
+                            at_ms,
+                            kind: event.kind.as_str().to_string(),
+                            path: Some(event.path),
+                            reason: Some(event.reason),
+                        });
+                    }
+                }
             }
         }
-        auth
+        // 每轮读到的新事件立刻落盘，任务还在跑时界面就能刷新出逐文件进度，
+        // 而不是等整轮结束才一次性出现。
+        if !events.is_empty() {
+            append_logs_streaming(state_dir, &events)?;
+        }
+        Ok(auth)
     }
 }
 
@@ -270,29 +302,6 @@ fn progress_from_stats(
     progress
 }
 
-fn persist_failures(
-    state_dir: &Path,
-    task_id: &str,
-    run_id: u64,
-    failures: &[SyncFailure],
-) -> Result<(), String> {
-    if failures.is_empty() {
-        return Ok(());
-    }
-    let entries: Vec<SyncLogEntry> = failures
-        .iter()
-        .map(|failure| SyncLogEntry {
-            task_id: task_id.to_string(),
-            run_id,
-            at_ms: failure.at_ms,
-            kind: "failure".to_string(),
-            path: Some(failure.path.clone()),
-            reason: Some(failure.reason.clone()),
-        })
-        .collect();
-    append_logs(state_dir, &entries)
-}
-
 fn finish(
     request: &TaskRunRequest<'_>,
     status: RunStatus,
@@ -311,7 +320,7 @@ fn finish(
     progress.message = message.to_string();
     progress.failures = failures.to_vec();
     set_progress(request.state_dir, progress)?;
-    persist_failures(request.state_dir, &task.id, request.run_id, failures)?;
+    prune_task_logs(request.state_dir, &task.id, request.now_ms)?;
     append_history(
         request.state_dir,
         SyncHistoryEntry {
@@ -486,7 +495,14 @@ pub fn run_task(
                         rename_done[index] = Some(current);
                     }
                 }
-                if log_tail.drain(task.backend, request.now_ms, &mut failures) {
+                if log_tail.drain(
+                    task.backend,
+                    request.state_dir,
+                    request.now_ms,
+                    &task.id,
+                    request.run_id,
+                    &mut failures,
+                )? {
                     auth_hit = true;
                 }
                 if let Ok(current) = client.stats(&group) {
@@ -532,7 +548,14 @@ pub fn run_task(
                 }
                 sleep(request.poll_interval);
             }
-            if log_tail.drain(task.backend, request.now_ms, &mut failures) {
+            if log_tail.drain(
+                task.backend,
+                request.state_dir,
+                request.now_ms,
+                &task.id,
+                request.run_id,
+                &mut failures,
+            )? {
                 auth_hit = true;
             }
             let mut phase_status = main_done.expect("循环结束主任务应当已结束");

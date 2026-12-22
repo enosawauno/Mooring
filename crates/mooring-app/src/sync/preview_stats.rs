@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use mooring_cli::SyncTask;
 
-pub const COUNT_TIMEOUT: Duration = Duration::from_secs(30);
+pub const COUNT_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn count_listed_files(
     rclone: &Path,
@@ -44,7 +44,10 @@ fn count_listed_files(
         match child.try_wait() {
             Ok(Some(status)) => {
                 let out = reader.join().unwrap_or_default();
-                if !status.success() {
+                // rclone 6 = 次要错误：整盘根目录里的系统保护目录（如 .Trashes）
+                // 打不开时它会把其余文件照常列完再以 6 退出。这里只差数量，
+                // 列表本身仍完整可用；按 0 以外的非零一律报错会让整盘统计永远失败。
+                if !status.success() && status.code() != Some(6) {
                     return Err("统计源文件失败".to_string());
                 }
                 return Ok(out.lines().filter(|line| !line.trim().is_empty()).count() as u64);

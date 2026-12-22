@@ -150,6 +150,20 @@
   color: var(--accent-orange);
 }
 
+/* 传输日志的逐文件记录：成功传完的与失败同处一份日志，按发生顺序展示；失败用告警色。 */
+.k-copied .event-kind,
+.k-moved .event-kind {
+  color: var(--accent-green);
+}
+
+.k-deleted .event-kind {
+  color: var(--text-tertiary);
+}
+
+.k-failure .event-kind {
+  color: var(--accent-orange);
+}
+
 .k-dropout .event-kind {
   color: var(--accent-red);
 }

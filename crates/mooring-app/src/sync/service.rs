@@ -25,7 +25,7 @@ use super::guard::{GuardSpec, ENGINE_LOG_FILE};
 use super::htpasswd::{htpasswd_line, random_password, remove_htpasswd, write_htpasswd, HTPASSWD_FILE};
 use super::launch::{engine_args, locate_rclone, obscure_password, RemoteAuth};
 use super::persist::{
-    append_timeline_event, has_real_history, read_history, read_logs, read_progress,
+    append_timeline_event, has_real_history, read_history, read_latest_run_logs, read_progress,
     record_failure, reset_task_history, SyncProgress,
 };
 use super::precheck;
@@ -41,13 +41,15 @@ use super::trigger::{
     WatcherEvent, REALTIME_DEBOUNCE_MS,
 };
 use super::webdav_cert;
-
 use crate::dto::{
     SyncDetailView, SyncDirEntryView, SyncFailureView, SyncFormHistoryView, SyncHistoryRow,
     SyncHostKeyView, SyncLogRow, SyncProgressView, SyncRemoteBrowseDraft, SyncRemoteDirsView,
     SyncRunReportView, SyncSaveResult, SyncSnapshotView, SyncTaskDraft, SyncTaskView,
     SyncTreeView, SyncWebdavCertView,
 };
+
+/// 详情一次最多回传的逐文件日志条数，只取最近一次运行的末尾若干条。
+pub(crate) const DETAIL_LOG_LIMIT: usize = 500;
 
 /// 凭据查表：按主机名取 `(用户名, 明文密码)`。由宿主包进 Vault，同步层不碰加密文件。
 pub type CredentialLookup = Arc<dyn Fn(&str) -> Option<(String, String)> + Send + Sync>;
@@ -250,9 +252,10 @@ impl SyncService {
             })
             .collect();
         history.reverse();
-        let mut logs: Vec<SyncLogRow> = read_logs(&self.state_dir)
+        let (entries, log_total) =
+            read_latest_run_logs(&self.state_dir, task_id, DETAIL_LOG_LIMIT);
+        let mut logs: Vec<SyncLogRow> = entries
             .into_iter()
-            .filter(|row| row.task_id == task_id)
             .map(|row| SyncLogRow {
                 run_id: row.run_id,
                 at_ms: row.at_ms,
@@ -266,6 +269,7 @@ impl SyncService {
         SyncDetailView {
             history,
             logs,
+            log_total,
             conflict_groups: exclusions.groups,
             conflict_renames: exclusions
                 .renames

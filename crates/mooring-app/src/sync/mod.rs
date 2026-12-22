@@ -66,3 +66,7 @@ mod preview_stats_test;
 #[cfg(test)]
 #[path = "tests/conflict.rs"]
 mod conflict_test;
+
+#[cfg(test)]
+#[path = "tests/file_events.rs"]
+mod file_events_test;

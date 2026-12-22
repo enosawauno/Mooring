@@ -226,3 +226,86 @@ fn run_task_applies_persisted_case_exclusions_to_the_filter_rules() {
     assert!(conflict_at < include_at, "{rules:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn run_task_flushes_file_events_while_the_job_is_still_running() {
+    let dir = scratch("run-file-events");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let task = sync_task("smb", "127.0.0.1", listener.local_addr().unwrap().port());
+    let log_path = dir.join("engine-log.jsonl");
+    let handler_log = log_path.clone();
+    let read_dir = dir.clone();
+    let live = Arc::new(Mutex::new(Vec::<(String, Option<String>)>::new()));
+    let handler_live = Arc::clone(&live);
+
+    let (rport, _records, handle) = fake_rc(3, move |index, _| match index {
+        0 => (200, r#"{"jobid":11}"#.to_string()),
+        1 => {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&handler_log)
+                .expect("追加运行期日志");
+            writeln!(file, "{}", r#"{"level":"info","msg":"Copied (new)","object":"a.txt"}"#).unwrap();
+            writeln!(file, "{}", r#"{"level":"error","msg":"Failed to copy: errno -1","object":"bad.txt"}"#).unwrap();
+            writeln!(file, "{}", r#"{"level":"info","msg":"Deleted","object":"old.txt"}"#).unwrap();
+            writeln!(file, "{}", r#"{"level":"info","msg":"Moved (server-side move)","object":"c.txt"}"#).unwrap();
+            (200, r#"{"finished":true,"success":true,"error":""}"#.to_string())
+        }
+        _ => {
+            // stats 在 drain 之后请求：此时就应能读到这一轮刚落盘的逐文件事件。
+            let rows = read_logs(&read_dir);
+            *handler_live.lock().unwrap() = rows.into_iter().map(|row| (row.kind, row.path)).collect();
+            (
+                200,
+                r#"{"bytes":10,"totalBytes":10,"transfers":4,"totalTransfers":4,"errors":0,"elapsedTime":1.0}"#.to_string(),
+            )
+        }
+    });
+    let client = RcClient::new(rport, "pw");
+    let auth = RemoteAuth {
+        username: "u".to_string(),
+        obscured_password: "OB".to_string(),
+    };
+    let request = TaskRunRequest {
+        task: &task,
+        state_dir: &dir,
+        auth: &auth,
+        dry_run: false,
+        run_id: 11,
+        now_ms: 5500,
+        poll_interval: Duration::from_millis(1),
+        max_polls: 5,
+        engine_log: Some(&log_path),
+        max_parallel_tasks: 1,
+        conflict: &crate::sync::conflict::NO_CONFLICT,
+    };
+    let mut reach = HostReachability::new();
+    let mut sleeps = Vec::new();
+    let report = run_task(&client, &request, &mut reach, &mut |delay| sleeps.push(delay))
+        .expect("任务应当完成");
+    handle.join().unwrap();
+    assert_eq!(report.status, RunStatus::Success);
+    assert!(sleeps.is_empty());
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].path, "bad.txt");
+
+    let expected: Vec<(String, Option<String>)> = vec![
+        ("copied".to_string(), Some("a.txt".to_string())),
+        ("failure".to_string(), Some("bad.txt".to_string())),
+        ("deleted".to_string(), Some("old.txt".to_string())),
+        ("moved".to_string(), Some("c.txt".to_string())),
+    ];
+    assert_eq!(
+        *live.lock().unwrap(),
+        expected,
+        "任务尚未收尾时，成功与失败的文件事件就应已经按顺序落盘可读"
+    );
+    let final_rows: Vec<(String, Option<String>)> = read_logs(&dir)
+        .into_iter()
+        .map(|row| (row.kind, row.path))
+        .collect();
+    assert_eq!(final_rows, expected, "收尾后不能重复落盘同一批事件");
+    drop(listener);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -410,3 +410,41 @@ fn preview_report_carries_diff_and_failure_fields() {
 fn local_seconds_of_day_is_within_one_day() {
     assert!(local_seconds_of_day() < 86_400);
 }
+
+#[test]
+fn detail_reads_only_the_latest_run_log_tail_with_its_total() {
+    let dir = scratch("detail-log-tail");
+    std::fs::write(dir.join("mooring.json"), "{\"targets\":[]}").unwrap();
+    let svc = service(&dir);
+    let entry = |task_id: &str, run_id: u64, kind: &str, path: String| {
+        crate::sync::persist::SyncLogEntry {
+            task_id: task_id.to_string(),
+            run_id,
+            at_ms: 100 + run_id,
+            kind: kind.to_string(),
+            path: Some(path),
+            reason: None,
+        }
+    };
+    crate::sync::persist::append_logs(
+        &dir,
+        &[
+            entry("t1", 1, "failure", "old.txt".into()),
+            entry("other", 1, "copied", "other.txt".into()),
+        ],
+    )
+    .unwrap();
+    let total = super::DETAIL_LOG_LIMIT + 3;
+    let latest: Vec<_> = (0..total)
+        .map(|index| entry("t1", 2, "copied", format!("f{index:04}.txt")))
+        .collect();
+    crate::sync::persist::append_logs(&dir, &latest).unwrap();
+
+    let detail = svc.detail("t1");
+    assert_eq!(detail.log_total, total, "总数按本次运行原始条数返回");
+    assert_eq!(detail.logs.len(), super::DETAIL_LOG_LIMIT, "只回传末尾一段");
+    assert!(detail.logs.iter().all(|row| row.run_id == 2), "只取最近一次运行");
+    assert_eq!(detail.logs[0].path.as_deref(), Some(format!("f{:04}.txt", total - 1).as_str()));
+    assert_eq!(detail.logs.last().unwrap().path.as_deref(), Some("f0003.txt"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

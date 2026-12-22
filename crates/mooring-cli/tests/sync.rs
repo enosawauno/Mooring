@@ -35,6 +35,8 @@ fn filter_rules_follow_the_eight_layer_golden_order() {
     let expected = vec![
         "- .DS_Store",
         "- Thumbs.db",
+        "- desktop.ini",
+        "- *.lnk",
         "- node_modules",
         "- .git",
         "- .cache",

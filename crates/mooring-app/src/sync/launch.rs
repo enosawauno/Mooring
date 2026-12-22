@@ -215,6 +215,9 @@ pub fn engine_args(state_dir: &Path) -> Vec<String> {
         "--rc-htpasswd".to_string(),
         state_dir.join(HTPASSWD_FILE).display().to_string(),
         "--use-json-log".to_string(),
+        // 逐文件成功事件（Copied/Deleted/Moved）只在 INFO 级落盘，默认 NOTICE 会漏掉。
+        "--log-level".to_string(),
+        "INFO".to_string(),
         "--retries".to_string(),
         "1".to_string(),
         "--low-level-retries".to_string(),

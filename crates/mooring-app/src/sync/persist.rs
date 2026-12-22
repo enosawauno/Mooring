@@ -252,20 +252,44 @@ pub fn append_logs(state_dir: &Path, new_entries: &[SyncLogEntry]) -> Result<(),
     if new_entries.is_empty() {
         return Ok(());
     }
+    let tasks = append_log_rows(state_dir, new_entries)?;
+    let now_ms = new_entries.iter().map(|entry| entry.at_ms).max().unwrap_or(0);
+    for task_id in tasks {
+        prune_log_files(state_dir, &task_id, now_ms)?;
+    }
+    Ok(())
+}
+
+/// 运行中逐批落盘：只追加不清理。清理会遍历并解析该任务全部历史日志文件，
+/// 放到每个轮询批次里做会让正在同步的任务反复读盘；收尾时由 `prune_task_logs` 统一清。
+pub fn append_logs_streaming(state_dir: &Path, new_entries: &[SyncLogEntry]) -> Result<(), String> {
+    append_log_rows(state_dir, new_entries).map(|_| ())
+}
+
+/// 同步收尾时按保留规则清理一次该任务的旧日志文件。
+pub fn prune_task_logs(state_dir: &Path, task_id: &str, now_ms: u64) -> Result<(), String> {
+    prune_log_files(state_dir, task_id, now_ms)
+}
+
+fn append_log_rows(
+    state_dir: &Path,
+    new_entries: &[SyncLogEntry],
+) -> Result<BTreeSet<String>, String> {
+    if new_entries.is_empty() {
+        return Ok(BTreeSet::new());
+    }
     let _guard = state_lock();
     let dir = log_dir(state_dir);
     std::fs::create_dir_all(&dir).map_err(|err| format!("建不了日志目录：{err}"))?;
 
     let mut groups: BTreeMap<(String, u64), Vec<&SyncLogEntry>> = BTreeMap::new();
     let mut tasks: BTreeSet<String> = BTreeSet::new();
-    let mut now_ms = 0u64;
     for entry in new_entries {
         groups
             .entry((entry.task_id.clone(), entry.run_id))
             .or_default()
             .push(entry);
         tasks.insert(entry.task_id.clone());
-        now_ms = now_ms.max(entry.at_ms);
     }
 
     for ((task_id, run_id), entries) in groups {
@@ -284,11 +308,7 @@ pub fn append_logs(state_dir: &Path, new_entries: &[SyncLogEntry]) -> Result<(),
         file.write_all(text.as_bytes())
             .map_err(|err| format!("写不了 {}：{err}", path.display()))?;
     }
-
-    for task_id in tasks {
-        prune_log_files(state_dir, &task_id, now_ms)?;
-    }
-    Ok(())
+    Ok(tasks)
 }
 
 fn prune_log_files(state_dir: &Path, task_id: &str, now_ms: u64) -> Result<(), String> {
@@ -343,6 +363,125 @@ pub fn read_logs(state_dir: &Path) -> Vec<SyncLogEntry> {
     }
     out.sort_by_key(|entry| (entry.at_ms, entry.run_id));
     out
+}
+
+/// 某任务最近一次运行的逐文件日志：只读最新 run 的那份文件，并保留末尾 `limit` 条。
+///
+/// 详情页要的是「这次任务执行到哪了」；若把所有历史运行的全部文件事件都读出来，
+/// INFO 级日志会随文件数增长到从磁盘读到界面都卡住。返回的条数按发生顺序排列，
+/// 第二项是本次运行的原始总条数，供界面判断是否发生了截断。
+pub fn read_latest_run_logs(
+    state_dir: &Path,
+    task_id: &str,
+    limit: usize,
+) -> (Vec<SyncLogEntry>, usize) {
+    let dir = log_dir(state_dir);
+    let Ok(read_dir) = std::fs::read_dir(&dir) else {
+        return (Vec::new(), 0);
+    };
+    let prefix = format!("{:016x}-", fnv1a(task_id));
+    let mut latest: Option<(u64, PathBuf)> = None;
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some(run_id) = name
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix(".jsonl"))
+            .and_then(|text| text.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        if latest.as_ref().map_or(true, |(best, _)| run_id > *best) {
+            latest = Some((run_id, path));
+        }
+    }
+    let Some((_, path)) = latest else {
+        return (Vec::new(), 0);
+    };
+    let mut rows: Vec<SyncLogEntry> = read_jsonl::<SyncLogEntry>(&path)
+        .into_iter()
+        .filter(|entry| entry.task_id == task_id)
+        .collect();
+    let total = rows.len();
+    if limit > 0 && rows.len() > limit {
+        let cut = rows.len() - limit;
+        rows.drain(0..cut);
+    }
+    (rows, total)
+}
+
+/// 逐文件成功事件的类型：rclone INFO 级 `Copied/Deleted/Moved` 各占一行。
+///
+/// 只记动作与路径，不记字节数——那是汇总的事，文件级只要「哪个文件、怎么了」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileEventKind {
+    Copied,
+    Deleted,
+    Moved,
+}
+
+impl FileEventKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FileEventKind::Copied => "copied",
+            FileEventKind::Deleted => "deleted",
+            FileEventKind::Moved => "moved",
+        }
+    }
+}
+
+/// 一条逐文件成功事件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEvent {
+    pub kind: FileEventKind,
+    pub path: String,
+    /// 原文动作（如 `a.txt: Copied (new)`），界面照原样显示。
+    pub reason: String,
+}
+
+/// 从 rclone `--use-json-log` 的 INFO 事件取逐文件成功条目。
+///
+/// 只有 level=info 且带 object 且 msg 命中 Copied/Deleted/Moved 才算；
+/// 汇总行、Notice、错误行都不算——错误由失败解析器单独处理，不能重复进成功列表。
+pub fn file_event_from_log_line(line: &str, at_ms: u64) -> Option<FileEvent> {
+    let _ = at_ms;
+    let value: Value = serde_json::from_str(line).ok()?;
+    let level = value.get("level")?.as_str()?;
+    if !level.eq_ignore_ascii_case("info") {
+        return None;
+    }
+    let path = value.get("object")?.as_str()?.trim().to_string();
+    if path.is_empty() {
+        return None;
+    }
+    let msg = value.get("msg")?.as_str()?.trim();
+    if msg.is_empty() {
+        return None;
+    }
+    let kind = if msg.contains("Copied") {
+        FileEventKind::Copied
+    } else if msg.contains("Deleted") {
+        FileEventKind::Deleted
+    } else if msg.contains("Moved") || msg.contains("Renamed") {
+        FileEventKind::Moved
+    } else {
+        return None;
+    };
+    let reason = if msg.contains(':') {
+        msg.to_string()
+    } else {
+        format!("{path}: {msg}")
+    };
+    Some(FileEvent {
+        kind,
+        path,
+        reason,
+    })
 }
 
 /// 从 rclone `--use-json-log` 的逐条错误事件取结构化失败条目。
